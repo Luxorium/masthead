@@ -2,6 +2,7 @@
 // Reads only. Symbolic links are never followed, and the walk is bounded so a huge folder cannot stall doctor.
 import { lstatSync, opendirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { scratchOwner } from './scratch.js';
 
 /** How far `scratchUsage` looks by default: at most this many entries, for at most this long. */
 export const USAGE_MAX_ENTRIES = 200_000;
@@ -24,7 +25,7 @@ export interface ScratchUsage {
  * `maxEntries` entries or `maxMs` milliseconds, with `partial` set. Null when root does not exist, is not a
  * folder or cannot be read (root itself may be a link, so the scratch folder can be moved to another disk).
  */
-export function scratchUsage(root: string, opts: { maxEntries?: number; maxMs?: number; now?: () => number } = {}): ScratchUsage | null {
+export function scratchUsage(root: string, opts: { maxEntries?: number; maxMs?: number; now?: () => number; short?: boolean } = {}): ScratchUsage | null {
   const maxEntries = opts.maxEntries ?? USAGE_MAX_ENTRIES;
   const maxMs = opts.maxMs ?? USAGE_MAX_MS;
   const now = opts.now ?? Date.now;
@@ -75,8 +76,11 @@ export function scratchUsage(root: string, opts: { maxEntries?: number; maxMs?: 
   const chats: Array<{ id: string; bytes: number; path: string }> = [];
   const readable = each(root, (path, name) => {
     const s = sizeOf(path);
-    if (s && 'file' in s) total += s.file;
-    else if (s) chats.push({ id: name, bytes: 0, path });
+    if (s && 'file' in s && !opts.short) total += s.file;
+    else if (s && 'dir' in s) {
+      const id = opts.short ? scratchOwner(path) : name;
+      if (id) chats.push({ id, bytes: 0, path });
+    }
   });
   if (!readable) return null;
   for (const chat of chats) {
@@ -96,5 +100,21 @@ export function scratchUsage(root: string, opts: { maxEntries?: number; maxMs?: 
     total,
     chats: chats.map(({ id, bytes }) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     partial,
+  };
+}
+
+/** The new and old paths can both hold files for the same chat. Keep one desktop-wide scan budget. */
+export function scratchUsageForRoots(root: string, legacy: string): ScratchUsage | null {
+  const limits = { maxEntries: USAGE_MAX_ENTRIES / 2, maxMs: USAGE_MAX_MS / 2 };
+  const current = scratchUsage(root, { ...limits, short: true });
+  const old = scratchUsage(legacy, limits);
+  if (!current || !old) return current ?? old;
+  const chats = new Map<string, number>();
+  for (const c of [...current.chats, ...old.chats]) chats.set(c.id, (chats.get(c.id) ?? 0) + c.bytes);
+  return {
+    root: `${root} and ${legacy}`,
+    total: current.total + old.total,
+    chats: [...chats].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes || a.id.localeCompare(b.id)),
+    partial: current.partial || old.partial,
   };
 }

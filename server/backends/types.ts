@@ -217,8 +217,8 @@ export interface SessionEvents {
    */
   exited(r: { failure?: string; sessionMissing?: boolean; apiError?: string; outOfMemory?: ScopeOutcome }): void;
   askPermission(ask: PermissionAsk): Promise<PermissionAnswer>;
-  /** Optional: earlier context was summarized. `turn`: the program ran it as a turn of its own (Codex), which counts as one. */
-  compacted?(r?: { turn?: boolean }): void;
+  /** Optional: earlier context was summarized. */
+  compacted?(): void;
   /** Optional: a backend-specific state worth showing, e.g. compacting. */
   activity?(text: string | undefined): void;
   /**

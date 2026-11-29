@@ -25,7 +25,7 @@ const cents = (usd: number) => Math.round(usd * 100);
 
 // ---- the meter on its own ----
 
-test('meter: growth is added; a smaller total is a count that started again; a zero after a total is ignored', () => {
+test('meter: growth is added; a stale lower total is ignored; a zero after a total is ignored', () => {
   const u = usage();
   const m = new UsageMeter({}, 's1');
   m.apply(u, 'cost', 0.1);
@@ -40,8 +40,11 @@ test('meter: growth is added; a smaller total is a count that started again; a z
   m.apply(u, 'cost', 0.45);
   assert.equal(cents(u.costUsd), 45, 'and the next real total is counted from before it');
   m.apply(u, 'cost', 0.05);
-  assert.equal(cents(u.costUsd), 50, 'smaller: the program started counting again, all of it is new');
-  assert.deepEqual(m.stored, { cost: 0.05 });
+  assert.equal(cents(u.costUsd), 45, 'keep the high-water mark on the same id');
+  assert.deepEqual(m.stored, { cost: 0.45 });
+  m.sessionStarted('s2');
+  m.apply(u, 'cost', 0.6);
+  assert.equal(cents(u.costUsd), 105, 'all of the new session counts, even when its first total is larger');
 });
 
 test('meter: another session id counts from zero; output totals work the same way', () => {
@@ -58,17 +61,17 @@ test('meter: another session id counts from zero; output totals work the same wa
   assert.deepEqual(m.stored, { output: 30 });
 });
 
-test('meter: a figure saved before 0.3.0 is replaced by the session\'s own total, and its mark goes', () => {
+test('meter: a figure saved before 0.3.0 stays marked and only new deltas are added', () => {
   const u = usage({ costUsd: 2000.38, turns: 54, costOld: true });
   const m = new UsageMeter(null, 's1');
   assert.equal(m.stored, undefined, 'nothing to store while it holds the old figure');
   m.apply(u, 'cost', 0);
   assert.equal(u.costUsd, 2000.38, 'a zero never replaces it');
   m.apply(u, 'cost', 62.85);
-  assert.equal(u.costUsd, 62.85);
-  assert.equal(u.costOld, undefined);
+  assert.equal(u.costUsd, 2000.38);
+  assert.equal(u.costOld, true);
   m.apply(u, 'cost', 63);
-  assert.equal(cents(u.costUsd), 6300, 'counted the new way from then on');
+  assert.equal(cents(u.costUsd), 200053, 'counted the new way from then on');
   assert.deepEqual(m.stored, { cost: 63 });
 });
 
@@ -169,6 +172,7 @@ class Proc {
     }
     this.say({ type: 'system', subtype: 'init', session_id: this.session, capabilities: ['interrupt_receipt_v1'] });
     this.say({ type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } } });
+    this.say({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 2 } } });
     this.say({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 5 } } });
     if (this.hold) return; // cut off before its result: its cost is never reported (or saved)
     this.total += this.cc.turnCost;
@@ -251,7 +255,7 @@ test('costs: an agent resumed once costs the sum of its turns (0.2.1 showed 0.25
   assert.equal(cc.processes.length, 2);
   assert.equal(cents(a.info.usage.costUsd), 50);
   assert.equal(a.info.usage.turns, 2);
-  assert.equal(a.info.usage.output, 10, 'tokens come per request and were never running totals');
+  assert.equal(a.info.usage.output, 10, 'cumulative deltas within a request count once');
 });
 
 test('costs: resumed twice (0.2.1: 0.25 + 0.50 + 0.75 = 1.50)', async () => {
@@ -347,7 +351,7 @@ test('costs: a session that went missing starts again from zero; its old cost st
 
 // ---- data saved by 0.2.1 ----
 
-test('stored 0.2.1 chat (real Claude Code, two restarts): its inflated cost loads marked, survives saving, and the next run replaces it with the session total', async () => {
+test('stored 0.2.1 chat (real Claude Code, two restarts): its inflated cost loads marked, survives saving, and the next run preserves it as uncertain', async () => {
   // test/fixtures/v0.2.1-costs/README.md: stored 0.00389976 after three processes; the session's real total was 0.00189397.
   const fixtures = join(import.meta.dirname, 'fixtures', 'v0.2.1-costs', 'conversations');
   const dir = mkdtempSync(join(tmpdir(), 'mh-costs-021-'));
@@ -374,8 +378,8 @@ test('stored 0.2.1 chat (real Claude Code, two restarts): its inflated cost load
   cc.saved.set(saved.sessionId!, real);
   cc.turnCost = 0.0002;
   await wake(agent, turns, 'and now');
-  assert.equal(agent.info.usage.costOld, undefined);
-  assert.equal(Math.round(agent.info.usage.costUsd * 1e8), Math.round((real + 0.0002) * 1e8), "the session's own total, not 0.00389976 + more");
+  assert.equal(agent.info.usage.costOld, true);
+  assert.equal(agent.info.usage.costUsd, 0.00389976, 'one current-session total cannot reconstruct lifetime usage');
   assert.equal(agent.info.usage.turns, 4);
-  assert.deepEqual(storedMeter(agent.meterStored), { cost: agent.info.usage.costUsd });
+  assert.deepEqual(storedMeter(agent.meterStored), { cost: real + 0.0002 });
 });

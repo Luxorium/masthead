@@ -685,8 +685,7 @@ export class CodexSession implements Session {
     if (c.turnId) this.ev.turnCounted?.();
     if (error) c.reject(new Error(error));
     else {
-      // Codex ran it as a turn of its own (it counts it as one): so does the runtime.
-      this.ev.compacted?.({ turn: true });
+      this.ev.compacted?.();
       c.resolve();
     }
   }

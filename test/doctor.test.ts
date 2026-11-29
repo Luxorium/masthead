@@ -271,3 +271,9 @@ test('doctor: the teams are read from a settings file defensively', () => {
     [{ label: 'Claude', programs: ['claude-code'] }, { label: 'Mixed', programs: ['claude-code', 'codex', 'claude-code'] }],
   );
 });
+
+test('doctor: warns about the agent temporary folder path even before scratch exists', async () => {
+  const warning = (root: string) => doctor(deps({ platform: 'linux', scratchRoot: root })).then((checks) => checks.find((c) => c.name === 'Agent temporary folder path'));
+  assert.equal(await warning('/u/.cache/mh'), undefined);
+  assert.match((await warning('/' + 'é'.repeat(23)))!.detail, /64 bytes.*limit 61/);
+});

@@ -15,8 +15,8 @@ import { RemoteAccess, targetUrl } from './remote/access.js';
 import { tailscaleFor } from './remote/tailscale.js';
 import { serviceFor, ServiceError, systemDeps } from './service/index.js';
 import { serviceUsage, tmpInfo } from './service/usage.js';
-import { scratchRoot } from './service/scratch.js';
-import { scratchUsage } from './service/scratch-size.js';
+import { scratchRoots } from './service/scratch.js';
+import { scratchUsageForRoots } from './service/scratch-size.js';
 import { statusSummary } from './service/common.js';
 import { Awake, awakeCommand } from './service/awake.js';
 import { lastStopNotice, takeLastStop } from './service/laststop.js';
@@ -161,6 +161,7 @@ async function serviceCommand(p: number): Promise<void> {
 
 /** `masthead doctor`: one line per check, exit 1 when something is wrong. */
 async function doctorCommand(p: number): Promise<void> {
+  const { root, legacy } = scratchRoots(process.platform, process.env, HOME, DATA_DIR);
   const checks = await doctor({
     platform: process.platform,
     nodeVersion: process.versions.node,
@@ -193,7 +194,8 @@ async function doctorCommand(p: number): Promise<void> {
       const c = awakeCommand(process.platform, process.pid);
       return { cmd: c?.cmd ?? null, found: c ? onPath(c.cmd, process.env, process.platform, existsSync) : false };
     },
-    scratch: () => scratchUsage(scratchRoot(process.platform, process.env, HOME, DATA_DIR)),
+    scratchRoot: root,
+    scratch: () => scratchUsageForRoots(root, legacy),
   });
   if (process.argv.includes('--json')) console.log(JSON.stringify(checks, null, 2));
   else console.log(formatChecks(checks));

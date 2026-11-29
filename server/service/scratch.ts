@@ -1,41 +1,136 @@
-// A private scratch folder per conversation, on disk, handed to agents as their temporary folder
-// (TMPDIR, TMP/TEMP, and CLAUDE_CODE_TMPDIR, which Claude Code documents for its own temp files; it adds
-// claude-<uid> under it). Agents' temp files and browser profiles then land here instead of /tmp, which
-// is often a small RAM-backed tmpfs, and Masthead removes them: with the conversation, and at start for
-// folders untouched for SCRATCH_MAX_AGE_DAYS. Claude Code's safety check refuses many `rm -rf` an agent
-// tries on its own temp folders, so the cleaning has to be Masthead's.
-import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+// On-disk scratch, shared by chat with a separate temporary folder for each agent.
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
 export const SCRATCH_MAX_AGE_DAYS = 7;
 
-/**
- * The folder holding every conversation's scratch: the cache folder (not backed up, not roaming),
- * or <data>/scratch when MASTHEAD_DATA_DIR is set (tests and custom set-ups keep everything together).
- */
-export function scratchRoot(platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string, dataDir: string): string {
-  const p = platform === 'win32' ? win32 : posix;
-  if (env.MASTHEAD_DATA_DIR) return p.join(dataDir, 'scratch');
-  if (platform === 'darwin') return p.join(home, 'Library', 'Caches', 'Masthead', 'scratch');
-  if (platform === 'win32') return p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'Masthead', 'Cache', 'scratch');
-  return p.join(env.XDG_CACHE_HOME || p.join(home, '.cache'), 'masthead', 'scratch');
+const CHAT_MARKER = '.chat';
+const CHAT_SLOT = /^[A-Za-z0-9_-]{8}$/;
+const SLOT_ATTEMPTS = 16;
+const AGENT_SLOT_WIDTH = 6;
+
+type Platform = NodeJS.Platform;
+type Env = Record<string, string | undefined>;
+const paths = (platform: Platform) => platform === 'win32' ? win32 : posix;
+
+/** Current short root plus the 0.2.x root, whose paths may still be in chats. */
+export function scratchRoots(platform: Platform, env: Env, home: string, dataDir: string): { root: string; legacy: string } {
+  const p = paths(platform);
+  if (env.MASTHEAD_DATA_DIR) return { root: p.join(dataDir, 's'), legacy: p.join(dataDir, 'scratch') };
+  if (platform === 'darwin') return { root: p.join(home, 'Library', 'Caches', 'mh'), legacy: p.join(home, 'Library', 'Caches', 'Masthead', 'scratch') };
+  if (platform === 'win32') {
+    const cache = p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'Masthead', 'Cache');
+    return { root: p.join(cache, 's'), legacy: p.join(cache, 'scratch') };
+  }
+  const cache = env.XDG_CACHE_HOME || p.join(home, '.cache');
+  return { root: p.join(cache, 'mh'), legacy: p.join(cache, 'masthead', 'scratch') };
 }
 
-/** A conversation id as a folder name: refuses anything that could leave the root. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 function safeId(id: string): string {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error(`not a conversation id: ${JSON.stringify(id)}`);
+  if (!SAFE_ID.test(id)) throw new Error(`not a conversation id: ${JSON.stringify(id)}`);
   return id;
 }
 
-export function scratchDir(root: string, conversationId: string, platform: NodeJS.Platform = process.platform): string {
-  return (platform === 'win32' ? win32 : posix).join(root, safeId(conversationId));
+export function scratchDir(root: string, conversationId: string, platform: Platform = process.platform): string {
+  return paths(platform).join(root, safeId(conversationId));
 }
 
-/** Makes the conversation's scratch folder (owner only) and returns its path. */
-export function ensureScratch(root: string, conversationId: string, platform: NodeJS.Platform = process.platform): string {
+/** The old layout used the full id and gave everyone the same folder. */
+export function ensureScratch(root: string, conversationId: string, platform: Platform = process.platform): string {
   const dir = scratchDir(root, conversationId, platform);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
+}
+
+function statEntry(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false });
+}
+
+function isDir(path: string): boolean {
+  return statEntry(path)?.isDirectory() === true;
+}
+
+/** The on-disk chat marker makes short names collision-safe and lets the startup sweep map them back. */
+export function scratchOwner(folder: string, platform: Platform = process.platform): string | undefined {
+  if (!isDir(folder)) return;
+  try {
+    const file = paths(platform).join(folder, CHAT_MARKER);
+    const stat = statEntry(file);
+    if (!stat?.isFile() || stat.size > 128) return;
+    const id = readFileSync(file, 'utf8');
+    if (SAFE_ID.test(id)) return id;
+  } catch {
+    // The directory might have been removed by a concurrent startup sweep.
+  }
+}
+
+function agentSlot(index: number): string {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= 36 ** AGENT_SLOT_WIDTH) throw new Error('Invalid agent index');
+  return `a${index.toString(36).padStart(AGENT_SLOT_WIDTH, '0')}`;
+}
+
+/** Chromium adds 46 bytes to TMPDIR for a Unix socket (107 total on Linux, 103 on macOS). */
+export function scratchPathLimit(root: string, platform: Platform): { bytes: number; max: number } | undefined {
+  if (platform !== 'linux' && platform !== 'darwin') return;
+  const example = paths(platform).join(root, '00000000', agentSlot(0));
+  return { bytes: Buffer.byteLength(example), max: platform === 'linux' ? 61 : 57 };
+}
+
+function chatSlot(id: string, attempt: number): string {
+  const prefix = id.slice(0, 8);
+  if (attempt === 0 && CHAT_SLOT.test(prefix)) return prefix;
+  return createHash('sha256').update(`${id}:${attempt}`).digest('hex').slice(0, 8);
+}
+
+function chatFolder(root: string, id: string, platform: Platform, create: boolean): string | undefined {
+  safeId(id);
+  const p = paths(platform);
+  if (create) mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (!isDir(root)) return;
+  let vacant: string | undefined;
+  for (let i = 0; i < SLOT_ATTEMPTS; i++) {
+    const dir = p.join(root, chatSlot(id, i));
+    const stat = statEntry(dir);
+    if (!stat) vacant ??= dir;
+    else if (stat.isDirectory() && scratchOwner(dir, platform) === id) return dir;
+  }
+  if (!create) return;
+  if (!vacant) throw new Error('No available short scratch folder for this chat');
+  mkdirSync(vacant, { mode: 0o700 });
+  writeFileSync(p.join(vacant, CHAT_MARKER), id, { flag: 'wx', mode: 0o600 });
+  return vacant;
+}
+
+export interface AgentScratch {
+  tmp: string;
+  shared: string;
+  legacy?: string;
+}
+
+export function ensureAgentScratch(root: string, legacyRoot: string | null, id: string, index: number, platform: Platform = process.platform): AgentScratch {
+  const p = paths(platform);
+  const chat = chatFolder(root, id, platform, true);
+  if (!chat) throw new Error('Scratch root is not a directory');
+  const tmp = p.join(chat, agentSlot(index));
+  const shared = p.join(chat, 'shared');
+  for (const dir of [tmp, shared]) {
+    if (!statEntry(dir)) mkdirSync(dir, { mode: 0o700 });
+    if (!isDir(dir)) throw new Error(`Scratch folder is not a directory: ${dir}`);
+  }
+  const legacy = legacyRoot && isDir(legacyRoot) ? scratchDir(legacyRoot, id, platform) : null;
+  return { tmp, shared, ...(legacy && isDir(legacy) ? { legacy } : {}) };
+}
+
+export function removeAgentScratch(root: string, id: string, index: number, platform: Platform = process.platform): void {
+  const chat = chatFolder(root, id, platform, false);
+  if (chat) rmSync(paths(platform).join(chat, agentSlot(index)), { recursive: true, force: true, maxRetries: 3 });
+}
+
+export function removeShortScratch(root: string, id: string, platform: Platform = process.platform): void {
+  const chat = chatFolder(root, id, platform, false);
+  if (chat) rmSync(chat, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** The variables an agent's process gets so its temporary files go to `dir`. */
@@ -47,6 +142,7 @@ export function scratchEnv(dir: string, platform: NodeJS.Platform = process.plat
 
 /** Removes a conversation's scratch folder; nothing happens when there is none. */
 export function removeScratch(root: string, conversationId: string, platform: NodeJS.Platform = process.platform): void {
+  if (!isDir(root)) return;
   rmSync(scratchDir(root, conversationId, platform), { recursive: true, force: true, maxRetries: 3 });
 }
 
@@ -101,29 +197,34 @@ export function newestChange(dir: string, now: number, platform: NodeJS.Platform
  */
 export function sweepScratch(
   root: string,
-  opts: { exists(id: string): boolean; busy?(id: string): boolean; activeAt?(id: string): number | undefined; maxAgeDays?: number; now?: number },
+  opts: { short?: boolean; exists(id: string): boolean; busy?(id: string): boolean; activeAt?(id: string): number | undefined; maxAgeDays?: number; now?: number },
   platform: NodeJS.Platform = process.platform,
 ): string[] {
   const maxAge = (opts.maxAgeDays ?? SCRATCH_MAX_AGE_DAYS) * 86_400_000;
   const now = opts.now ?? Date.now();
   let names: string[];
   try {
+    if (!isDir(root)) return [];
     names = readdirSync(root);
   } catch {
     return [];
   }
   const removed: string[] = [];
-  for (const id of names) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue;
+  for (const name of names) {
+    if (!SAFE_ID.test(name)) continue;
     try {
+      const dir = scratchDir(root, name, platform);
+      const id = opts.short ? (CHAT_SLOT.test(name) ? scratchOwner(dir, platform) : undefined) : name;
+      // The short root can contain unrelated folders; only manage a directory Masthead marked.
+      if (!id) continue;
       if (opts.busy?.(id)) continue;
       const exists = opts.exists(id);
       if (exists) {
         const active = opts.activeAt?.(id);
         if (active !== undefined && now - active <= maxAge) continue;
-        if (now - newestChange(scratchDir(root, id, platform), now, platform) <= maxAge) continue;
+        if (now - newestChange(dir, now, platform) <= maxAge) continue;
       }
-      removeScratch(root, id, platform);
+      removeScratch(root, name, platform);
       removed.push(id);
     } catch {
       // leave it for the next start

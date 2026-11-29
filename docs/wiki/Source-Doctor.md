@@ -57,6 +57,8 @@ Notes:
 - `awakeTool` in `main.ts` uses `awakeCommand(process.platform, process.pid)` and `onPath()` ([Keep awake](Source-Service.md#keep-awake-awakets)).
 - Line 15 is left out when there is no scratch root yet. It never fails. `main.ts` passes `scratch: () => scratchUsage(scratchRoot(process.platform, process.env, HOME, DATA_DIR))`, the same root the app uses ([server/service](Source-Service.md#scratchts)).
 
+Doctor warns when the agent temporary path would exceed the Unix socket budget (61 bytes on Linux, 57 on macOS). It measures short and legacy scratch folders together, merging entries for the same chat.
+
 ## Scratch folder sizes (server/service/scratch-size.ts)
 
 `scratchUsage(root, { maxEntries?, maxMs?, now? })` returns `{ root, total, chats, partial }`, or null when `root` does not exist, is not a folder or cannot be read. It only reads.

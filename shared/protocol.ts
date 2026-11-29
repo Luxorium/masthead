@@ -229,9 +229,11 @@ export interface AgentUsage {
   costPartial?: boolean;
   /**
    * costUsd was summed by Masthead before 0.3.0, which counted a resumed session's cost again for each
-   * process it started, so it may be too high. Cleared when the program next reports the session's own total.
+   * process it started, so it may be too high. Masthead did not store enough history to recover it.
    */
   costOld?: boolean;
+  /** Older Codex output figures may also include usage counted on earlier resumes. */
+  outputUncertain?: boolean;
   turns: number;
 }
 

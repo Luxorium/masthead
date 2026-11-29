@@ -20,7 +20,7 @@ const FIELD = { cost: 'costUsd', output: 'output' } as const;
 export class UsageMeter {
   /**
    * `seen`: what was stored with the agent. null for an agent saved before 0.3.0, whose figures were
-   * summed per process: then the program's first report for the same session replaces them.
+   * summed per process. That saved total may include more than the current session.
    * `session`: the session `seen` belongs to (the agent's stored session id).
    */
   constructor(
@@ -44,27 +44,24 @@ export class UsageMeter {
    * Adds a running total the program reported to the agent's usage. Returns whether a figure changed.
    * - grew: the growth is added (also the first report of a resumed process, which goes on from the
    *   total saved with the session);
-   * - smaller: the program's count started again (its session saved no total, or it was cleared), so
-   *   all of it is new;
-   * - 0 after a larger total: a crashed or failed start reports zeros; it says nothing and is ignored;
-   * - an agent saved before 0.3.0: the session's own total replaces the summed figure.
+   * - smaller: preserve the high-water mark when a resumed session reports an older checkpoint;
+   *   an actual reset has a new session id (including Claude Code's /clear);
+   * - pre-0.3.0: the current session's first report sets the baseline. Keep the historical
+   *   number marked uncertain because Masthead did not record its per-session totals.
    */
-  apply(usage: AgentUsage, which: keyof Meter, total: number): boolean {
-    if (!Number.isFinite(total) || total < 0) return false;
+  apply(usage: AgentUsage, which: keyof Meter, total: number): void {
+    if (!Number.isFinite(total) || total < 0) return;
     const field = FIELD[which];
     if (this.seen === null) {
-      if (total === 0) return false;
+      if (total === 0) return; // a zeroed failure says nothing about the saved session
       this.seen = { [which]: total };
-      usage[field] = total;
-      if (which === 'cost') delete usage.costOld;
-      return true;
+      usage[field] = Math.max(usage[field], total);
+      return;
     }
-    const last = this.seen[which];
-    if (last !== undefined && total === last) return false;
-    if (last !== undefined && last > 0 && total === 0) return false;
-    usage[field] += last !== undefined && total >= last ? total - last : total;
+    const last = this.seen[which] ?? 0;
+    if (total <= last) return; // same report, stale checkpoint, or an error with no usage
+    usage[field] += total - last;
     this.seen[which] = total;
-    return true;
   }
 }
 
@@ -79,12 +76,10 @@ export function storedMeter(x: unknown): Meter | null {
   return m;
 }
 
-/**
- * Marks figures loaded from before 0.3.0 that may be too high: a cost summed over more than one turn
- * (each wake-up added the session's whole total again). One turn means one process, so that figure is right.
- */
-export function markOldCost(usage: AgentUsage): void {
-  if (usage.costUsd > 0 && usage.turns > 1) usage.costOld = true;
+/** Older recordings could add previous totals on every resume, even without a counted turn. */
+export function markLegacyUsage(usage: AgentUsage, backend?: string): void {
+  if (usage.costUsd > 0) usage.costOld = true;
+  if (backend === 'codex' && usage.output > 0) usage.outputUncertain = true;
 }
 
 /** An agent's cost for list_agents, in few tokens: "$1.23", "≥$1.23" (a cut-off turn's cost never came), "$1.23 (may be too high)". */

@@ -31,6 +31,7 @@ import { costFact, storedMeter } from '../runtime/meter.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
 import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
+import type { AgentScratch } from '../service/scratch.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
 import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
@@ -60,8 +61,8 @@ export interface ConversationHost {
   backendLabel?(backendId: string): string;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
-  /** The conversation's scratch folder, made if need be; undefined when there is none. */
-  scratchDir?(convId: string): string | undefined;
+  scratchDir?(convId: string, agentIndex: number): AgentScratch | undefined;
+  agentArchived?(convId: string, agentIndex: number): void;
   /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
   processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
   agentProcessesEnded?(convId: string, agentId: string): void;
@@ -732,8 +733,13 @@ export class Conversation implements AgentHost, TeamActions {
   claudePath(): string | null {
     return this.host.claudePath();
   }
-  scratchDir(_agent: Agent): string | undefined {
-    return this.host.scratchDir?.(this.meta.id);
+  /** Agents are stored and restored in creation order, including archived helpers. */
+  private agentIndex(agent: Agent): number {
+    return [...this.agents.keys()].indexOf(agent.id);
+  }
+
+  scratchDir(agent: Agent): AgentScratch | undefined {
+    return this.host.scratchDir?.(this.meta.id, this.agentIndex(agent));
   }
   processScope(agent: Agent): ProcessScope | undefined {
     return this.host.processScope?.(this.meta.id, agent.id, agent.name);
@@ -1332,6 +1338,7 @@ export class Conversation implements AgentHost, TeamActions {
         a.info.archived = now;
         this.host.agentChanged(this, a);
         this.host.agentProcessesEnded?.(this.meta.id, a.id);
+        this.host.agentArchived?.(this.meta.id, this.agentIndex(a));
       }
     }
     this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });

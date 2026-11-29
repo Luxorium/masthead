@@ -4,7 +4,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { mastheadCommand } from './paths.js';
-import { SCRATCH_MAX_AGE_DAYS } from './service/scratch.js';
+import { SCRATCH_MAX_AGE_DAYS, scratchPathLimit } from './service/scratch.js';
 import { VERSION } from '../shared/protocol.js';
 import type { ServiceManager } from './service/types.js';
 import type { scratchUsage } from './service/scratch-size.js';
@@ -52,6 +52,7 @@ export interface DoctorDeps {
   tmp?(): { path: string; fstype: string; size: number; free: number } | null;
   /** What the conversations' scratch folders hold (scratchUsage in server/service/scratch-size.ts), null when their folder does not exist. */
   scratch?(): ReturnType<typeof scratchUsage>;
+  scratchRoot?: string;
   /** The saved teams: each one's name and the program of each level, the main assistant first (teamsFromSettings). */
   teams?(): DoctorTeam[];
   /** An agent program other than Claude Code, detected as the server does at start; null for one Masthead does not know. */
@@ -425,6 +426,20 @@ function awakeCheck(deps: DoctorDeps): Check | null {
   return { name, ok: true, detail: `${t.cmd} holds off idle sleep while agents work` };
 }
 
+function scratchPathCheck(deps: DoctorDeps): Check | null {
+  const length = deps.scratchRoot && scratchPathLimit(deps.scratchRoot, deps.platform);
+  if (!length || length.bytes <= length.max) return null;
+  return {
+    name: 'Agent temporary folder path',
+    ok: true,
+    warn: true,
+    detail: `programs started by agents, such as browsers, may fail to start because their temporary path is ${length.bytes} bytes (limit ${length.max})`,
+    fix: deps.platform === 'linux'
+      ? 'Set XDG_CACHE_HOME to a shorter private path on disk for Masthead and restart it. If using MASTHEAD_DATA_DIR, use a shorter path for that folder instead.'
+      : 'Use a shorter private path on disk for MASTHEAD_DATA_DIR and restart Masthead. See the guide before moving existing data.',
+  };
+}
+
 function scratchCheck(deps: DoctorDeps): Check | null {
   if (!deps.scratch) return null;
   let u: ReturnType<NonNullable<DoctorDeps['scratch']>>;
@@ -462,7 +477,7 @@ export async function doctor(deps: DoctorDeps): Promise<Check[]> {
     ...[memoryCheck(deps), await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null),
     sdkBinaryCheck(deps),
     ...[awakeCheck(deps), logCheck(deps)].filter((c): c is Check => c !== null),
-    ...[scratchCheck(deps)].filter((c): c is Check => c !== null),
+    ...[scratchPathCheck(deps), scratchCheck(deps)].filter((c): c is Check => c !== null),
   ];
 }
 

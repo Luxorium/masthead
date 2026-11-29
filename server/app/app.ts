@@ -21,7 +21,7 @@ import {
 } from '../../shared/protocol.js';
 import type { Agent } from '../runtime/agent.js';
 import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
-import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
+import { ensureAgentScratch, removeAgentScratch, removeScratch, removeShortScratch, scratchRoots, sweepScratch, type AgentScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
 import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
@@ -110,13 +110,15 @@ export class App implements ConversationHost {
    * `settingsFile` is where changes to the settings are written. Tests pass their own file so they
    * never touch the person's real settings.
    */
-  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
+  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; legacyScratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
     this.lastRestart = opts.restartReason ?? null;
     // The latest usage notice of each kind, kept across restarts so a new tab has them at once.
     this.usageFile = opts.usageFile !== undefined ? opts.usageFile : opts.store ? null : join(DATA_DIR, 'usage.json');
     if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(usageKey(n), n);
     // Agents' temporary folders: the real one for a real start; tests pass their own, or none.
-    this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : scratchRoot(process.platform, process.env, HOME, DATA_DIR);
+    const roots = scratchRoots(process.platform, process.env, HOME, DATA_DIR);
+    this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : roots.root;
+    this.legacyScratch = opts.legacyScratchRoot !== undefined ? opts.legacyScratchRoot : opts.scratchRoot !== undefined || opts.store ? null : roots.legacy;
     this.remote = opts.remote ?? null;
     this.awake = opts.awake ?? null;
     // Local tabs see remote access change as it happens (requests, devices, the switch).
@@ -163,6 +165,7 @@ export class App implements ConversationHost {
 
   /** The root of the conversations' scratch folders, or null for none. */
   private readonly scratch: string | null;
+  private readonly legacyScratch: string | null;
 
   /** Agents' process groups (Linux, as a systemd user service), or null: agents run as before. */
   private readonly scopes: AgentScopes | null;
@@ -185,23 +188,29 @@ export class App implements ConversationHost {
    * changed inside for a week (never a busy one).
    */
   sweepScratch(now?: number): string[] {
-    if (!this.scratch) return [];
-    let removed: string[] = [];
-    this.safely('scratch folders', () => {
-      removed = sweepScratch(this.scratch!, { exists: (id) => this.conversations.has(id), busy: (id) => this.conversations.get(id)?.busy() ?? false, activeAt: (id) => this.conversations.get(id)?.meta.updatedAt, ...(now !== undefined ? { now } : {}) });
-    });
-    return removed;
+    const removed = new Set<string>();
+    const opts = { exists: (id: string) => this.conversations.has(id), busy: (id: string) => this.conversations.get(id)?.busy() ?? false, activeAt: (id: string) => this.conversations.get(id)?.meta.updatedAt, now };
+    for (const [root, short] of [[this.scratch, true], [this.legacyScratch, false]] as const) {
+      if (!root) continue;
+      this.safely('scratch folders', () => {
+        for (const id of sweepScratch(root, { ...opts, short })) removed.add(id);
+      });
+    }
+    return [...removed];
   }
 
-  scratchDir(convId: string): string | undefined {
+  scratchDir(convId: string, agentIndex: number): AgentScratch | undefined {
     if (!this.scratch) return undefined;
     try {
-      return ensureScratch(this.scratch, convId);
+      return ensureAgentScratch(this.scratch, this.legacyScratch, convId, agentIndex);
     } catch (e) {
-      // No scratch folder: the agent uses the system's temporary folder, as before.
       console.error(`Masthead could not make a scratch folder: ${(e as Error).message}`);
       return undefined;
     }
+  }
+
+  agentArchived(convId: string, agentIndex: number): void {
+    if (this.scratch) this.safely('agent scratch folder', () => removeAgentScratch(this.scratch!, convId, agentIndex));
   }
 
   // ---- ConversationHost ----
@@ -802,7 +811,8 @@ export class App implements ConversationHost {
         this.keepAwake();
         this.store.deleteConversation(conv.meta.id);
         this.scopes?.conversationDeleted(conv.meta.id);
-        if (this.scratch) this.safely('scratch folder', () => removeScratch(this.scratch!, conv.meta.id));
+        if (this.scratch) this.safely('scratch folder', () => removeShortScratch(this.scratch!, conv.meta.id));
+        if (this.legacyScratch) this.safely('legacy scratch folder', () => removeScratch(this.legacyScratch!, conv.meta.id));
         this.broadcast({ t: 'deleted', convId: conv.meta.id });
         this.broadcast({ t: 'conversations', conversations: this.metas() });
         return;

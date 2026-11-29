@@ -718,7 +718,7 @@ test('codex compact: runs as its own turn but reports only compacted; usage stil
   s.send('b', 'Reply with exactly the word TWO'); // held until the compaction ends
   await p;
   assert.equal(r.count('compacted'), 1);
-  assert.deepEqual(r.log.find((e) => e.ev === 'compacted')!.data, { turn: true }, 'Codex runs it as a turn of its own, counted as one');
+  assert.equal(r.count('turnCounted'), 1, 'Codex runs it as a turn of its own, counted as one');
   assert.equal(fake.server.calls('thread/compact/start')[0].threadId, r.sessionId);
   assert.equal(r.log.filter((e) => e.ev === 'usage').at(-1) && true, true);
   await done(r, 2);
