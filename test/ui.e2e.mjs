@@ -356,9 +356,12 @@ try {
   await page.keyboard.press('ArrowRight');
   check('→ opens it again', (await panel.locator('div.row', { hasText: 'helper job' }).count()) === 1);
 
-  // Stop: the ■ on a busy helper's row stops it.
+  // Stop: the ■ on a busy helper's row stops it. Shell job's row keeps the keyboard focus, so its preview
+  // opens above busy one's row: pressing Stop moves the focus, and the preview must not close (moving Stop
+  // from under the pointer) before the click lands.
   const busyOne = rowOf('busy one');
   await busyOne.locator('.dot.running, .dot.waiting').first().waitFor({ timeout: 90_000 });
+  await rowOf('shell job').locator('.preview').waitFor({ timeout: 10_000 });
   const stopBtn = busyOne.getByRole('button', { name: /^Stop / });
   check('the stop button on a working helper\'s row is labelled "Stop"', await stopBtn.locator('.label').isVisible());
   await page.screenshot({ path: `${shots}/3b-stop-${scheme}.png` });
