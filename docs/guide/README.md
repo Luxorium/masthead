@@ -4,8 +4,10 @@ Masthead is an app on your own computer that runs a team of AI helpers for you, 
 You talk to one main assistant. When the work calls for it, it brings in helpers, using the Claude
 Code (or Codex) already installed and signed in on your computer.
 
-These pages are for Masthead 0.2.0. The words in **bold** are the words
-you will see on the page.
+These pages describe Masthead 0.3.0-beta.1. The words in **bold** are the words you will see
+on the page. For a stable install, use [Masthead 0.2.0](https://github.com/Luxorium/masthead/releases/latest)
+and its [versioned guide](https://github.com/Luxorium/masthead/tree/v0.2.0/docs/guide).
+Use the [install steps below](installing.md) to download and check either version.
 
 1. [Installing Masthead](installing.md): Windows, macOS and Linux.
 2. [Your first chat](first-chat.md)

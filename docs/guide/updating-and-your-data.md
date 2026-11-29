@@ -43,36 +43,32 @@ Updating restarts Masthead, which stops any helper that is working. Wait until t
 When updating from 0.2.0, a main assistant that was in the middle of a task does not carry on by
 itself afterwards: send it any message.
 
-A restart also stops the browsers, servers and other programs the agents left running, such as a
-browser a helper signed in to a website with. On Linux, when Masthead runs as the service (0.3.0 and
-later), you can keep those instead: in Settings, turn on **Keep agents’ programs running when
-Masthead restarts**. They are then kept for the agent that started them, until it finishes, its chat
-is deleted, you press **Stop all**, or 6 hours pass without it being woken. The agents themselves
-still stop during the restart; one whose programs were kept is told so in one short line with its
-next message. The setting is off by default, and it is not shown on macOS, on
-Windows, or when you start Masthead yourself in a terminal: there a restart always stops them.
+A restart normally stops browsers, servers and other programs the agents left running. In
+0.3.0-beta.1, the Linux systemd user service on cgroup v2 can keep Claude Code agents' programs.
+Enable **Keep agents’ programs running when Masthead restarts** in Settings. Programs survive
+until their agent finishes, its chat is deleted, you press **Stop all**, or 6 hours pass without
+the agent being woken. The agent itself stops during the restart and is told if its programs
+were kept. This setting is off by default. The shared Codex app-server restarts with Masthead.
 
-New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
-Masthead is not on the npm registry; it may be later.
+Choose **Latest** for the stable release or **Pre-release** to try a beta. Masthead
+packages are distributed through [GitHub releases](https://github.com/Luxorium/masthead/releases).
 
-**If you installed with the install commands:** run the install commands for your system from
-[Installing Masthead](installing.md) again, with the new version number in place of the old one in
-each line (the release lists the `.tgz` file and `SHA256SUMS`), then `masthead stop` and `masthead`.
-If you use the service, run `masthead service install` instead of `masthead`; it restarts the
-service with the new version. Download the file first, as those commands do: npm 12 refuses
-`npm install -g` with a web address.
+**If you installed with the install commands:** set the new version in the `version` setting
+and follow the steps for your system. They download the matching `.tgz` and `SHA256SUMS` and
+verify the checksum before installing the local file. Then run `masthead stop` and `masthead`.
+If you use the service, run `masthead service install` instead of `masthead` to restart it
+with the new version. [Install commands](installing.md)
 
 **Once after updating to 0.2.1 or later, if you use the service:** run `masthead service install`
 (or `scripts/install.sh` again). It rewrites the service so that one program running out of memory no
 longer stops Masthead. `masthead doctor` and `masthead service status` say when the service is out
-of date. Updating to 0.3.0 adds nothing to do here: the service stays the same, and on Linux the
-service gives each agent's programs a group of their own by itself (see **Agent processes** in
-[Troubleshooting](troubleshooting.md)).
+of date. On supported Linux systems, process groups take effect when the service next starts.
+See **Agent processes** in [Troubleshooting](troubleshooting.md).
 
 **If you installed from source:**
 
 1. In the `masthead` folder you downloaded: `git fetch --tags`, then `git checkout v<new version>`
-   (for example `git checkout v0.2.1`).
+   (for example `git checkout v0.2.1-beta.1`).
 2. Windows and macOS (and Linux if you installed with npm):
    1. `npm ci`
    2. `npm pack`
