@@ -145,6 +145,27 @@ Codex's own (`system`) skills at the time are refused when named with `$`: `crea
 
 **Only the person's messages are checked.** A message from another agent reaches a Claude Code agent inside an `<agent-message>` envelope, so it never starts with a command. Codex runs a `$name` anywhere in the text, and messages, tasks and reports between agents are not checked, so an agent could name a Codex skill in a message to a Codex agent (read from the code, not tried).
 
+### Nothing in front of a command: `startsWithCommand()`
+
+Claude Code runs a command only when it is the very first thing in the message. So when the person's
+text starts with a name the agent's program runs (`startsWithCommand(backendId, text, list)`: the
+leading `/name` resolves in the program's list for the folder; before the list is known, only the
+built-ins in `ALLOW` count), Masthead puts nothing in front of it: the "sent while answering" line,
+the tidy hint, the restart note (`Conversation.userSend`) and the effort note (`Agent.userMessage`)
+wait for the next message. The conversation asks the app (`ConversationHost.isCommand`, answered by
+`ComposerCommands.isCommand` from the lists it already has; no new ask).
+
+Any other text that starts with `/` is ordinary text: a path such as `/home/me/notes.md is out of date`
+(a `/` inside the first word) or a word that is no command, such as `/tmp looks full`. It is neither
+refused nor held back, and gets the usual lines. Seen live with Claude Code 2.1.332 on Haiku: both
+reach the model as text (no "unknown command"), and the lead answers them. Codex treats `/` as text
+anyway (`test/composer.test.ts` checks the text reaches `turn/start` unchanged).
+
+A skill or command added while an agent's session is running is listed in the menu (the list is asked
+of a new short-lived Claude Code), but that running session loads skills only when it starts, so it
+may answer that it does not know it until it next starts (seen live). Masthead does not pass
+`/reload-skills` (it changes the session).
+
 ### The menu: `menuCommands()`
 
 What the `/` menu offers for an agent on a program: exactly what `commandRefusal()` lets through. For each name (case-insensitive, first row wins) it takes the row a typed name runs (`resolveCommand()`), so a person's command hidden by a refused built-in is left out; names starting with `__` are left out. The person's own come first, then the allowed built-ins, each sorted by name. Each becomes an `AgentCommand` (`insert` is `/name` or `$name`); the description and hint are made one line, cut at 160 characters. Masthead's own `/compact` is added by the page, for the lead of a chat that has started.

@@ -5,7 +5,7 @@
  */
 import type { AgentCommand } from '../../shared/composer.js';
 import type { Backend, BackendCommand } from '../backends/types.js';
-import { commandRefusal, menuCommands, prefixOf, startsWithCommand } from '../core/commands.js';
+import { commandRefusal, leadingSlashName, menuCommands, prefixOf, startsWithCommand } from '../core/commands.js';
 
 /** A program's list is asked again after this long. */
 const LIST_MS = 60_000;
@@ -69,10 +69,18 @@ export class ComposerCommands {
     if (!backend) return null;
     const prefix = prefixOf(backend.id);
     // Only a message that can name a command is checked (and makes the program's list be asked for).
-    if (!prefix || (prefix === '/' ? !startsWithCommand(text) : !/(^|\s)\$[A-Za-z0-9_]/.test(text))) return null;
-    const entry = this.lists.get(`${backend.id}\0${cwd}`);
-    const known = entry?.value ?? this.latest.get(backend.id) ?? null;
-    if (entry?.value === undefined) void this.list(backend, cwd);
-    return commandRefusal(backend.id, text, known);
+    if (!prefix || (prefix === '/' ? !leadingSlashName(text) : !/(^|\s)\$[A-Za-z0-9_]/.test(text))) return null;
+    if (this.lists.get(`${backend.id}\0${cwd}`)?.value === undefined) void this.list(backend, cwd);
+    return commandRefusal(backend.id, text, this.known(backend.id, cwd));
+  }
+
+  /** Whether `text` starts with a command the program on `backendId` runs in `cwd`, from what is known now. */
+  isCommand(backendId: string, cwd: string, text: string): boolean {
+    return startsWithCommand(backendId, text, this.known(backendId, cwd));
+  }
+
+  /** This folder's list, else the program's latest (its built-in names are the same in every folder). */
+  private known(backendId: string, cwd: string): BackendCommand[] | null {
+    return this.lists.get(`${backendId}\0${cwd}`)?.value ?? this.latest.get(backendId) ?? null;
   }
 }

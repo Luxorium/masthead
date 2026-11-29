@@ -17,7 +17,8 @@ and the files in the chat's folder (type `@`).
 4. Send the message as usual. It is sent exactly as you typed it.
 
 Enter on a command you have typed out in full sends it at once. Esc closes the list and leaves what
-you typed. A path such as `/home/me/notes` is not taken for a command.
+you typed. A message that starts with a path such as `/home/me/notes.md` or `/tmp`, or with any `/word`
+that is not a command, is sent as ordinary text.
 
 What the list holds:
 
@@ -42,6 +43,9 @@ Code's own:
 To find the list, Masthead starts Claude Code briefly in the chat's folder and sends it nothing, so
 it costs nothing. It runs none of your hooks and starts none of your connected services, so commands
 from connected services are not in the list. They still work when you type them.
+
+A skill or command you add while a chat is running shows in the list at once, but an agent that is
+already running learns of it only when it next starts. Until then it may say it does not know it.
 
 ### On Codex
 

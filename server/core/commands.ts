@@ -77,13 +77,24 @@ export function prefixOf(backendId: string): '/' | '$' | null {
 
 const NAME = String.raw`([A-Za-z0-9_][\w:.\-]*)(?=\s|$)`;
 
+/** The `/name` a message starts with, or null (a path such as /home/me/x is not one). */
+export function leadingSlashName(text: string): string | null {
+  return new RegExp(`^/${NAME}`).exec(text.trimStart())?.[1] ?? null;
+}
+
 /**
- * Whether a message starts with `/name`: Claude Code runs it as a command only when it is the very
- * first thing in the message, so Masthead adds nothing in front of such a message (a note it would
- * have added waits for the next one).
+ * Whether a message starts with a command the agent's program runs (`list`: its list for the folder,
+ * or null when not known yet; then only the built-in names Masthead passes count). Claude Code runs a
+ * command only when it is the very first thing in the message, so Masthead adds nothing in front of
+ * such a message (a note it would have added waits for the next one). Any other text that starts
+ * with `/`, such as `/tmp looks full`, is ordinary text and is treated as such (Claude Code 2.1.332
+ * passes it to the model as it is).
  */
-export function startsWithCommand(text: string): boolean {
-  return new RegExp(`^/${NAME}`).test(text.trimStart());
+export function startsWithCommand(backendId: string, text: string, list: readonly BackendCommand[] | null): boolean {
+  if (prefixOf(backendId) !== '/') return false;
+  const name = leadingSlashName(text);
+  if (!name) return false;
+  return list ? !!resolveCommand(name, list) : (ALLOW[backendId] ?? []).includes(name.toLowerCase());
 }
 
 /** The row a typed name runs: a built-in row of that name wins, then any row of that name, then an alias (sdk.d.ts, SlashCommand.builtin). */

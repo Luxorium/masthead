@@ -28,7 +28,6 @@ import {
 import { Agent, clip, type AgentHost, type TurnOutcome } from '../runtime/agent.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
 import { messageEnvelope, reportEnvelope } from './prompts.js';
-import { startsWithCommand } from './commands.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
@@ -56,6 +55,8 @@ export interface ConversationHost {
   backendProblem?(backendId: string): string | undefined;
   /** A program's name for agents ("Codex"); the id when unknown. */
   backendLabel?(backendId: string): string;
+  /** Whether `text` starts with a command program `backendId` runs in `cwd` (core/commands.ts startsWithCommand); false when not known. */
+  isCommand?(backendId: string, cwd: string, text: string): boolean;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
@@ -579,8 +580,8 @@ export class Conversation implements AgentHost, TeamActions {
     // get two answers that say the same thing.
     // Only when what it is answering came from the person: a busy turn for a helper's report is not a
     // previous message of theirs.
-    // A message that starts with a command (/name) must reach the program as it is: notes wait for the next one.
-    const command = startsWithCommand(text);
+    // A message that starts with a command of the agent's program must reach it as it is: notes wait for the next one.
+    const command = this.isCommand(target, text);
     let content = !command && target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
     this.personPending.add(target.id);
     if (target === this.lead && !command) {
@@ -681,6 +682,10 @@ export class Conversation implements AgentHost, TeamActions {
     return this.host.settings();
   }
   /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
+  /** Whether `text` starts with a command `agent`'s program runs (a path such as /tmp is not one). */
+  isCommand(agent: Agent, text: string): boolean {
+    return this.host.isCommand?.(this.backendId(agent), this.meta.cwd, text) ?? false;
+  }
   backendId(agent: Agent): string {
     return agent.info.backend || this.spec(agent.tier).backend;
   }

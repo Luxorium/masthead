@@ -100,6 +100,10 @@ const check = (name: string, ok: boolean) => {
   if (!ok) process.exitCode = 1;
 };
 
+// A project skill for step 11, there before any agent starts (Claude Code loads skills when a session starts).
+mkdirSync(join(dir, '.claude', 'skills', 'greet'), { recursive: true });
+writeFileSync(join(dir, '.claude', 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Says the test phrase\n---\nWhen this skill is used, reply with exactly: SKILL-RAN-5150\n');
+
 try {
   log('--- 1. chain: lead -> second tier -> third tier, reports travel back up');
   app.handle(client, {
@@ -256,8 +260,6 @@ try {
   check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
 
   log('--- 11. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
-  mkdirSync(join(dir, '.claude', 'skills', 'greet'), { recursive: true });
-  writeFileSync(join(dir, '.claude', 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Says the test phrase\n---\nWhen this skill is used, reply with exactly: SKILL-RAN-5150\n');
   mkdirSync(join(dir, 'notes'), { recursive: true });
   writeFileSync(join(dir, 'notes', 'secret.txt'), 'The secret word is PELICAN-7731.\n');
   const replies: Record<string, any> = {};
@@ -280,6 +282,12 @@ try {
   await until('lead starts', () => lead()?.status !== 'idle', 30_000);
   await until('the skill turn settles', settled);
   check('a project skill sent as /greet runs', /SKILL-RAN-5150/.test(leadText()));
+  // Text that starts with / but names no command is ordinary text: it reaches the lead and is answered.
+  app.handle(client, { t: 'send', convId, text: '/tmp looks full. Reply with exactly the word TMP-OK.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the /tmp turn settles', settled);
+  const lastUser = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'user').at(-1) as { text?: string } | undefined;
+  check('a message starting with a path (/tmp …) reaches the lead as text and is answered', lastUser?.text?.startsWith('/tmp looks full') === true && /TMP-OK/.test(leadText()));
   const toolsBefore = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').length;
   app.handle(client, { t: 'send', convId, text: 'What is the secret word in @notes/secret.txt? Answer from what you were given, in one line, without using any tool.' });
   await until('lead starts', () => lead()?.status !== 'idle', 30_000);

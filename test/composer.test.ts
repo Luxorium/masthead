@@ -12,6 +12,9 @@ import { ComposerCommands } from '../server/app/composer.ts';
 import { clearFileCache, fuzzyScore, searchFiles } from '../server/app/files.ts';
 import { claudeCommands, fromSdk } from '../server/backends/claude/commands.ts';
 import { fromSkills } from '../server/backends/codex/skills.ts';
+import { CodexBackend } from '../server/backends/codex/index.ts';
+import { FakeCodex } from '../server/backends/codex/testing/fake-app-server.ts';
+import { Recorder, spec } from './backend-conformance.ts';
 import { FAKE_COMMANDS, FAKE_PNG as PNG } from '../server/backends/fake/index.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
 import type { Backend, BackendCommand } from '../server/backends/types.ts';
@@ -407,9 +410,8 @@ test('app: a read device that asks is refused by the gate, and nothing is listed
 
 test('commands: a message that starts with a command reaches the program unchanged, notes wait for the next one', async () => {
   const { app, client, got, dir } = await setup();
-  assert.equal(startsWithCommand('  /greet x'), true);
-  assert.equal(startsWithCommand('/home/me/x'), false);
-  assert.equal(startsWithCommand('say /greet'), false);
+  app.handle(client, { t: 'commands', convId: null, cwd: dir, ref: 'warm' });
+  await tick(20);
   app.handle(client, { t: 'send', convId: null, cwd: dir, text: 'Count slowly to three', ref: 'a' });
   await tick(20);
   const convId = (got.find((m) => m.t === 'created') as { convId: string }).convId;
@@ -417,11 +419,46 @@ test('commands: a message that starts with a command reaches the program unchang
   // Sent while the lead is still answering: an ordinary message would get the "sent while answering" line.
   app.handle(client, { t: 'send', convId, text: '/greet please', ref: 'b' });
   app.handle(client, { t: 'send', convId, text: 'plain words', ref: 'c' });
+  app.handle(client, { t: 'send', convId, text: '/tmp looks full', ref: 'd' });
   await tick(400);
   const registry = app.registry as unknown as { get(id: string): { sessions: Array<{ received: Array<{ content: unknown }> }> } };
   const sessions = registry.get('fake').sessions;
   const texts = sessions.flatMap((s) => s.received.map((r) => (typeof r.content === 'string' ? r.content : JSON.stringify(r.content))));
   assert.ok(texts.includes('/greet please'), JSON.stringify(texts));
   assert.ok(texts.some((t) => t !== 'plain words' && t.endsWith('plain words')), 'an ordinary message in the same moment does get the line in front');
+  assert.ok(texts.some((t) => t !== '/tmp looks full' && t.endsWith('/tmp looks full')), 'so does text that starts with a path: it is not a command');
+  assert.equal(got.find((m) => m.t === 'error' && (m.ref === 'b' || m.ref === 'd')), undefined, 'neither is refused');
   assert.equal(conv.lead.id.length > 0, true);
+});
+
+test('commands: only a name the program runs counts as a command; paths and other /words are ordinary text', () => {
+  for (const text of ['/greet', '  /greet x', '/review', '/new thing', '/Model x']) assert.equal(startsWithCommand('claude-code', text, CLAUDE_LIST), true, text);
+  for (const text of ['/home/user/project/notes.md is out of date', '/tmp looks full', '/tmp', '/etc/hosts', '/usr/bin/env node', 'say /greet', '/ alone', '//comment', '/greet-not-a-command', 'C:/x', '']) {
+    assert.equal(startsWithCommand('claude-code', text, CLAUDE_LIST), false, text);
+  }
+  // Before the list is known only the built-ins Masthead passes count; a refused one never gets this far.
+  assert.equal(startsWithCommand('claude-code', '/init', null), true);
+  assert.equal(startsWithCommand('claude-code', '/greet', null), false);
+  assert.equal(startsWithCommand('claude-code', '/tmp is full', null), false);
+  // Codex: `/` is not special, and a skill is run wherever $name is, so nothing is ever held back.
+  assert.equal(startsWithCommand('codex', '/greet', CODEX_SKILLS), false);
+  assert.equal(startsWithCommand('codex', '$greet', CODEX_SKILLS), false);
+  // Paths and unknown /words are never refused either.
+  for (const text of ['/home/user/project/notes.md is out of date', '/tmp looks full']) {
+    assert.equal(commandRefusal('claude-code', text, CLAUDE_LIST), null, text);
+    assert.equal(commandRefusal('claude-code', text, null), null, text);
+    assert.equal(commandRefusal('codex', text, CODEX_SKILLS), null, text);
+  }
+});
+
+test('commands: on Codex, text that starts with / reaches the app-server exactly as typed', async () => {
+  const fake = new FakeCodex();
+  const backend = new CodexBackend({ path: '/fake/codex', dataDir: mkdtempSync(join(tmpdir(), 'mh-codex-')), runCli: fake.runCli, spawnAppServer: fake.spawnAppServer, env: {} });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('m1', '/tmp looks full');
+  await r.until('a turn', () => r.turns.length >= 1 || r.exitedWith !== null, 5000);
+  const input = fake.server.calls('turn/start')[0]?.input;
+  assert.deepEqual(input?.filter((p: { type: string }) => p.type === 'text').map((p: { text: string }) => p.text), ['/tmp looks full']);
+  await backend.dispose();
 });

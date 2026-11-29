@@ -1027,9 +1027,11 @@ test('agent: the effort is said again only when it changed since the agent was l
   assert.doesNotMatch(text(2), /thinking effort/);
 });
 
-test('agent: nothing goes in front of a command (/name); the effort note waits for the next message', async () => {
+test('agent: nothing goes in front of a command of its program; the effort note waits for the next message', async () => {
   const sched = new Scheduler(() => 1);
   const { host, processes } = fakeHost(sched);
+  // The host knows /greet as a command of this agent's program (the conversation asks the app).
+  (host as { isCommand?: (a: unknown, t: string) => boolean }).isCommand = (_a, t) => t.startsWith('/greet');
   const a = new Agent({ ...info('bravo'), effort: 'high' }, host, { owesReport: true, seed: 'task' });
   a.start();
   await ticks();
@@ -1043,7 +1045,7 @@ test('agent: nothing goes in front of a command (/name); the effort note waits f
   a.deliver('/greet now');
   await ticks();
   assert.equal(text(1), '"/greet now"');
-  a.deliver('next thing');
+  a.deliver('/tmp is full');
   await ticks();
-  assert.match(text(2), /^"?\(Your thinking effort is now low\.\)\\nnext thing/);
+  assert.match(text(2), /^"?\(Your thinking effort is now low\.\)\\n\/tmp is full/, 'a path is ordinary text: the note goes in front');
 });

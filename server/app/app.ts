@@ -186,6 +186,13 @@ export class App implements ConversationHost {
   }
 
   /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
+  /** Whether `text` starts with a command program `backendId` runs in `cwd` (ConversationHost; app/composer.ts). */
+  isCommand(backendId: string, cwd: string, text: string): boolean {
+    // The backend that runs it (the registry may stand one in for another, e.g. the test program).
+    const backend = this.registry.get(backendId);
+    return !!backend && this.commands.isCommand(backend.id, cwd, text);
+  }
+
   backendProblem(backendId: string): string | undefined {
     return this.registry.get(backendId) ? undefined : this.registry.unavailableReason(backendId);
   }
