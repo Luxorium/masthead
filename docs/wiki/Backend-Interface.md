@@ -162,40 +162,44 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 
 `BackendStatus` (line 16) is `BackendInfo & { models: ModelInfo[] }`: what the page learns about one backend.
 
-### `class BackendRegistry` (line 30)
+`RegistryOptions` (line 18): `env`, `claude`, `findClaude`, `codex` (options, or `false` to leave Codex out) and, from 0.3.0, `extra?: Backend[]`: more backends for tests only (for example two fakes for a mixed team), each replacing one of the same id.
+
+### `class BackendRegistry` (line 32)
 
 | Member | Behaviour |
 |---|---|
-| constructor (line 36) | With `MASTHEAD_BACKEND=fake` but no `MASTHEAD_ALLOW_FAKE=1` it **throws** ("for tests only"). With both, it holds only a `FakeBackend` (step time from `MASTHEAD_FAKE_STEP_MS`, default 20 ms here) and returns. Otherwise it holds `ClaudeBackend` (from the `ClaudeInfo` found at start-up) and, unless `codex: false`, `CodexBackend`. Before detection, Claude Code's status is as found at start-up (`signedIn: null`, no models) and Codex has no status at all. |
+| constructor (line 38) | With `MASTHEAD_BACKEND=fake` but no `MASTHEAD_ALLOW_FAKE=1` it **throws** ("for tests only"). With both, it holds a `FakeBackend` (step time from `MASTHEAD_FAKE_STEP_MS`, default 20 ms here), plus the second fake program when `MASTHEAD_FAKE_SECOND` is `1` or `missing` (`secondFake()`, see [Fake backend](Source-Backend-Fake.md)) and any `extra` backends, and returns. Otherwise it holds `ClaudeBackend` (from the `ClaudeInfo` found at start-up), unless `codex: false` `CodexBackend`, and any `extra` backends. Before detection, Claude Code's status is as found at start-up (`signedIn: null`, no models) and Codex has no status at all. |
 | `fake` | The `FakeBackend` when selected, else `null`. |
-| `detectAll()` (line 64) | Runs every backend's `detect()` in parallel, then `models()` for the available ones. Never throws: a failing `detect()` becomes `available: false` with its message as `error`; a failing `models()` keeps it available with a `warning` ("Its models could not be read: …"). Returns `status()`. |
-| `status()` (line 87) | Copies of every status, models included. |
-| `get(id)` (line 92) | The fake for **any** id when it is selected. Otherwise `undefined` when the status says `available: false`, else the backend (also for a backend not yet detected). |
-| `unavailableReason(id)` (line 99) | "There is no agent backend called …" for an unknown id; else the status's `error`, or "<label> cannot be used right now." |
-| `generatedProfiles()` (line 112) | `[codexProfile(models)]` when Codex is detected and available; `[]` with the fake or without Codex. |
-| `dispose()` (line 119) | Calls every backend's `dispose?()`, ignoring failures. `App.shutdown()` calls it. |
+| `detectAll()` (line 70) | Runs every backend's `detect()` in parallel, then `models()` for the available ones. Never throws: a failing `detect()` becomes `available: false` with its message as `error`; a failing `models()` keeps it available with a `warning` ("Its models could not be read: …"). Returns `status()`. |
+| `status()` (line 93) | Copies of every status, models included. |
+| `get(id)` (line 101) | `undefined` when the status of `id` says `available: false`. Otherwise the backend registered under `id` (also one not yet detected); with the fake selected, the main fake for any id that has no fake of its own (so a second fake detected as not signed in gives `undefined`, and every other program the main fake). Before 0.3.0 the fake answered for every id. |
+| `label(id)` (line 108) | A program's name ("Codex") as detection reported it, else the registered backend's `label`, else the id itself. `App.backendLabel()` uses it for `list_agents`. |
+| `unavailableReason(id)` (line 113) | "There is no agent backend called …" for an unknown id; else the status's `error`, or "<label> cannot be used right now." |
+| `claudeInfo()` (line 120) | Claude Code as the latest detection saw it, in the shape of the page's old `claude` field. |
+| `generatedProfiles()` (line 126) | `[codexProfile(models)]` when Codex is detected and available; `[]` with the fake or without Codex. |
+| `dispose()` (line 133) | Calls every backend's `dispose?()`, ignoring failures. `App.shutdown()` calls it. |
 
 ### When detection runs
 
-- **At start-up, only for a real start**: the `App` constructor (`server/app/app.ts` line 86) calls `detectAll()` and then `backendsDetected()` only when neither `claude` nor `registry` was passed in. Tests decide themselves when to detect.
-- **On demand**: the page's `check_backends` message (`server/app/app.ts` line 371) runs `detectAll()`, then `backendsDetected()`, then broadcasts `{ t: 'backends', backends }`.
+- **At start-up, only for a real start**: the `App` constructor (`server/app/app.ts` line 107; the call is on line 127) calls `detectAll()` and then `backendsDetected()` only when neither `claude` nor `registry` was passed in. Tests decide themselves when to detect.
+- **On demand**: the page's `check_backends` message (`server/app/app.ts` line 548) runs `detectAll()`, then `backendsDetected()`, then broadcasts `{ t: 'backends', backends }`.
 
 `backendsDetected()` merges `generatedProfiles()` into the settings with `withBuiltInProfiles()`.
 
 ### How the page learns about backends
 
-A version 2 page gets `backends: BackendStatus[]` in its `state` (`server/app/app.ts` line 275, only when `hub.isV2(client)`; version 1 pages do not), and a `{ t: 'backends', backends }` message after each `check_backends`. The page keeps both in `store.backends` (`web/src/lib/store.svelte.ts`). Neither the `backends` field, the `backends` message nor `check_backends` is declared in `shared/protocol-v2.ts`: the state there is `Record<string, unknown>`, and the server casts the message.
+A version 2 page gets `backends: BackendStatus[]` in its `state` (`server/app/app.ts` line 404, only when `hub.isV2(client)`; version 1 pages do not), and a `{ t: 'backends', backends }` message after each `check_backends`. The page keeps both in `store.backends` (`web/src/lib/store.svelte.ts`). Neither the `backends` field, the `backends` message nor `check_backends` is declared in `shared/protocol-v2.ts`: the state there is `Record<string, unknown>`, and the server casts the message.
 
 ### `codexProfile(models)` and `server/backends/codex/families.ts`
 
-`codexProfile` (registry line 143) builds the built-in **Codex** team profile from the installed Codex's model list. `codexTeamModels()` (families line 32) orders the models:
+`codexProfile` (registry line 157) builds the built-in **Codex** team profile from the installed Codex's model list. `codexTeamModels()` (families line 32) orders the models:
 
 1. `parseCodexModel(id)` (families line 12) reads ids shaped `<word>-<version>-<family>`, e.g. `gpt-6.2-astra` → family `astra`, version `[6, 2]`. An id of another shape counts as its own family.
 2. For each family only the **newest version** is kept (versions compared number by number).
 3. Known families come first, in `CODEX_FAMILY_ORDER` (families line 9): **astra > sol > terra > luna**. This table is data: Codex's own catalogue has no capability rank.
 4. Unknown families follow in catalogue order (`order`, else list position).
 
-The profile takes the first **four** at most (one tier if only one model). Tier ids are `codex:0`, `codex:1`, …, `backend: 'codex'`, label = model label, colour from `PALETTE` in turn. Per tier (`TIER_SHAPE`, registry line 124):
+The profile takes the first **four** at most (one tier if only one model). Tier ids are `codex:0`, `codex:1`, …, `backend: 'codex'`, label = model label, colour from `PALETTE` in turn. Per tier (`TIER_SHAPE`, registry line 138):
 
 | Tier | Wanted effort | max | lean |
 |---|---|---|---|
@@ -224,12 +228,12 @@ Stopping a CLI must also stop the commands it started. Ending only the CLI leave
 - `ClaudeBackend.detect()` does not detect anything itself in 0.2.0: it returns what `findClaude()` found at start-up, and `models()` returns `[]`. So `check_backends` cannot notice a Claude Code installed or updated after start-up, and Claude Code has no model list.
 - A Claude Code that was found but whose `--version` failed has a `path` **and** an `error`; it still counts as `available`.
 - `get()` returns a backend that has not been detected yet (Codex before `detectAll()` finishes).
-- With the fake selected the registry's status has `models: []` until `detectAll()` runs, and `get()` hands out the fake whatever id is asked for.
+- With the fake selected the registry's status has `models: []` until `detectAll()` runs, and `get()` hands out the main fake for every id that has no fake of its own.
 - Two defaults for the fake's step time: 20 ms through the registry, 0 ms for `new FakeBackend()` in unit tests.
 
 ## Tests
 
-`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/backend-conformance.ts`: the shared conformance suite.
+`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/backend-conformance.ts`: the shared conformance suite.
 
 ## Related pages
 

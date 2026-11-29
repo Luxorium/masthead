@@ -9,7 +9,7 @@ import type { ClaudeInfo } from './claude/env.js';
 import { ClaudeBackend } from './claude/session.js';
 import { CodexBackend, type CodexOptions } from './codex/index.js';
 import { codexTeamModels } from './codex/families.js';
-import { FakeBackend, fakeBackendSelected } from './fake/index.js';
+import { FakeBackend, fakeBackendSelected, secondFake } from './fake/index.js';
 import type { Backend, BackendInfo, ModelInfo } from './types.js';
 
 /** What the page learns about one backend. */
@@ -23,6 +23,8 @@ export interface RegistryOptions {
   findClaude?: () => ClaudeInfo;
   /** Options for the Codex backend (tests pass a fake CLI); false leaves Codex out. */
   codex?: CodexOptions | false;
+  /** More backends, for tests only (e.g. two fakes for a mixed team); each replaces one of the same id. */
+  extra?: Backend[];
 }
 
 export const CODEX_PROFILE = 'codex';
@@ -42,6 +44,9 @@ export class BackendRegistry {
     if (this.fake) {
       this.backends.set(this.fake.id, this.fake);
       this.statuses.set(this.fake.id, { id: this.fake.id, label: this.fake.label, available: true, path: null, version: 'fake-1', signedIn: true, models: [] });
+      // The browser test of a mixed team: a second scripted program beside the first.
+      const second = secondFake(env.MASTHEAD_FAKE_SECOND, Number(env.MASTHEAD_FAKE_STEP_MS) || 20);
+      for (const b of [...(second ? [second] : []), ...(opts.extra ?? [])]) this.backends.set(b.id, b);
       return;
     }
     const claude = opts.claude ?? { path: null, version: null };
@@ -58,6 +63,7 @@ export class BackendRegistry {
       models: [],
     });
     if (opts.codex !== false) this.backends.set('codex', new CodexBackend(opts.codex ?? {}));
+    for (const b of opts.extra ?? []) this.backends.set(b.id, b);
   }
 
   /** Detects every backend and reads the models of the usable ones. Never throws. */
@@ -88,11 +94,19 @@ export class BackendRegistry {
     return [...this.statuses.values()].map((s) => ({ ...s, models: s.models.map((m) => ({ ...m })) }));
   }
 
-  /** The backend for `id` if it can be used now; the fake stands in for all when selected. */
+  /**
+   * The backend for `id` if it can be used now. When the fake is selected it stands in for every program
+   * it was not given a fake of its own for.
+   */
   get(id: string): Backend | undefined {
-    if (this.fake) return this.fake;
     if (this.statuses.get(id)?.available === false) return undefined;
+    if (this.fake) return this.backends.get(id) ?? this.fake;
     return this.backends.get(id);
+  }
+
+  /** A program's name ("Codex"), as detection reported it; the id when it is not known. */
+  label(id: string): string {
+    return this.statuses.get(id)?.label ?? this.backends.get(id)?.label ?? id;
   }
 
   /** Why `id` cannot be used, for the error an agent on it gets. */

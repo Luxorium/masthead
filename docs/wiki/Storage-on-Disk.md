@@ -34,7 +34,7 @@ Masthead writes two kinds of files: the **settings** (in the config folder) and 
 
 ### Usage notices and scratch folders (0.2.1)
 
-- **`<data>/usage.json`**: `{ "version": 1, "notices": [...] }`, the latest usage-limit notice per kind (`type`), so a newly opened tab shows them at once. Rewritten with `writeFileAtomic` (mode 0600, folder 0700) every time a backend reports one (`App.rateLimit()`, `server/app/app.ts:232-236`). On start `loadUsage()` keeps only notices whose `status` is `allowed`, `allowed_warning` or `rejected` and whose `resetsAt` is still in the future; a missing, unreadable or other-version file gives none (`server/app/app.ts:41-52`, `:101-102`). Not written when `App` is given its own store (tests).
+- **`<data>/usage.json`**: `{ "version": 1, "notices": [...] }`, the latest usage-limit notice per program and window, so a newly opened tab shows them at once. Since 0.3.0 each notice may carry `backend` (the program that sent it), and notices are kept by `usageKey()`, `<backend>|<type>` (before: by `type` only). Rewritten with `writeFileAtomic` (mode 0600, folder 0700) every time a backend reports one (`App.rateLimit()`, `server/app/app.ts:254-259`). On start `loadUsage()` keeps only notices whose `status` is `allowed`, `allowed_warning` or `rejected` and whose `resetsAt` is still in the future, and gives a notice without `backend` one from its window id: a `type` with a `:` (Codex's `<limit>:<span>`) is `codex`, anything else `claude-code`. A missing, unreadable or other-version file gives none (`server/app/app.ts:42-61`, `:111`). Not written when `App` is given its own store (tests).
 - **Scratch folders**: one private temporary folder per conversation, `<scratch root>/<conversation id>/`, given to its agents as `TMPDIR` (Claude Code; a Codex agent is told the folder and may write in it, without `TMPDIR`) ([server/service/scratch.ts](Source-Service.md#scratchts)). Not in the data folder: they live in the cache folder, which is not backed up or roaming (`scratchRoot()`, `server/service/scratch.ts:16-22`):
 
   | Linux | macOS | Windows | `MASTHEAD_DATA_DIR` set |
@@ -59,7 +59,7 @@ A `StoredConversation`, written as compact JSON:
 
 - `format`: 2.
 - `meta`: `id`, `title`, `cwd` (the folder the agents work in), `createdAt`, `updatedAt`, `leadId`, `profileId` (the team profile, new in 0.2.0; missing means `claude`), `team` (the profile's tiers copied at creation), and the optional [team-compaction](Compact-Team.md) fields described below (`compact`, `compactMark`, `compactSuggested`, `autoCompact`). `busy` is never stored.
-- `agents`: one `StoredAgent` each: `info` (the full `AgentInfo`), `sessionId` (or null), `owesReport` (saved, but ignored on load: after a restart nobody is waiting for a report), and `seed` (only for an agent that never started, so a later wake-up still has its task).
+- `agents`: one `StoredAgent` each: `info` (the full `AgentInfo`, with `backend` since 0.3.0, see below), `sessionId` (or null), `owesReport` (saved, but ignored on load: after a restart nobody is waiting for a report), and `seed` (only for an agent that never started, so a later wake-up still has its task).
   An archived helper is an ordinary entry here whose `info.archived` holds when it was archived (ms since 1970). On load, `Conversation`'s state for it is rebuilt with `archived` set, so it stays out of the team, cannot be woken and is left out of the "closed while working" note.
 - `stoppedByPerson` (since 0.1.4): ids of agents the person stopped, which other agents may not wake.
 - `agentMessages` (since 0.1.4): how many messages the agents have sent each other, counted against the limit of 1000.
@@ -131,6 +131,18 @@ Writes go through `App.safely()`. A failure, such as a full disk, is logged once
 - Files are created with mode `0600` and folders with mode `0700`. (On Windows these modes have little effect; the folders' default permissions apply.)
 - Every conversation id and agent id used in a path must match `^[A-Za-z0-9_-]{1,64}$`, so a crafted id cannot point outside the conversations folder. Blob names must be 64 hex characters.
 
+### Fields added in 0.3.0 (mixed teams)
+
+All optional, filled on load, and no version changed: storage `FORMAT` stays 2 (`server/storage/migrate.ts`), `usage.json` stays version 1, `settings.json` stays format 2. A version bump would make 0.2.x refuse the files; with optional fields a downgrade still opens them.
+
+| File | Field | Missing (data from 0.2.x) |
+|---|---|---|
+| `conversation.json` | `agents[].info.backend`: the agent's program, fixed when it was created | `Conversation.restore()` sets what 0.2.x ran the agent on (`programOfTier()`): its tier's backend in the settings, else in `meta.team`, else `claude-code`. Saved with the next write. |
+| `usage.json` | `notices[].backend`: the program that sent the notice | `loadUsage()` tells it from the window id (above). |
+| `settings.json` | `leanNoticeDone`: the person answered the one-time notice about teams whose second level leaves out connected services | Not answered yet: the page shows the notice when a team's second level is lean. Only `true` is accepted ([Team profiles and settings](Team-Profiles-and-Settings.md#validation-in-one-place)). |
+
+Test: `test/mixed-team.test.ts` loads `test/fixtures/v0.2.1/`, data written by 0.2.1's own code on its fake backend ([Tests](Source-Tests.md)).
+
 ## Reading back
 
 At start-up `App` calls `Store.loadAll()`. It reads every folder whose name is a safe id and whose `conversation.json` parses, has a matching `meta.id` and has a format this version can read. Anything else is skipped, so one bad file does not stop the app. Each conversation is rebuilt with `Conversation.restore()`. Agents that were working are marked stopped, and the lead gets a note naming them. See [Restarting with saved conversations](Walkthrough-Restarting-the-App.md).
@@ -142,6 +154,16 @@ Transcripts are not loaded at start-up. They are read when a page asks for them,
 - **0.2.0 reads 0.1.x data unchanged.** The Linux folders are the same. A conversation file without `format` is format 1, which has the same shape. Tier ids `lead`/`opus`/`sonnet`/`haiku` belong to the built-in `claude` profile. A `user` item's image count still loads. A settings file without `version` is migrated into the `claude` profile.
 - **Backups before the first rewrite.** `settings.json.v1.bak` is copied when a 0.1.x settings file is loaded. `conversation.json.v1.bak` is copied when a 0.1.x conversation is first saved again. Neither backup is ever overwritten.
 - **Going back.** 0.1.x does not know `format` 2, `profiles` or blob references. To downgrade, restore the `.v1.bak` files. Changes made under 0.2.0 after the backup are lost, and images added under 0.2.0 do not show. The transcript `.jsonl` files keep the same line format and have no backup. This page does not claim a 0.1.x build was tried against 0.2.0 data.
+
+## Going back from 0.3.0 to 0.2.x
+
+0.2.x reads 0.3.0 data: the files keep their versions, and it keeps the new fields it does not know in `conversation.json` (its `Conversation.restore()` copies each `info` whole). Read from the 0.2.x code (the commit before the mixed-team changes, `51e1063`), not tried:
+
+- 0.2.x ignores `AgentInfo.backend` and looks each agent's program up by its tier in the settings at every launch (`App.backend(tier)`). A mixed team still runs tier by tier.
+- An agent whose tier was moved to another program after it started is resumed on the tier's new program, which does not have its session: it starts afresh without its memory (the runtime's one fresh try after a missing session), or fails if its model does not exist there.
+- Conversations of a deleted Codex team run on Claude Code again (0.2.x does not look in `meta.team`).
+- 0.2.x's team editor will not save a mixed team until every level uses one program, and lists the team as unusable while any of its programs is not ready.
+- `sanitizeSettings()` of 0.2.x drops `leanNoticeDone`, so after the next settings save under 0.2.x the connected-services notice can show once more in 0.3.0.
 
 ## Related pages
 

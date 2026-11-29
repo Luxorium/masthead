@@ -49,7 +49,7 @@ sequenceDiagram
 
 ## The lead's turn after a restart
 
-`afterRestart()` (`server/core/conversation.ts` line 310) collects what the restart left undone:
+`afterRestart()` (`server/core/conversation.ts` line 327) collects what the restart left undone:
 
 - **Cut-off helpers.** `restartNote()` (line 419) finds non-archived agents that are `stopped` with exactly `CLOSED_WHILE_WORKING`. It returns two texts naming each one with its title and who started it, e.g. `bravo (Audit, started by alpha)`: `lead` (they were stopped before they finished, their work is kept in their session, resume the ones still needed with `send_message` or tell their parent; they are not finished work) and `page` ("Masthead was restarted while a helper was working, so it was stopped: …"). Because it reads the stored error, it survives saves and further restarts until the lead is told.
 - **An unanswered message.** `unansweredPersonMessage()` (line 381) reads the lead's last 50 items (`host.lastItems`, else `readItems`) from the end: a `text`, `thinking` or `tool` item first means it was answered; the first `user` item found is the unanswered one unless it is empty, starts with `/compact`, or is `meta.restartResent` (already sent again once).

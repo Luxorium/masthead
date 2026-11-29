@@ -8,13 +8,14 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { App, type Client } from '../server/app/app.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
-import { DISALLOWED } from '../server/backends/claude/session.ts';
+import { ClaudeBackend, DISALLOWED } from '../server/backends/claude/session.ts';
+import { FakeBackend } from '../server/backends/fake/index.ts';
 import { zodShape } from '../server/backends/claude/mcp.ts';
 import { ASK_CLOSED, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, askToolDef, readOpenAsk, readQuestions } from '../server/core/ask.ts';
 import type { Conversation } from '../server/core/conversation.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
-import { isAskTool, type Item, type PermissionRequest } from '../shared/protocol.ts';
+import { isAskTool, type Item, type PermissionRequest, type TeamProfile, type TierSpec } from '../shared/protocol.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, f: () => boolean, ms = 5000): Promise<void> {
@@ -243,8 +244,9 @@ test('ask: a read device cannot answer, an approve device can; every tab and cha
 
 test('ask: a real 0.2.1 conversation loads unchanged and can ask', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mh-ask-'));
-  cpSync(join(import.meta.dirname, 'fixtures', 'v0.2.1', 'conversations'), join(dir, 'conversations'), { recursive: true });
-  const id = '164ac595-fb79-484f-b14f-3e863e5f0f61';
+  cpSync(join(import.meta.dirname, 'fixtures', 'v0.2.1'), dir, { recursive: true });
+  // The fixture is shared with test/mixed-team.test.ts; this test uses its "question" conversation.
+  const id = (JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as { question: string }).question;
   const { app, convs, pending, items, say, lastText } = setup(dir);
   const conv = convs.get(id)!;
   assert.ok(conv, 'loaded');
@@ -258,4 +260,57 @@ test('ask: a real 0.2.1 conversation loads unchanged and can ask', async () => {
   app.handle({ send: () => {} } as Client, { t: 'permission', requestId: pending()[0]!.id, decision: 'allow', answers: { 'Which colour?': 'Teal' } });
   await until('answered', () => lastText(conv)?.text === 'Fake reply: Which colour? → Teal');
   app.shutdown();
+});
+
+test('ask: in mixed teams only the lead gets ask_person, on whichever program it runs; Claude Code\'s own question tool is off for all', async () => {
+  // Two scripted fakes stand in for Claude Code and Codex (as in test/mixed-team.test.ts).
+  const dir = mkdtempSync(join(tmpdir(), 'mh-ask-mixed-'));
+  const claude = new FakeBackend({ id: 'claude-code', label: 'Claude Code', stepMs: 1 });
+  const codex = new FakeBackend({ id: 'codex', label: 'Codex', stepMs: 1, caps: { sessionEnv: false, background: false, liveEffort: false, efforts: ['low', 'medium', 'high'] } });
+  const registry = new BackendRegistry({ claude: { path: '/fake/claude', version: '1.0.0' }, codex: false, extra: [claude, codex] });
+  await registry.detectAll();
+  const level = (team: string, i: number, backend: string, model: string): TierSpec => ({ id: `${team}:${i}`, label: `${backend} ${model}`, backend, model, effort: 'high', max: 2, lean: false, colour: 'blue' });
+  const base = defaultSettings();
+  const profiles: TeamProfile[] = [
+    { id: 'mix', label: 'mix', builtIn: false, tiers: [level('mix', 0, 'claude-code', 'fake-large'), level('mix', 1, 'codex', 'fake-small')] },
+    { id: 'rev', label: 'rev', builtIn: false, tiers: [level('rev', 0, 'codex', 'fake-small'), level('rev', 1, 'claude-code', 'fake-large')] },
+  ];
+  const app = new App({ store: new Store(join(dir, 'c')), settingsFile: join(dir, 's.json'), settings: { ...base, defaultCwd: dir, profiles: [...base.profiles, ...profiles] }, registry, scratchRoot: null, usageFile: null });
+  const got: Array<Record<string, any>> = [];
+  const client: Client = { send: (m) => void got.push(JSON.parse(JSON.stringify(m))) };
+  app.connect(client);
+  const convs = (app as unknown as { conversations: Map<string, Conversation> }).conversations;
+  const spawn = `Call the tool spawn_agent with input ${JSON.stringify({ title: 'helper', task: 'Reply with exactly the word OK' })}`;
+  for (const [profile, leadOn, helperOn] of [['mix', claude, codex], ['rev', codex, claude]] as const) {
+    const ref = `r-${profile}`;
+    app.handle(client, { t: 'send', convId: null, cwd: dir, profile, text: spawn, ref });
+    await until('created', () => got.some((m) => m.t === 'created' && m.ref === ref));
+    const conv = convs.get(got.find((m) => m.t === 'created' && m.ref === ref)!.convId)!;
+    await until('the helper reported', () => conv.agents.size === 2 && !conv.busy() && app.readItems(conv.meta.id, conv.lead.id).filter((i) => i.kind === 'text').length >= 2);
+    const leadSpec = leadOn.sessions.at(-1)!.spec;
+    const helperSpec = helperOn.sessions.at(-1)!.spec;
+    assert.ok(leadSpec.tools.some((t) => t.name === 'ask_person') && leadSpec.canAskPerson, `${profile}: the lead (${leadOn.id}) has ask_person`);
+    assert.ok(!helperSpec.tools.some((t) => t.name === 'ask_person') && !helperSpec.canAskPerson, `${profile}: the helper (${helperOn.id}) does not`);
+    // The lead asks on its own program; the answer comes back to it.
+    app.handle(client, { t: 'send', convId: conv.meta.id, text: '[[ask]]' });
+    await until('a card', () => got.some((m) => m.t === 'permission_request' && m.request.convId === conv.meta.id && m.request.toolName === 'ask_person'));
+    const card = got.find((m) => m.t === 'permission_request' && m.request.convId === conv.meta.id)!.request as PermissionRequest;
+    await until('lead idle', () => !conv.busy());
+    app.handle(client, { t: 'permission', requestId: card.id, decision: 'allow', answers: { 'Which colour?': 'Teal' } });
+    await until('answered', () => app.readItems(conv.meta.id, conv.lead.id).some((i) => i.kind === 'text' && i.text === 'Fake reply: Which colour? → Teal'));
+  }
+  app.shutdown();
+
+  // A real Claude Code session (its query replaced): AskUserQuestion is disallowed for the lead too.
+  const options: Array<{ disallowedTools?: string[] }> = [];
+  const backend = new ClaudeBackend({
+    path: '/usr/bin/false',
+    query: (({ options: o }: { options: { disallowedTools?: string[] } }) => {
+      options.push(o);
+      return { async *[Symbol.asyncIterator]() {}, close() {}, interrupt: async () => {} };
+    }) as never,
+  });
+  const ev = new Proxy({}, { get: () => () => {} }) as never;
+  for (const canAskPerson of [true, false]) backend.open({ model: 'm', effort: 'low', cwd: dir, instructions: '', tools: [], canAskPerson, permissionMode: 'bypassPermissions', lean: false, env: {} }, ev).close('now');
+  assert.deepEqual(options.map((o) => o.disallowedTools?.includes('AskUserQuestion')), [true, true]);
 });

@@ -34,7 +34,7 @@ Public `$state` fields:
 | `dirs` | The last folder listing. |
 | `error` | The toast text; cleared after 8 s by `fail()`. |
 | `creating` | Between sending the first message of a new chat and the server's `created`. |
-| `usage` | The latest `RateLimitNotice` per usage window type. A `rate_limit` message without a `notice` is ignored (0.2.1). |
+| `usage` | The latest `RateLimitNotice` per program and usage window, keyed by `usageKey()` (`<backend>\|<type>`; 0.3.0, before by `type` only), so a mixed team's two programs keep their own windows. A `rate_limit` message without a `notice` is ignored (0.2.1). |
 | `signedOut` | Why the page cannot connect: `'nokey'`, `'refused'`, `'device'` (a remote device without an approved token) or `'withdrawn'` (the computer withdrew it). `null` when signed in. |
 | `composer` | Unsent `ComposerDraft` per `composerKey`. |
 | `approvals` | Version 2: approval summaries for every conversation (`{id, convId, agentName, kind}`), for the badges in the chat list. |
@@ -153,7 +153,7 @@ For messages the store itself does not use:
 - `deleted`: drops its requests and summaries; if it was open, goes to the new-chat screen.
 - `items`, `item`, `draft`, `agent`: transcript and agent updates for the open chat. An `item` for an agent whose items are not loaded is ignored; they are fetched when the agent is opened. A `user` item accepts the sent message with the same chat and text.
 - `permission_request`, `permission_resolved`: add and remove requests.
-- `settings`, `rate_limit` (into `usage`, only when it carries a `notice`), `dirs`.
+- `settings`, `rate_limit` (into `usage` under `usageKey(notice)`, only when it carries a `notice`), `dirs`.
 - `compact` (into `compact`, for the open chat), `archived` (the agents a tidy-up archived or restored, merged into `agents`) and `archive_items` (an archived helper's transcript page).
 - `error`: with a `ref`, gives that message back to its composer and ends `creating` if it was the new chat. Without one it still ends `creating`, so the composer is not stuck on "Starting…". Then shows the message with `fail()`.
 
@@ -174,6 +174,7 @@ For messages the store itself does not use:
 Kept apart so they can be tested without Svelte ([Page tests](Source-Web-Tests.md)):
 
 - `settingsPatch(before, next)`: the fields of `next` that differ from `before`. Objects such as the profile list are compared by their JSON, because a deep copy is never the same object. Legacy `tiers` fields are compared one by one.
+- `usageKey(notice)` (0.3.0): `<backend>|<type>`, where `usage` keeps a notice (`receiveState()` and `rate_limit`). The same as `usageKey()` in `server/app/app.ts`.
 - `limitKey(notice)`: `type|status|resetsAt`. A change in any of these brings a dismissed banner back.
 - `worstLimit(usage)`: any `rejected` notice, else any `allowed_warning`, else `null`.
 

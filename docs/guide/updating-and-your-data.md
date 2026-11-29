@@ -69,9 +69,22 @@ of date.
 
 Your chats and settings are kept when you update.
 
-## Going back to an older version
+## Going back from 0.3.0 to 0.2.x
 
-Installing an older version works the same way, with its version number. Chats keep working, with
-what the older version knows about. Going back from 0.3.0 to 0.2.x: a question card that is still
-waiting for your answer is not shown (the question stays in the chat; answer it by typing), and
-answers you gave on cards show as plain messages.
+0.3.0 stores nothing that 0.2.x cannot open: your chats, teams and settings still load there. A few
+things work differently after going back:
+
+- **Teams that use both programs** still run in 0.2.x, each level on its own program. But 0.2.x's
+  team editor will not save such a team until every level uses one program, and it lists the team
+  as one that cannot start while any of its programs is not ready.
+- **A helper (or main assistant) whose level you moved to another program** after it started is
+  continued on the level's new program in 0.2.x. That program does not have its memory, so it starts
+  afresh, or fails if its model does not exist there.
+- **Chats of a Codex team you removed** run on Claude Code again in 0.2.x.
+- 0.2.x forgets that you answered the question about connected services once it saves your
+  settings, so back in 0.3.0 the question can show once more (only if a team still leaves them out on
+  its second level).
+- **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
+  chat, so answer it by typing. Answers you gave on cards show there as plain messages.
+
+Making a backup first (above) is still the safest way back.

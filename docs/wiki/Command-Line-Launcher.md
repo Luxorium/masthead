@@ -144,6 +144,7 @@ The page saves the key in that browser for this address and removes it from the 
 |---|---|---|
 | Node.js | older than 22 | |
 | Claude Code | not found, or its version cannot be read | |
+| Codex, and any other agent program a saved team uses (one line each, 0.3.0) | not usable (missing, too old or not signed in) while it is some team's main assistant's program | not usable while only helper levels use it; usable with a detection warning; a program Masthead does not know. Each line says the version, path, whether it is signed in as far as its CLI says, and which teams use it; Codex is always listed, as a plain note when no team uses it |
 | Config folder, Data folder | not a folder, or not writable | it does not exist yet |
 | Secret | it is a folder, or (not on Windows) others can read it | it does not exist yet |
 | Port N | another program answers there, or it could not be checked | |

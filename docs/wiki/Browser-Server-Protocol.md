@@ -56,6 +56,14 @@ sequenceDiagram
 
 **Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
 
+**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: both are optional, so version 1 and 2 pages that do not know them ignore them, and the server fills them for data saved before 0.3.0.
+
+| Field | Meaning | Filled for older data |
+|---|---|---|
+| `AgentInfo.backend?` (in `agent`, `conversation`, `archived`) | The agent's program, a backend id such as `claude-code` or `codex`, fixed when it was created | `Conversation.restore()` sets it on load (`programOfTier()`). |
+| `RateLimitNotice.backend?` (in `rate_limit`, `state.usage`) | The program that sent the notice; the runtime sets it from the agent's session | `loadUsage()` sets it from the window id for notices saved before 0.3.0. |
+| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice | Missing means not answered yet. |
+
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 
 ## Subscriptions, `seq` and resync
@@ -176,7 +184,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `approval` | `summary: ApprovalSummary` | Version 2 only, every tab: a request was opened somewhere. |
 | `permission_resolved` | `requestId` | A request was answered, cancelled or withdrawn. |
 | `settings` | `settings` | Settings changed. |
-| `rate_limit` | `notice: RateLimitNotice` | A backend reported the usage-limit state; the latest per `type` is kept for `state.usage`. |
+| `rate_limit` | `notice: RateLimitNotice` | A backend reported the usage-limit state; the latest per program and window (`usageKey()`, `<backend>\|<type>`) is kept for `state.usage`. |
 | `backends` | `backends` | After `check_backends`. |
 | `remote` | `remote` | Local tabs only: the remote-access state changed. |
 | `remote_audit` | `entries` | Reply to `remote_audit`. |

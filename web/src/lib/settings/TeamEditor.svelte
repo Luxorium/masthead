@@ -1,10 +1,12 @@
 <script lang="ts">
   import { programName } from '../text.ts';
   // Edits one team on a copy: 1 to 5 levels, each with its program, model and thinking time from that
-  // program's real model list, helpers at a time, colour and the "keep light" switch. Nothing is sent
-  // until Save; the problems list says in plain words what stops saving.
+  // program's real model list, how many can work at once, colour and the "leave out connected services"
+  // switch. One "Runs on" picker on the main assistant's level moves the whole team; with "Choose a
+  // program for each level" ticked every level has its own. Nothing is sent until Save; the problems
+  // list says in plain words what stops saving.
   import { MAX_PER_TIER, MAX_TIERS, PALETTE, type TeamProfile, type TierSpec } from '../../../../shared/protocol.ts';
-  import { addLevel, backendOf, EFFORT_ORDER, modelOf, problems, removeLevel, withModel } from './logic.ts';
+  import { addLevel, backendOf, EFFORT_ORDER, levelNote, mixed, modelOf, problems, removeLevel, withModel, withProgram } from './logic.ts';
   import { ST } from './text.ts';
   import type { BackendEntry } from './types.ts';
 
@@ -12,9 +14,18 @@
     profile,
     all,
     backends,
+    autoEffort = true,
     onsave,
     oncancel,
-  }: { profile: TeamProfile; all: TeamProfile[]; backends: BackendEntry[]; onsave: (p: TeamProfile) => void; oncancel: () => void } = $props();
+  }: {
+    profile: TeamProfile;
+    all: TeamProfile[];
+    backends: BackendEntry[];
+    /** Automatic thinking is on: a level's thinking time is the longest it may use. */
+    autoEffort?: boolean;
+    onsave: (p: TeamProfile) => void;
+    oncancel: () => void;
+  } = $props();
 
   // svelte-ignore state_referenced_locally
   let draft = $state<TeamProfile>(structuredClone($state.snapshot(profile) as TeamProfile));
@@ -24,6 +35,13 @@
   const fid = (i: number, what: string) => `lvl-${uid}-${i}-${what}`;
 
   const programs = $derived(backends.filter((b) => b.models.length > 0 || draft.tiers.some((t) => t.backend === b.id)));
+  /** "Choose a program for each level": offered when there is a choice to make or the team already mixes. */
+  const offerPerLevel = $derived(backends.filter((b) => b.available).length > 1 || mixed(draft));
+  // svelte-ignore state_referenced_locally
+  let perLevel = $state(mixed(profile));
+  const eachLevel = $derived(perLevel && offerPerLevel);
+  // svelte-ignore state_referenced_locally
+  const savedProgram = profile.tiers[0]?.backend;
 
   function setTier(i: number, change: (t: TierSpec) => TierSpec): void {
     draft.tiers[i] = change(draft.tiers[i]!);
@@ -34,14 +52,16 @@
     setTier(i, () => withModel(t, modelOf(backends, t.backend, id), modelOf(backends, t.backend, t.model)));
   }
 
+  /** Level i to another program: only that level when each level has its own, else the whole team. */
   function setProgram(i: number, id: string): void {
-    // One program per team for now: every level follows, each to that program's model at its place.
-    const list = backendOf(backends, id)?.models ?? [];
-    draft.tiers = draft.tiers.map((t, k) => {
-      const m = list[Math.min(k, list.length - 1)];
-      return withModel({ ...t, backend: id }, m, undefined);
-    });
-    void i;
+    draft = withProgram(draft, i, id, backends, !eachLevel);
+  }
+
+  /** Unticking moves every level to the main assistant's program. */
+  function setPerLevel(on: boolean): void {
+    perLevel = on;
+    const main = draft.tiers[0]?.backend;
+    if (!on && main) draft = withProgram(draft, 0, main, backends, true);
   }
 
   function move(i: number, by: -1 | 1): void {
@@ -74,14 +94,16 @@
     {#each draft.tiers as t, i (t.id)}
       {@const b = backendOf(backends, t.backend)}
       {@const models = b?.models ?? []}
+      {@const note = levelNote(draft, i, backends)}
       <li class="level pal-{t.colour}">
         <div class="head">
           <span class="swatch" aria-hidden="true"></span>
           <span class="title">{ST.level.title(i + 1, t.label || t.model || '…')}</span>
         </div>
         {#if t.unusable}<p class="unusable" role="note">{t.unusable}</p>{/if}
+        {#if note}<p class="unusable" role="note">{note}</p>{/if}
         <div class="grid">
-          {#if i === 0}
+          {#if i === 0 || eachLevel}
             <label class="field" for={fid(i, 'program')}>
               <span>{ST.level.program}</span>
               <select id={fid(i, 'program')} value={t.backend} onchange={(e) => setProgram(i, e.currentTarget.value)}>
@@ -89,6 +111,15 @@
                 {#if !b}<option value={t.backend}>{programName(t.backend)}</option>{/if}
               </select>
             </label>
+          {/if}
+          {#if i === 0 && offerPerLevel}
+            <label class="check" for={fid(i, 'perlevel')}>
+              <input id={fid(i, 'perlevel')} type="checkbox" checked={perLevel} onchange={(e) => setPerLevel(e.currentTarget.checked)} />
+              <span>{ST.level.perLevel}</span>
+            </label>
+          {/if}
+          {#if i === 0 && savedProgram && t.backend !== savedProgram}
+            <p class="hint muted">{ST.level.programChanged}</p>
           {/if}
           <label class="field" for={fid(i, 'model')}>
             <span>{ST.level.model}</span>
@@ -98,7 +129,7 @@
             </select>
           </label>
           <label class="field" for={fid(i, 'thinking')}>
-            <span>{ST.level.thinking}</span>
+            <span>{autoEffort ? ST.level.thinking : ST.level.thinkingFixed}</span>
             <select id={fid(i, 'thinking')} value={t.effort} onchange={(e) => setTier(i, (x) => ({ ...x, effort: e.currentTarget.value as TierSpec['effort'] }))}>
               {#each efforts(t) as e (e)}<option value={e}>{ST.level.thinkingLevel[e]}</option>{/each}
             </select>

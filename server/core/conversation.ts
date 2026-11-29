@@ -46,8 +46,15 @@ export interface ConversationHost {
   rateLimit(notice: RateLimitNotice): void;
   askPermission(conv: Conversation, agent: Agent, ask: PermissionAsk): Promise<PermissionAnswer>;
   cancelPermissions(agentId: string): void;
-  /** The backend agents run on, when not the default Claude Code (the fake, in tests and CI). */
-  backend?(tier: string): Backend | undefined;
+  /**
+   * The backend `backendId` (an agent's own program, or its tier's) if it can be used now. Without
+   * `backendId` the host looks the tier's program up itself (test hosts ignore both).
+   */
+  backend?(tier: string, backendId?: string): Backend | undefined;
+  /** Why program `backendId` cannot be used now, as a sentence; undefined when it can (or nobody knows). */
+  backendProblem?(backendId: string): string | undefined;
+  /** A program's name for agents ("Codex"); the id when unknown. */
+  backendLabel?(backendId: string): string;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
@@ -195,6 +202,14 @@ const MAX_AGENTS = 200;
 const MAX_AGENT_MESSAGES = 1000;
 const TASK_PREVIEW = 400;
 
+/**
+ * The program an agent of `tier` ran on before 0.3.0 stored it: what 0.2.x looked up at each launch (its
+ * tier in the settings, else in the conversation's copy of its team), else Claude Code.
+ */
+export function programOfTier(s: Settings, team: readonly TierSpec[] | undefined, tier: string): string {
+  return findTier(s, tier)?.backend ?? team?.find((t) => t.id === tier)?.backend ?? 'claude-code';
+}
+
 function slug(name: string): string {
   const s = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   return s || 'agent';
@@ -280,6 +295,8 @@ export class Conversation implements AgentHost, TeamActions {
     const conv = new Conversation(stored.meta, host);
     for (const a of stored.agents) {
       const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
+      // Before 0.3.0 an agent's program was not stored: it ran on what its tier named at each launch.
+      if (typeof info.backend !== 'string' || !info.backend) info.backend = programOfTier(host.settings(), stored.meta.team, info.tier);
       // A lead saved mid-turn: the server died under it (a clean stop records it in meta.leadCut instead).
       if (info.parentId === null && (info.status === 'running' || info.status === 'queued')) conv.meta.leadCut = true;
       if (info.status === 'queued' || info.status === 'running' || info.status === 'waiting') {
@@ -470,6 +487,7 @@ export class Conversation implements AgentHost, TeamActions {
       ...p,
       convId: this.meta.id,
       model: this.spec(p.tier).model,
+      backend: this.spec(p.tier).backend,
       createdAt: Date.now(),
       usage: { context: 0, contextMax: 1_000_000, output: 0, costUsd: 0, turns: 0 },
     };
@@ -659,12 +677,24 @@ export class Conversation implements AgentHost, TeamActions {
   settings(): Settings {
     return this.host.settings();
   }
+  /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
+  backendId(agent: Agent): string {
+    return agent.info.backend || this.spec(agent.tier).backend;
+  }
   backend(agent: Agent): Backend | undefined {
-    return this.host.backend?.(agent.tier);
+    return this.host.backend?.(agent.tier, this.backendId(agent));
+  }
+  /** Why the agent's program cannot be used now (for its launch failure); undefined when it can. */
+  backendProblem(agent: Agent): string | undefined {
+    return this.host.backendProblem?.(this.backendId(agent));
   }
   /** What the agent's backend supports, for the tools (effort levels); all four when no backend is known. */
   caps(agent: Agent): { efforts: Effort[] } {
     return this.backend(agent)?.caps ?? { efforts: [...EFFORTS] };
+  }
+  /** What the program of `tier` supports (a new agent of it runs there); all four when not known. */
+  tierCaps(tier: Tier): { efforts: Effort[] } {
+    return this.host.backend?.(tier, this.spec(tier).backend)?.caps ?? { efforts: [...EFFORTS] };
   }
   /** Agents of this tier run without the person's connected services (for spawn_agent's description). */
   lean(tier: Tier): boolean {
@@ -1447,6 +1477,9 @@ export class Conversation implements AgentHost, TeamActions {
     const s = this.host.settings();
     const cap = this.spec(tier).max;
     if (cap <= 0) return `Error: ${this.label(tier)} agents are switched off in the settings. Do this work yourself.`;
+    // A level on a program that is missing or signed out cannot start; the rest of the team works.
+    const problem = this.host.backendProblem?.(this.spec(tier).backend);
+    if (problem) return `Error: ${this.label(tier)} agents cannot start: ${problem} Do this work yourself.`;
     if (this.agents.size >= MAX_AGENTS) return `Error: this conversation already has ${MAX_AGENTS} agents. Reuse one with send_message.`;
     if (!task.trim()) return 'Error: the task is empty.';
 
@@ -1476,6 +1509,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.archivedAgent(target)) return `Error: "${target.name}" is archived and cannot be woken. Read its chat with read_archive.`;
     if (!target.live && this.st(target).stoppedByPerson) return `Error: the person stopped "${target.name}"; only they can wake it.`;
     if (this.tierOff(target)) return `Error: ${this.label(target.tier)} agents are switched off in the settings, so "${target.name}" cannot be woken.`;
+    const problem = !target.live ? this.backendProblem(target) : undefined;
+    if (problem) return `Error: "${target.name}" cannot be woken: ${problem}`;
     if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
     this.agentMessages++;
     const wasLive = target.live;
@@ -1511,6 +1546,8 @@ export class Conversation implements AgentHost, TeamActions {
     const now = this.now();
     const awake = this.active();
     const archived = [...this.agents.values()].filter((a) => this.archivedAgent(a)).length;
+    // A team on more than one program names each agent's (nothing extra for one program).
+    const mixed = new Set([...this.agents.values()].map((a) => this.backendId(a))).size > 1;
     const lines = [...this.agents.values()].filter((a) => !this.archivedAgent(a)).map((a) => {
       const by = this.parent(a)?.name;
       const you = a === viewer ? ' (you)' : '';
@@ -1533,7 +1570,8 @@ export class Conversation implements AgentHost, TeamActions {
       if (a.info.usage.costUsd > 0) facts.push(`$${a.info.usage.costUsd.toFixed(2)}`);
       facts.push(`${a.info.effort} effort`);
       if (by) facts.push(`started by ${by}`);
-      return `- ${a.name}${you}: ${this.label(a.tier)}, ${facts.join(', ')}${task}`;
+      const on = mixed ? ` on ${this.host.backendLabel?.(this.backendId(a)) ?? this.backendId(a)}` : '';
+      return `- ${a.name}${you}: ${this.label(a.tier)}${on}, ${facts.join(', ')}${task}`;
     });
     if (archived) lines.push(`${archived} archived helper${archived > 1 ? 's' : ''}: read ${archived > 1 ? 'their chats' : 'its chat'} with read_archive.`);
     return lines.join('\n');
@@ -1587,6 +1625,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (!this.isAncestor(caller, target)) return 'Error: you can only set the effort of agents started by you or below you.';
     const ceiling = this.spec(target.tier).effort;
     if (effortRank(level) > effortRank(ceiling)) return `Error: ${this.label(target.tier)} agents may go up to ${ceiling} effort. The person sets that limit.`;
+    // In a mixed team the target may run on a program with other levels than the caller's.
+    if (!this.caps(target).efforts.includes(level)) return `Error: "${target.name}" runs on a program without ${level} effort.`;
     const before = target.info.effort;
     if (before === level) return `"${target.name}" is already at ${level} effort.`;
     target.setEffort(level);

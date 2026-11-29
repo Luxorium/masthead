@@ -1,4 +1,10 @@
-A conversation as Masthead 0.2.1-beta.1 saved it (format 2), made by that version's own code
-(`git archive v0.2.1-beta.1`) on the fake backend: a first message, a helper's report, the program's
-own question card answered, and an approved shell command. The folder path was replaced with
-/home/person/project. Loaded by test/ask.test.ts ("a real 0.2.1 conversation loads").
+Data written by Masthead 0.2.1 (format 2) with its own code on its fake backend, kept so that later
+versions are tested against the real thing. One set, used by two tests:
+
+- test/mixed-team.test.ts: settings.json (with its settings.v2.json copy), usage.json, format, and the
+  conversations named claude, codex, deleted and mixed in ids.json.
+- test/ask.test.ts: the conversation named question in ids.json (made from `git archive v0.2.1-beta.1`):
+  a first message, a helper's report, 0.2.1's own question card (AskUserQuestion) answered "teal",
+  and an approved shell command.
+
+Folder paths were replaced with /work.

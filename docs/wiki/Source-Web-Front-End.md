@@ -87,7 +87,7 @@ From top to bottom, inside `div.shell`:
 - `Sidebar` (the chat list), when `ui.sidebarOpen`. Choosing a chat closes the settings view, and on a narrow screen the chat list.
 - `main`, made `inert` while a drawer is open:
   - **Header:** ☰ (shown when the chat list is hidden or the screen is narrow), the chat title (with `mayAct` a button: clicking it renames in place, Enter saves, Escape cancels, blur saves; on a device that may not act, plain text), or "New chat". Then, only when the chat has helpers, the **Team** button: "Team · 2 working" ("Team · 2" on a phone), which toggles the team panel.
-  - **Banners:** one per entry in `state.problems` (the server's own sentence about saved files this Masthead leaves alone because a newer version wrote them); "Lost the connection to Masthead. Reconnecting…" while disconnected after a first state; the usage banner (`store.rateLimit`): "You've reached your Claude usage limit." or "You are close to…", the reset time, and Dismiss.
+  - **Banners:** one per entry in `state.problems` (the server's own sentence about saved files this Masthead leaves alone because a newer version wrote them); "Lost the connection to Masthead. Reconnecting…" while disconnected after a first state; the usage banner (`store.rateLimit`): "You've reached your Claude usage limit." or "You are close to…" (`planName()`: Claude for Claude Code and notices without a program, else the program, such as Codex), the reset time, and Dismiss.
   - **The view**, first match wins: `SettingsView` when `ui.settingsOpen`; `FirstRun` when the state says no backend can run (`!store.canRun`); otherwise the breadcrumbs (when a helper is on screen: the chain of agents and "Back to Alpha"), `Transcript`, and the dock.
   - **Dock:** remote device requests (`DeviceRequestCard`, local page only), approval cards (`PermissionCard`, on every device; a read-only device is told it cannot answer), the tidy-up card and progress line (`CompactCard`, `CompactProgress`), and the `Composer` (if `mayAct`) inside `{#key store.composerKey}`, so each chat and helper gets its own composer with its own unsent text. When the agent on screen is archived, a read-only note takes the composer's place: an "Archived" tag, a sentence that its chat can be read and it must be restored to get work, and Restore (with `mayAct`) ([Compact team](Compact-Team.md)). Without `mayAct`, a note says what the device's role allows and how to get more; with `mayStop` (an `approve` device) it also shows Stop reply while the lead runs and Stop all while helpers are live.
 - `TeamPanel`, when the chat has helpers and `ui.teamOpen`.
@@ -120,7 +120,7 @@ Methods: `openSettings()` (closes the chat-list drawer on narrow screens), `clos
 
 What Advanced changes, and nothing else (the plan says it is only what is on screen):
 
-- The team panel shows the levels with helpers at a time and thinking time (`TierControls`), and the memory line shows tokens.
+- The team panel shows the levels with how many can work at once and thinking time (`TierControls`), and the memory line shows tokens.
 - The team panel opens by itself on wide screens when the first helper starts.
 - Under the message box, a line with the model, its thinking time and the "when to ask" mode.
 - Settings > General shows "Let them decide how long to think".

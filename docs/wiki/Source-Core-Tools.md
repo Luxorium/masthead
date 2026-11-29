@@ -27,7 +27,8 @@ The interface the tools call. `Conversation` (`server/core/conversation.ts`) is 
 | `readArchive?(viewer, name?, page?, search?)` | `read_archive` (optional; left out when not implemented) |
 | `lean?(tier)` | Whether agents of that tier run light (`TierSpec.lean`); `Conversation.lean()` reads the conversation's own tier spec. When true, `spawn_agent`'s description says so. |
 | `ask?(agent, questions)` | `ask_person` (optional; left out when not implemented) |
-| `caps?(agent)` | The agent's backend capabilities (`efforts`); all levels when not given. |
+| `caps?(agent)` | The agent's own backend capabilities (`efforts`); all levels when not given. |
+| `tierCaps?(tier)` | The capabilities of the program a new agent of `tier` runs on (0.3.0: in a mixed team the tiers below may run on other programs). Without it, `caps(agent)` is used for every tier. |
 
 What each action checks and replies is on [server/core/conversation.ts](Source-Core-Conversation.md#teamactions-implementation).
 
@@ -42,8 +43,11 @@ What each action checks and replies is on [server/core/conversation.ts](Source-C
 Builds the tool list for one agent. Inside it:
 
 - `child = team.childTier(agent.tier)`; `isLead` = `agent.info.parentId === null`.
-- `levels`: the backend's effort levels (`team.caps?.(agent)?.efforts`, else all of `EFFORTS`), kept only if they are in `EFFORTS`, so there is never a `max` level.
-- `effort(description?)`: an enum schema over `levels`; `level(v)` returns `v` if it is one of `levels`, else `undefined`.
+- `known(list)`: the list (else all of `EFFORTS`), kept only where it is in `EFFORTS`, so there is never a `max` level.
+- `levels`: the agent's own program's levels, `known(team.caps?.(agent)?.efforts)`.
+- `tierLevels(tier)`: the levels of the program of `tier` (`team.tierCaps(tier)`, else the agent's own caps); `childLevels` is `tierLevels(child)`.
+- `belowLevels`: every level any tier below the agent has (the union over `child`, its child and so on, at most 10 tiers down), in `EFFORTS` order.
+- `effort(list, description?)`: an enum schema over `list`; `pick(list, v)` returns `v` if it is in `list`, else `undefined`; `level(v)` is `pick(levels, v)`.
 - `add(name, description, input, run)`: pushes a `ToolDef` whose `run` passes the raw input (or `{}`) to the handler.
 
 | Tool | Who gets it | Input | Calls |
@@ -53,10 +57,10 @@ Builds the tool list for one agent. Inside it:
 | `read_archive` | everyone, when `team.readArchive` exists | `name` (1–80), `page` (integer ≥ 1), `search` (1–100); all optional | `team.readArchive(agent, name, page ?? 1, search)` |
 | `compact_team` | the lead only, when `team.compactTeam` exists | `keep` (required: up to 100 items, each `{ name (1–80, required), why (0–200) }` or a bare name string (1–80), because leads often send a plain list of names), `note` (0–500) | `team.compactTeam(agent, keep, note)`, with a bare name read as `{ name, why: '' }` |
 | `ask_person` | the lead only, when `team.ask` exists | `questions`: 1–4, each with `question` (1–500), `options` (2–6, each a `label` of 1–100 and an optional `description` of 0–200) and an optional `multiSelect` (boolean) | `team.ask(agent, questions)`; the definition is `askToolDef()` in `server/core/ask.ts` |
-| `spawn_agent` | agents whose tier has a child tier | `title` (1–60), `task` (1–60,000), `effort` (only if the backend has effort levels) | `team.spawn()`, with an unknown effort read as left out |
+| `spawn_agent` | agents whose tier has a child tier | `title` (1–60), `task` (1–60,000), `effort` (over `childLevels`; only if the child tier's program has effort levels) | `team.spawn()`, with an unknown effort read as left out |
 | `stop_agent` | agents whose tier has a child tier | `name` (1–80) | `team.stop()` |
-| `set_effort` | everyone, when automatic effort is on and the backend has effort levels | `level`, `reason` (1–500) | `team.setOwnEffort()`, or "Error: unknown effort level." |
-| `set_agent_effort` | as `set_effort`, and only with a child tier | `name` (1–80), `level` | `team.setAgentEffort()`, or "Error: unknown effort level." |
+| `set_effort` | everyone, when automatic effort is on and the agent's own program has effort levels | `level` (over `levels`), `reason` (1–500) | `team.setOwnEffort()`, or "Error: unknown effort level." |
+| `set_agent_effort` | agents with a child tier, when automatic effort is on and some tier below has effort levels (since 0.3.0 independent of the agent's own levels) | `name` (1–80), `level` (over `belowLevels`) | `team.setAgentEffort()`, or "Error: unknown effort level."; the conversation also refuses a level the target's own program lacks |
 
 The tool descriptions, as the model reads them:
 
@@ -94,7 +98,7 @@ The lead's way to ask the person, the same on every backend: Claude Code sees it
 
 ## Tests
 
-`test/prompts.test.ts` ("tools: one neutral definition per agent; spawn only with a child tier; effort tools only with levels" and "tools: compact_team accepts plain names as well as {name, why}"). `ask_person` is tested in `test/ask.test.ts`: "ask: the tool is the lead's only, …" and "ask: what the model sends is checked, …". The actions behind the tools are tested in `test/conversation.test.ts` (`compact_team` and `read_archive` in the "compact: …", "auto: …" and "archived helpers …" tests). Read for this page, not run.
+`test/prompts.test.ts` ("tools: one neutral definition per agent; spawn only with a child tier; effort tools only with levels" and "tools: compact_team accepts plain names as well as {name, why}"). `test/mixed-team.test.ts` checks the levels per program: `spawn_agent`'s enum from the child's program, `set_agent_effort`'s union, and the refusal of a level the target's program lacks. `ask_person` is tested in `test/ask.test.ts`: "ask: the tool is the lead's only, …" and "ask: what the model sends is checked, …". The actions behind the tools are tested in `test/conversation.test.ts` (`compact_team` and `read_archive` in the "compact: …", "auto: …" and "archived helpers …" tests). Read for this page, not run.
 
 ## Related pages
 

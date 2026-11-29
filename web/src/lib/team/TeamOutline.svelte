@@ -13,8 +13,10 @@
   import { progress } from '../progress.svelte.ts';
   import StopControl from '../StopControl.svelte';
   import { statusWords, store } from '../store.svelte.ts';
-  import { T } from '../text.ts';
-  import { tierClass } from '../tiers.ts';
+  import { backendOf } from '../settings/logic.ts';
+  import { readBackends } from '../settings/types.ts';
+  import { programName, T } from '../text.ts';
+  import { tierClass, tierSpec } from '../tiers.ts';
   import { toolLine } from '../tools.ts';
   import { ui } from '../ui.svelte.ts';
   import Expander from './Expander.svelte';
@@ -44,6 +46,24 @@
   const keyOf = (r: OutlineRow) => (r.kind === 'agent' ? r.agent.id : r.key);
   const isLive = (a: AgentInfo) => a.status === 'queued' || a.status === 'running' || a.status === 'waiting';
   const ended = (a: AgentInfo) => a.status === 'done' || a.status === 'stopped';
+
+  /** The program an agent runs on: its own (fixed when it started), else its level's. */
+  const programOf = (a: AgentInfo) => a.backend ?? tierSpec(store.settings, a.tier)?.backend;
+  /** Program names per agent, only when this chat's agents run on more than one program. */
+  const programs = $derived.by((): Map<string, string> | null => {
+    const all = [...store.agentList, ...store.archivedAgents];
+    const ids = new Set(all.map(programOf).filter((id): id is string => !!id));
+    if (ids.size < 2) return null;
+    const backends = readBackends(store.backends);
+    const out = new Map<string, string>();
+    for (const a of all) {
+      const id = programOf(a);
+      if (id) out.set(a.id, programName(id, backendOf(backends, id)?.label));
+    }
+    return out;
+  });
+  /** The model as read out: with its program in a chat that uses more than one. */
+  const modelWords = (a: AgentInfo) => (programs?.get(a.id) ? T.team.modelOn(modelLabel(a.model), programs.get(a.id)!) : modelLabel(a.model));
 
   /** The row that holds the keyboard focus (one tab stop for the whole tree). */
   let current = $state<string | null>(null);
@@ -209,6 +229,7 @@
             <button class="archived-open" onclick={() => store.viewOf(a.id)}>
               <span class="name">{displayName(a.name)}</span>
               <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
+              {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
               <span class="title">{a.title}</span>
               <span class="when">{T.compact.archivedWhen(new Date(a.archived ?? 0).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</span>
             </button>
@@ -235,7 +256,7 @@
       aria-level={node.depth}
       aria-expanded={node.hasChildren ? node.expanded : undefined}
       aria-selected={store.viewAgent?.id === a.id}
-      aria-label={`${displayName(a.name)}, ${modelLabel(a.model)}${a.title ? `, ${a.title}` : ''}: ${statusWords(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
+      aria-label={`${displayName(a.name)}, ${modelWords(a)}${a.title ? `, ${a.title}` : ''}: ${statusWords(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
       tabindex={focusKey === a.id ? 0 : -1}
       data-key={a.id}
       onfocus={(e) => {
@@ -274,6 +295,7 @@
           <span class="dot {a.status}" aria-hidden="true"></span>
           <span class="name">{displayName(a.name)}</span>
           <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
+          {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
           <span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>
           {#if isLive(a) && a.parentId}
             <span class="stop-slot" role="none" onclick={(e) => e.stopPropagation()}>
@@ -486,6 +508,12 @@
   }
   .tier-badge {
     flex: none;
+  }
+  /* Which program the agent runs on, only in a chat whose agents use more than one. */
+  .program {
+    flex: none;
+    font-size: 12px;
+    color: var(--muted);
   }
   .title {
     flex: 1;

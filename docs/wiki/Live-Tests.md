@@ -11,6 +11,7 @@
 | Claude Code | `node --import tsx test/restart.live.ts [1] [2] [3]` | Restart handling: a clean stop with a helper mid-command, an unanswered person message, a hard kill | A few short Haiku turns per case |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
 | Codex (and Claude Code) | `node --import tsx test/codex-app.live.ts` | A permission prompt, an image, stop all, a mixed Claude + Codex team, and the sandbox put back after a bypass turn, through a real `App` | Real, small Codex usage (`gpt-6-luna`, low effort) and a little Claude usage (`claude-haiku-5-5`, low effort) |
+| Claude Code and Codex | `node --import tsx test/mixed-team.live.ts` | A mixed team both ways (Claude Code lead with a Codex helper, Codex lead with a Claude Code helper), through a real `App` (0.3.0) | Real, small usage of both: `claude-haiku-5-5` and `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`), automatic effort off |
 | Fake | (none needed) | The fake backend runs in `npm test` and in CI's browser test | Nothing: no account, no CLI. See [server/backends/fake/](Source-Backend-Fake.md) |
 
 Each live run's work folder is removed when everything passed and kept, with its path printed, when something failed (`finishWorkFolder()` in `test/workdir.ts`, see [Source-Tests](Source-Tests.md#work-folders-of-live-and-browser-runs-testworkdirts)).
@@ -72,6 +73,14 @@ Afterwards it shuts the app down, disposes the registry and deletes every thread
 5. **Sandbox after bypass:** a session in `default` runs a turn, switches to `bypassPermissions` and runs another; a plain `thread/resume` then shows the thread kept full access. A relaunch resuming it in `default` runs a turn, after which the thread reports `workspaceWrite` again. 10 checks in all.
 
 Afterwards it shuts the app down, disposes the registry, deletes every Codex thread it created with `codex delete --force` (`MASTHEAD_CODEX` names another binary), and prints how many it deleted and the work folder. Exit 1 on failure. No result of a run is recorded in the wiki or the plans.
+
+## Claude Code and Codex: `test/mixed-team.live.ts`
+
+`node --import tsx test/mixed-team.live.ts` (a plain script, not `--test`; 0.3.0). A mixed team both ways through the real `App`, `BackendRegistry` and the signed-in Claude Code and Codex. Set-up: a temp folder `masthead-mixed-team-…`; `permissionMode: 'default'`; automatic effort off; two two-level teams, `claude-lead` (Claude Code `claude-haiku-5-5`, then Codex) and `codex-lead` (Codex, then Claude Code Haiku), the Codex model from `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`). Both programs must be usable, else it fails at once.
+
+Each round asks the lead to start one helper "leaf" that replies with a word (PINEAPPLE, then MANGO), then waits up to 240 s for the report and the lead's reply. Checks per round: the lead's `AgentInfo.backend` is its program, the helper's is the other one and it finished `done`, and the word reached the lead's reply. At the end: every `rate_limit` notice names its program (`backend`).
+
+Afterwards it shuts the app down, disposes the registry, deletes every Codex thread it created with `codex delete --force` (`MASTHEAD_CODEX` names another binary), and prints how many it deleted. Exit 1 on failure. No result of a run is recorded here.
 
 ## Claude Code: `test/compact.live.ts`
 
