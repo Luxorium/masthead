@@ -162,6 +162,20 @@ test('tidy: every trigger at once still makes one tidy (never two at once)', asy
   assert.equal(t.conv.meta.compactHistory?.filter((r) => r.trigger !== 'helper-memory').length, 1);
 });
 
+test('tidy: not while the lead\'s question card (ask_person) is open; the next check after it closes starts it', async () => {
+  const t = team({ clock: true });
+  t.conv.ask(t.conv.lead, [{ question: 'Go on?', options: [{ label: 'Yes' }, { label: 'No' }] }]);
+  await finished(t, 12);
+  await tick();
+  t.clock.t += 3 * 60_000;
+  t.clock.fn?.();
+  assert.equal(t.conv.meta.compact, undefined, 'the person has a question open for the lead');
+  t.conv.dismissAsk(t.conv.openQuestion()!.id);
+  await finished(t, 1);
+  await t.wait('a tidy once the card is gone', () => t.conv.meta.compact !== undefined);
+  t.conv.shutdown();
+});
+
 test('helper memory: a finished helper with a full memory compacts before its next piece of work; one report each, never shown done meanwhile', async () => {
   const t = team();
   t.conv.spawn(t.conv.lead, 'big', '[[memory 250k]] Reply with exactly the word ONE', undefined);

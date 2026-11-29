@@ -1,4 +1,4 @@
-// Shared data for the settings component tests: a Claude and a Codex team and the backends report.
+// Shared data for the settings component tests: a Claude, a Codex and a mixed team and the backends report.
 import type { Settings, TeamProfile } from '../../shared/protocol.ts';
 import type { BackendEntry } from '../src/lib/settings/types.ts';
 
@@ -15,6 +15,15 @@ export const codex = (): TeamProfile => ({
   tiers: [
     { id: 'codex:0', label: 'GPT-6.2-Astra', backend: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', max: 1, lean: false, colour: 'amber' },
     { id: 'codex:1', label: 'GPT-6-Luna', backend: 'codex', model: 'gpt-6-luna', effort: 'high', max: 3, lean: true, colour: 'violet' },
+  ],
+});
+
+/** A Claude Code main assistant with Codex helpers. */
+export const mixedTeam = (): TeamProfile => ({
+  id: 'mixed', label: 'Mixed', builtIn: false,
+  tiers: [
+    { id: 'mixed:0', label: 'Fable 5.2', backend: 'claude-code', model: 'claude-fable-5-2', effort: 'xhigh', max: 1, lean: false, colour: 'amber' },
+    { id: 'mixed:1', label: 'GPT-6-Luna', backend: 'codex', model: 'gpt-6-luna', effort: 'high', max: 3, lean: true, colour: 'violet' },
   ],
 });
 

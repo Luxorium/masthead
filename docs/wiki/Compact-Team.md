@@ -26,7 +26,7 @@ Text sent to the lead of an existing conversation that is exactly `/compact`, op
 
 ### Automatic checks: `tidyCheck(trigger)`
 
-Every automatic start goes through `tidyCheck()`. It does nothing unless automatic tidying is on, no tidy is running (`compactRunning()`), the person has no approval or question open for the lead (`holds.approvals`) and the lead is not paused at a usage limit (`holds.pause`). Then it starts a tidy with `startCompact('', { auto: true, trigger, reason })` if either:
+Every automatic start goes through `tidyCheck()`. It does nothing unless automatic tidying is on, no tidy is running (`compactRunning()`), the person has no approval or program question open for the lead (`holds.approvals`), the lead's `ask_person` question card is not open (`openAsk`; [The lead's question](Source-Core-Conversation.md#the-leads-question-ask_person)) and the lead is not paused at a usage limit (`holds.pause`). These conditions hold back only the team tidy: a helper's own compaction and the lead's program window do not depend on them. Then it starts a tidy with `startCompact('', { auto: true, trigger, reason })` if either:
 
 - **the helper count**: there are 10 or more finished helpers **and** at least 10 more helpers have finished (archived ones counted) since the last tidy (`meta.compactMark.finished`); or
 - **a full memory**: the lead's memory is full, memory is "armed", **and the lead is between turns** (not `running` or `queued`, not busy).

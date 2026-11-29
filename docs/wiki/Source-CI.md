@@ -57,7 +57,7 @@ The comment at the top of `ci.yml` says the same: no Claude account is needed, b
 
 ## The release workflow
 
-`release.yml` (workflow name `release`) builds the package for a version tag and attaches it to a GitHub release, so people can install without the npm registry: `npm install -g --os=none --cpu=none <address of the .tgz>`. **It never publishes to npm.**
+`release.yml` (workflow name `release`) builds the package for a version tag and attaches it to a GitHub release, so people can install without the npm registry: they download the `.tgz` and `SHA256SUMS`, check the sum and run `npm install -g --os=none --cpu=none ./luxorium-masthead-<version>.tgz` (the install commands in `docs/guide/installing.md`; npm 12 refuses to install from the address itself). **It never publishes to npm.**
 
 - Runs only on a pushed tag matching `v*` (for example `v0.2.0`, pushed after merging `next` into `main`).
 - `permissions: contents: write` (it creates the release). `concurrency: release-<ref>` without cancelling, so a release run is never cut off.

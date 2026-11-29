@@ -54,8 +54,9 @@ export const T = {
   },
 
   banner: {
-    limitReached: "You've reached your Claude usage limit.",
-    limitNear: 'You are close to your Claude usage limit.',
+    /** `plan`: whose limit, from the notice's program (`planName`). */
+    limitReached: (plan: string) => `You've reached your ${plan} usage limit.`,
+    limitNear: (plan: string) => `You are close to your ${plan} usage limit.`,
     resets: (when: string) => `It resets ${when}.`,
     dismiss: 'Dismiss',
   },
@@ -159,14 +160,18 @@ export const T = {
     levelsGone: 'This chat’s team was removed in Settings. The chat keeps working with these levels, but they can no longer be changed.',
     startedBy: (name: string) => `Started by ${name}`,
     theOne: 'The one you talk to',
-    atATime: 'Helpers at a time',
+    atATime: 'How many can work at once',
     working: (n: number) => `${n} working`,
     queued: (n: number) => `${n} waiting`,
     off: 'Off',
     fewer: (model: string) => `Fewer ${model} helpers`,
     more: (model: string) => `More ${model} helpers`,
     thinking: 'Thinking time',
-    thinkingUpTo: 'Thinking time up to',
+    thinkingUpTo: 'Longest thinking time',
+    /** Under a level of a team whose levels run on different programs. */
+    runsOn: (program: string) => `Runs on ${program}`,
+    /** An agent's model and program, read out in the team outline of a chat whose agents use more than one program. */
+    modelOn: (model: string, program: string) => `${model} on ${program}`,
     task: 'Task',
     loading: 'Loading…',
     nothingYet: 'Nothing yet.',
@@ -190,6 +195,16 @@ export const T = {
       overage: 'Extra usage',
     } as Record<string, string>,
     other: 'Usage limit',
+    /** A Codex window (`<limit>:<minutes>m`) by its length. */
+    span: (minutes: number) => {
+      if (minutes === 10080) return 'This week';
+      const r = (x: number) => Math.round(x * 10) / 10;
+      if (minutes >= 1440) return plural(r(minutes / 1440), 'day', 'days');
+      if (minutes >= 60) return plural(r(minutes / 60), 'hour', 'hours');
+      return plural(minutes, 'minute', 'minutes');
+    },
+    /** A Codex window of a limit other than the main one. */
+    spanOf: (span: string, limit: string) => `${span} (${limit})`,
   },
 
   settings: {
@@ -205,22 +220,25 @@ export const T = {
     themeLight: 'Light',
     themeDark: 'Dark',
     advanced: 'Show team controls',
-    advancedHelp: 'Levels, helpers at a time and thinking time in the team panel. Off keeps things simple.',
+    advancedHelp: 'Levels, how many helpers can work at once and thinking time in the team panel. Off keeps things simple.',
     ask: 'When to ask you',
+    /** `inherit` is named after the programs the teams use: see askWords(). */
     askChoices: {
-      inherit: 'As set in Claude Code',
       default: 'Always ask',
       acceptEdits: 'Ask, except for file edits',
       auto: 'Decide automatically',
       bypassPermissions: 'Never ask (risky)',
     } as Record<string, string>,
     askShort: {
-      inherit: 'Claude Code settings',
       default: 'Always ask',
       acceptEdits: 'Ask except edits',
       auto: 'Automatic',
       bypassPermissions: 'Never ask',
     } as Record<string, string>,
+    askInherit: (program: string) => `As set in ${program}`,
+    askInheritShort: (program: string) => `${program} settings`,
+    askInheritEach: 'As set in each program',
+    askInheritEachShort: 'Each program’s settings',
     bypassWarning: 'Every agent can run any command and change any file without asking.',
     autoEffort: 'Let them decide how long to think',
     autoEffortHelp: 'Everyone starts with short thinking time; the main assistant raises its own, helpers ask the one above them.',
@@ -232,6 +250,17 @@ export const T = {
     minutes: (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`),
     claude: (v: string) => `Claude Code ${v}`,
     claudeMissing: 'Claude Code not found',
+  },
+
+  /** The one-time notice about teams whose helpers leave out connected services (LeanNotice). */
+  leanNotice: {
+    label: 'Connected services for helpers',
+    /** `teams`: the names already listed (leanNoticeBody). */
+    body: (teams: string, many: boolean) =>
+      `In the ${many ? 'teams' : 'team'} ${teams}, the helpers the main assistant brings in cannot use your connected services, such as a mail account. Since version 0.2.1 they can by default.`,
+    and: (first: string, last: string) => `${first} and ${last}`,
+    allow: 'Let them use connected services',
+    keep: 'Keep as it is',
   },
 
   effort: {
@@ -263,6 +292,17 @@ export const T = {
     other: 'Something else…',
     answer: 'Answer',
     skip: "Don't answer",
+    /** On the main assistant's own question card (ask_person): what not answering does. */
+    skipAskTitle: (name: string) => `Close it without answering. ${name} is not woken; it hears of it with its next message.`,
+    /** Under a question card, on a computer: the number keys pick options. */
+    keys: (n: number) => (n > 1 ? `Keys 1–${n} choose` : 'Key 1 chooses'),
+    /** Announced when a question arrives, also when focus stays where it was. */
+    asksAnnounce: (name: string, question: string) => `${name} asks: ${question}`,
+    /** In the chat: the main assistant's question card, as asked. */
+    asked: (name: string) => `${name} asked you`,
+    /** In the chat: the person's message that answered a question card. */
+    yourAnswer: 'Your answer',
+    several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
     always: 'Allow for this session',
@@ -421,6 +461,7 @@ export const T = {
     useIt: 'Use it for new chats',
     changeFirst: 'Change it first',
     unusable: (backend: string) => `Needs ${backend}, which is not ready on this computer.`,
+    levelNotReady: (n: number, backend: string) => `Level ${n} needs ${backend}, which is not ready on this computer; the rest of the team works.`,
     inUseConfirm: (name: string, chats: number) =>
       `${chats === 1 ? '1 chat uses' : `${chats} chats use`} the team “${name}”. Remove it anyway? Those chats keep working with the levels they have now.`,
     save: 'Save team',
@@ -430,14 +471,21 @@ export const T = {
   },
   level: {
     title: (n: number, model: string) => (n === 1 ? `Main assistant: ${model}` : `Level ${n} helper: ${model}`),
-    name: 'Name shown',
-    program: 'Agent program',
+    /** In the team list, for a team whose levels run on different programs. */
+    titleOn: (n: number, model: string, program: string) => `${n === 1 ? `Main assistant: ${model}` : `Level ${n} helper: ${model}`} (${program})`,
+    name: 'Name',
+    program: 'Runs on',
+    perLevel: 'Choose a program for each level',
+    programChanged: 'Chats already started keep the program they run on; new chats use the new one.',
+    notReady: (program: string) => `${program} is not ready on this computer, so helpers on this level cannot start. The rest of the team works.`,
     model: 'Model',
-    thinking: 'Thinking time up to',
-    helpers: 'Helpers at a time',
-    helpersNone: 'The main assistant is always one.',
-    light: 'Keep light',
-    lightHint: 'Agents on this level run light: they cannot use your connected services and tools, so they start faster and use less.',
+    /** With automatic thinking on, the level's thinking time is the most it may use. */
+    thinking: 'Longest thinking time',
+    thinkingFixed: 'Thinking time',
+    helpers: 'How many can work at once',
+    helpersNone: 'There is always one main assistant.',
+    light: 'Leave out connected services',
+    lightHint: 'Agents on this level cannot use the services and tools you connected (such as a mail account), so they start faster and use less.',
     colour: 'Colour',
     add: 'Add a helper level',
     removeLevel: 'Remove this level',
@@ -454,9 +502,8 @@ export const T = {
     noModel: (n: number) => `Choose a model for level ${n}.`,
     modelGone: (n: number, model: string) => `Level ${n} uses ${model}, which this program no longer offers. Choose another model.`,
     thinkingNotOffered: (n: number) => `The model of level ${n} does not offer that thinking time. Choose a shorter one.`,
-    helpersRange: (n: number, max: number) => `Level ${n} may have from 0 to ${max} helpers at a time.`,
-    helpersZero: (n: number) => `Level ${n} has 0 helpers at a time, so the levels after it would never start. Remove them or allow at least 1.`,
-    oneProgram: 'Every level of a team uses the same agent program for now.',
+    helpersRange: (n: number, max: number) => `On level ${n}, from 0 to ${max} can work at once.`,
+    helpersZero: (n: number) => `On level ${n}, none can work at once, so the levels after it would never start. Remove them or allow at least 1.`,
     programNotReady: (label: string) => `${label} is not ready on this computer, so this team cannot start yet.`,
   },
   chip: {
@@ -597,4 +644,30 @@ export function programName(id: string, label?: string): string {
   if (label) return label;
   const known: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', fake: 'the test program' };
   return known[id] ?? id.replace(/[-_]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Whose usage limit a notice is about: Claude for Claude Code (and notices without a program), else the program. */
+export function planName(backend?: string, label?: string): string {
+  return !backend || backend === 'claude-code' ? 'Claude' : programName(backend, label);
+}
+
+/**
+ * A "When to ask you" choice in words; `short` for the line under the message box. `inherit` follows
+ * the programs' own settings, so it names the programs the teams run on (`programs`, by name): one
+ * program by its name, more than one as "each program", none as Claude Code (the default team).
+ */
+export function askWords(mode: string, programs: readonly string[], short = false): string {
+  if (mode === 'inherit') {
+    if (programs.length > 1) return short ? T.settings.askInheritEachShort : T.settings.askInheritEach;
+    const name = programs[0] ?? programName('claude-code');
+    return short ? T.settings.askInheritShort(name) : T.settings.askInherit(name);
+  }
+  return (short ? T.settings.askShort : T.settings.askChoices)[mode] ?? mode;
+}
+
+/** The connected-services notice for these teams (their names): “A”, “B” and “C”. */
+export function leanNoticeBody(teams: readonly string[]): string {
+  const names = teams.map((t) => `“${t}”`);
+  const list = names.length > 1 ? T.leanNotice.and(names.slice(0, -1).join(', '), names.at(-1)!) : (names[0] ?? '');
+  return T.leanNotice.body(list, names.length > 1);
 }

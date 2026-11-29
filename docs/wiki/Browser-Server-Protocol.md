@@ -10,7 +10,7 @@ Where it lives:
 - Socket plumbing: `attach()` in `server/transport/http.ts` (local) and `server/transport/remote.ts` (remote devices).
 - Image routes: `server/transport/blobs.ts`.
 
-Everything here was read from the code. It was not checked by running the app; the behaviour is covered by `test/protocol-v2.test.ts`, `test/protocol-v1.test.ts`, `test/backpressure.test.ts` and `test/send-images.test.ts`; the compaction messages by `test/compact-app.test.ts`.
+Everything here was read from the code. It was not checked by running the app; the behaviour is covered by `test/protocol-v2.test.ts`, `test/protocol-v1.test.ts`, `test/backpressure.test.ts` and `test/send-images.test.ts`; the compaction messages by `test/compact-app.test.ts`; the `ask_person` card and its answers by `test/ask.test.ts`.
 
 ## The socket
 
@@ -55,6 +55,14 @@ sequenceDiagram
 **Capabilities.** `Capability` is `'drafts-delta' | 'items-paging' | 'blobs' | 'resync'`, and the page sends all four. The `Hub` stores them (`Session.caps`) for later use; nothing reads them yet, so every version 2 tab gets deltas, paging, blob refs and resync whatever it listed.
 
 **Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
+
+**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: both are optional, so version 1 and 2 pages that do not know them ignore them, and the server fills them for data saved before 0.3.0.
+
+| Field | Meaning | Filled for older data |
+|---|---|---|
+| `AgentInfo.backend?` (in `agent`, `conversation`, `archived`) | The agent's program, a backend id such as `claude-code` or `codex`, fixed when it was created | `Conversation.restore()` sets it on load (`programOfTier()`). |
+| `RateLimitNotice.backend?` (in `rate_limit`, `state.usage`) | The program that sent the notice; the runtime sets it from the agent's session | `loadUsage()` sets it from the window id for notices saved before 0.3.0. |
+| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice | Missing means not answered yet. |
 
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 
@@ -130,7 +138,7 @@ Messages handled by `App.dispatch()`:
 | `interrupt` | `convId` | `interruptLead()`: ends the lead's current turn, keeps its session; agents it started keep working. | Events. |
 | `stop_agent` | `convId`, `agentId` | `stopAgent(agentId, 'Stopped by the person.')`: that agent and everything under it; on the lead, its agents are stopped and the lead interrupted. | Events. |
 | `stop_all` | `convId` | `stopAll()`. | Events. |
-| `permission` | `requestId`, `decision` (`allow`/`always`/`deny`), `answers?`, `message?` | Settles an open approval or question; an unknown id is ignored (another tab may have answered). See [Permissions and questions](Permissions-and-Questions.md). | `permission_resolved` to every tab. |
+| `permission` | `requestId`, `decision` (`allow`/`always`/`deny`), `answers?`, `message?` | Settles an open approval or question; an unknown id is ignored (another tab may have answered). For the lead's own `ask_person` question no backend is waiting: `allow` goes to `Conversation.answerAsk()`, which sends the answers to the lead as the person's message; `deny` goes to `Conversation.dismissAsk()`. See [Permissions and questions](Permissions-and-Questions.md). | `permission_resolved` to every tab. |
 | `settings` | `settings` (a `SettingsPatch`) | `sanitizeSettings(patch, current)`: only valid named fields change. Saved, limits re-checked, running agents updated (`Conversation.settingsChanged()`), keep-awake re-evaluated. | `settings` to every tab. |
 | `rename` | `convId`, `title` | Whitespace collapsed, trimmed, at most 120 characters; ignored if empty. | `conversations`. |
 | `delete` | `convId` | Stops everything, ends all processes, removes the conversation and its folder. | `deleted`, then `conversations`. |
@@ -172,11 +180,11 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `item` | `convId`, `agentId`, `item` (+ `seq`, `truncated?` for v2) | A transcript item was added or updated; an update has the same `id` and replaces the earlier one. |
 | `draft` | v1: `draft: Draft \| null`. v2: `dseq`, `kind`, `append` or `text` (+ `seq`) | The text or thinking being written now. |
 | `draft_end` | `convId`, `agentId`, `itemId?` (+ `seq`) | Version 2 only: the draft ended. |
-| `permission_request` | `request` (+ `seq` for v2) | An agent needs approval or the lead asked a question. Version 2 tabs get it only when subscribed. |
+| `permission_request` | `request` (+ `seq` for v2) | An agent needs approval or the lead asked a question. The lead's `ask_person` question comes the same way, as a request of kind `question` with `toolName: 'ask_person'`, also again after a restart. Version 2 tabs get it only when subscribed. |
 | `approval` | `summary: ApprovalSummary` | Version 2 only, every tab: a request was opened somewhere. |
 | `permission_resolved` | `requestId` | A request was answered, cancelled or withdrawn. |
 | `settings` | `settings` | Settings changed. |
-| `rate_limit` | `notice: RateLimitNotice` | A backend reported the usage-limit state; the latest per `type` is kept for `state.usage`. |
+| `rate_limit` | `notice: RateLimitNotice` | A backend reported the usage-limit state; the latest per program and window (`usageKey()`, `<backend>\|<type>`) is kept for `state.usage`. |
 | `backends` | `backends` | After `check_backends`. |
 | `remote` | `remote` | Local tabs only: the remote-access state changed. |
 | `remote_audit` | `entries` | Reply to `remote_audit`. |
@@ -238,6 +246,8 @@ A 0.1.x page (or any local tab that never says hello with protocol 2) keeps work
 - Errors come without `code`.
 - New conversations use the default team profile unless `send.profile` is given.
 
+**Optional fields, no version bump.** 0.3.0 added only an optional field: `answers` on a `user` item. `PROTOCOL_VERSION` stays 2. A page that does not know the field shows the item's `text`, which says the same thing, and shows the `ask_person` card like any other question card.
+
 Remote devices never get the adapter: `Hub.add()` starts them at version 0, and `App.handle()` refuses a plain `hello` from them.
 
 ## Transcript items (`Item`)
@@ -246,7 +256,7 @@ Each item has an `id` and a timestamp `ts`, plus one of these kinds (`Item` in `
 
 | `kind` | Fields |
 |---|---|
-| `user` | `text`, `images?`: stored image refs (`BlobRef[]`) in 0.2.0; a count in 0.1.x transcripts |
+| `user` | `text`, `images?`: stored image refs (`BlobRef[]`) in 0.2.0; a count in 0.1.x transcripts. `answers?` (0.3.0): `[{question, answer}]` when the message answered the lead's `ask_person` card; `text` says the same in words |
 | `text` | `text` |
 | `thinking` | `text` |
 | `tool` | `name`, `input`, `result?`, `isError?`, `done`, `images?` (`BlobRef[]` from a tool result) |

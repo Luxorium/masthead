@@ -4,7 +4,7 @@
   // of a built-in team, and the generated Codex team shown as a proposal until the person decides.
   import { CLAUDE_PROFILE, type TeamProfile } from '../../../../shared/protocol.ts';
   import { store } from '../store.svelte.ts';
-  import { copyOf, usable } from './logic.ts';
+  import { backendOf, copyOf, mixed, usable } from './logic.ts';
   import TeamEditor from './TeamEditor.svelte';
   import { ST } from './text.ts';
   import { readBackends } from './types.ts';
@@ -14,6 +14,14 @@
   const profiles = $derived(store.settings?.profiles ?? []);
   const backends = $derived(readBackends(store.backends));
   const defaultId = $derived(store.settings?.defaultProfile ?? CLAUDE_PROFILE);
+  const autoEffort = $derived(store.settings?.autoEffort !== false);
+  const nameOf = (id: string) => programName(id, backendOf(backends, id)?.label);
+  /** Helper levels (1-based numbers) whose program is known and not ready, with that program's name. */
+  const notReady = (p: TeamProfile) =>
+    p.tiers.flatMap((t, i) => {
+      const b = backendOf(backends, t.backend);
+      return i > 0 && b && !b.available ? [{ n: i + 1, program: b.label }] : [];
+    });
   let editing = $state<string | null>(null);
   let proposalSeen = $state(false);
   const proposal = $derived(!proposalSeen && defaultId !== CODEX ? profiles.find((p) => p.id === CODEX && p.builtIn && usable(p, backends)) : undefined);
@@ -111,6 +119,7 @@
   <ul class="list">
     {#each profiles as p (p.id)}
       {@const ok = usable(p, backends)}
+      {@const mix = mixed(p)}
       <li class="team">
         <div class="row">
           <span class="name">{p.label}</span>
@@ -118,14 +127,16 @@
         </div>
         {#if p.description}<p class="muted desc">{p.description}</p>{/if}
         {#if !ok}
-          <p class="warn">{ST.teams.unusable(programName(p.tiers[0]?.backend ?? '', backends.find((b) => b.id === p.tiers[0]?.backend)?.label))}</p>
+          <p class="warn">{ST.teams.unusable(nameOf(p.tiers[0]?.backend ?? ''))}</p>
+        {:else}
+          {#each notReady(p) as l (l.n)}<p class="warn">{ST.teams.levelNotReady(l.n, l.program)}</p>{/each}
         {/if}
         {#if editing === p.id}
-          <TeamEditor profile={p} all={profiles} {backends} onsave={save} oncancel={() => (editing = null)} />
+          <TeamEditor profile={p} all={profiles} {backends} {autoEffort} onsave={save} oncancel={() => (editing = null)} />
         {:else}
           <ol class="mini">
             {#each p.tiers as t, i (t.id)}
-              <li class="pal-{t.colour}"><span class="dot" aria-hidden="true"></span>{ST.level.title(i + 1, t.label || t.model)}{#if t.unusable}<span class="warn tier-note"> — {t.unusable}</span>{/if}</li>
+              <li class="pal-{t.colour}"><span class="dot" aria-hidden="true"></span>{mix ? ST.level.titleOn(i + 1, t.label || t.model, nameOf(t.backend)) : ST.level.title(i + 1, t.label || t.model)}{#if t.unusable}<span class="warn tier-note"> — {t.unusable}</span>{/if}</li>
             {/each}
           </ol>
           {#if ui.advanced}<div class="actions">

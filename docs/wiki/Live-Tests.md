@@ -12,6 +12,7 @@
 | Claude Code | `node --import tsx test/restart.live.ts [1] [2] [3]` | Restart handling: a clean stop with a helper mid-command, an unanswered person message, a hard kill | A few short Haiku turns per case |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
 | Codex (and Claude Code) | `node --import tsx test/codex-app.live.ts` | A permission prompt, an image, stop all, a mixed Claude + Codex team, and the sandbox put back after a bypass turn, through a real `App` | Real, small Codex usage (`gpt-6-luna`, low effort) and a little Claude usage (`claude-haiku-5-5`, low effort) |
+| Claude Code and Codex | `node --import tsx test/mixed-team.live.ts` | A mixed team both ways (Claude Code lead with a Codex helper, Codex lead with a Claude Code helper), through a real `App` (0.3.0) | Real, small usage of both: `claude-haiku-5-5` and `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`), automatic effort off |
 | Fake | (none needed) | The fake backend runs in `npm test` and in CI's browser test | Nothing: no account, no CLI. See [server/backends/fake/](Source-Backend-Fake.md) |
 
 Each live run's work folder is removed when everything passed and kept, with its path printed, when something failed (`finishWorkFolder()` in `test/workdir.ts`, see [Source-Tests](Source-Tests.md#work-folders-of-live-and-browser-runs-testworkdirts)).
@@ -38,10 +39,11 @@ Each live run's work folder is removed when everything passed and kept, with its
 6. **Settings change, then a resume whose session file is gone** (the file is deleted on purpose): one fresh session, the message answered.
 7. **Automatic effort switched back** restarts the process on the same session, with no second fresh start.
 8. **`/compact`** ([Compact team](Compact-Team.md)): the lead chooses which finished helpers to keep with `compact_team`; the rest are archived and every kept agent compacts, the lead last, right after the turn that called `compact_team`. Checks: helpers archived, the lead never archived, the summary notice says the lead's memory was compacted ("compacted the memory of 1 that stays", no "Not compacted: alpha"), then a further turn: `send_message` to an archived helper is refused and `read_archive` lists it. Passed on 2026-11-27 (26 checks, about 90 s).
+10. **The lead asks with `ask_person`** (0.3.0; the file numbers it 10 and has no step 9): the lead is asked to use the tool for "Which fruit?" with Apple and Banana, then end its turn and reply `FRUIT=` with the answer. The stand-in client does not answer `ask_person` cards itself (it allows every other request). Checks: the card has the question and both options; the lead is idle, not working, while the card is open; after the answer is sent with `{t:'permission'}`, the person's stored message carries the choice in `answers`, the lead replies with it, and Claude Code's own `AskUserQuestion` was never used. Not run for this page.
 
 Finally it checks that usage (context and output) was recorded for every agent that ran a turn, logs each agent's usage and cost, and prints `finished all passed` (or `WITH FAILURES`) with the work folder. Exit code 1 on any failure or time-out.
 
-**Cost and time:** real Claude usage at Haiku prices for every agent in all eight scenarios. Not run for this page, so no current timing is given.
+**Cost and time:** real Claude usage at Haiku prices for every agent in all nine scenarios. Not run for this page, so no current timing is given.
 
 ## Codex: `test/codex.live.ts`
 
@@ -57,6 +59,7 @@ Finally it checks that usage (context and output) was recorded for every agent t
 2. `App` in a temp folder `masthead-codex-team-…`; `backendsDetected()` adds the team; a settings update sets **every tier of the `codex` profile to `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`) at low effort**, with automatic effort off.
 3. Sends a new conversation with `profile: 'codex'` asking the lead to spawn "leaf" (reply PINEAPPLE) and pass its report on; waits up to 240 s.
 4. Checks: the leaf ran on the second Codex tier (`codex:1`) and finished; its report reached the lead; the lead passed it on.
+5. (0.3.0) In the same conversation the lead is asked to use `ask_person` (a dynamic tool on Codex) for "Which fruit?" with Apple and Banana and end its turn; waits up to 180 s for the card and an idle lead. Checks: the card has the question and two options; the lead is idle and nothing is working while it is open; after the answer, the lead's reply has `FRUIT=` and the choice (another 180 s at most). Not run for this page.
 
 Afterwards it shuts the app down, disposes the registry and deletes every thread it created with `codex delete --force`. Exit 1 on failure.
 
@@ -72,6 +75,14 @@ Afterwards it shuts the app down, disposes the registry and deletes every thread
 
 Afterwards it shuts the app down, disposes the registry, deletes every Codex thread it created with `codex delete --force` (`MASTHEAD_CODEX` names another binary), and prints how many it deleted and the work folder. Exit 1 on failure. No result of a run is recorded in the wiki or the plans.
 
+## Claude Code and Codex: `test/mixed-team.live.ts`
+
+`node --import tsx test/mixed-team.live.ts` (a plain script, not `--test`; 0.3.0). A mixed team both ways through the real `App`, `BackendRegistry` and the signed-in Claude Code and Codex. Set-up: a temp folder `masthead-mixed-team-…`; `permissionMode: 'default'`; automatic effort off; two two-level teams, `claude-lead` (Claude Code `claude-haiku-5-5`, then Codex) and `codex-lead` (Codex, then Claude Code Haiku), the Codex model from `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`). Both programs must be usable, else it fails at once.
+
+Each round asks the lead to start one helper "leaf" that replies with a word (PINEAPPLE, then MANGO), then waits up to 240 s for the report and the lead's reply. Checks per round: the lead's `AgentInfo.backend` is its program, the helper's is the other one and it finished `done`, and the word reached the lead's reply. At the end: every `rate_limit` notice names its program (`backend`).
+
+Afterwards it shuts the app down, disposes the registry, deletes every Codex thread it created with `codex delete --force` (`MASTHEAD_CODEX` names another binary), and prints how many it deleted. Exit 1 on failure. No result of a run is recorded here.
+
 ## Claude Code: `test/compact.live.ts`
 
 `node --import tsx test/compact.live.ts`. `Agent.compact()` on the real Claude Code through a minimal host (no `App`): a Haiku agent remembers a word and finishes; `compact()` resumes its session quietly, Claude Code runs `/compact`, the process closes again. Checks: compaction ok, no turn counted, the status stayed done, the "summarized" notice appeared, the slot was given back, and the agent still knew the word afterwards. Temp folder; two short Haiku turns plus one compaction. Passed on 2026-11-27.
@@ -83,7 +94,7 @@ Afterwards it shuts the app down, disposes the registry, deletes every Codex thr
 1. **A lead in one long turn:** the lead reads five files one after another in one turn. Checks: the "summarized" notice comes while that turn is still running (Claude Code's own compaction, set off by the window Masthead launched it with); the same turn goes on to its last word (FINISHED); one turn in all; the lead's `contextMax` reads 100,000.
 2. **A helper woken again and again:** a helper reads `helper.txt` and finishes past the threshold (about 52k). Woken with new work, it shows `queued` (never `done`), compacts first (a `helper-memory` run naming it in `meta.compactHistory`), its memory is under the threshold afterwards, and it does the new work; its statuses run `queued running done`. Two more wakes ask which file its task named (`helper.txt`) and who started it (`alpha`); one report per piece of work (4).
 
-Exit 1 on failure; the temp folder is kept then. 15 checks; passed on 2026-11-28 (about 80 s).
+Exit 1 on failure; the temp folder is kept then. 13 checks; passed on 2026-11-28 (about 80–100 s).
 
 ## Claude Code: `test/settings.live.ts`
 

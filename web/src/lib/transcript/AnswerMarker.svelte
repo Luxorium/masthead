@@ -9,7 +9,9 @@
   import { T } from '../text.ts';
 
   const lead = $derived(store.lead);
-  const question = $derived(lead && store.viewAgent?.id === lead.id ? openQuestion(store.items[lead.id] ?? []) : null);
+  // A question card above the message box already points at what is asked.
+  const cardOpen = $derived(store.convPending.some((p) => p.kind === 'question'));
+  const question = $derived(lead && !cardOpen && store.viewAgent?.id === lead.id ? openQuestion(store.items[lead.id] ?? []) : null);
 </script>
 
 {#if question && lead}

@@ -96,9 +96,10 @@ sequenceDiagram
   `<data folder>/remote/devices.json` (`0600`). The token works only from the node it was issued to: a
   copy used on another device is refused and logged.
 - **Roles:** `full` (everything the local page can, except shutting Masthead down and managing remote
-  access or devices), `approve` (read, answer approvals, stop work), `read` (read only). The role can be
-  changed at any time; open connections follow at once. The request card starts on `read`, and a
-  decision that names no role gives `read` (0.2.1; it used to be `full`).
+  access or devices), `approve` (read, answer approvals and the main assistant's questions, stop
+  work), `read` (read only). The role can be changed at any time; open connections follow at once.
+  The request card starts on `read`, and a decision that names no role gives `read` (0.2.1; it used
+  to be `full`).
 - **Expiry:** 30 days, renewed whenever the device is used.
 - **Remove** ends the device's connections at once; it must pair again.
 - Approving a device that was approved before replaces its old token.
@@ -125,7 +126,7 @@ on 2026-11-27. The fix is on that device: turn on **Use Tailscale DNS** in the T
 |---|---|---|---|---|
 | Read conversations | ✓ | ✓ | ✓ | ✓ |
 | Read archived helpers' chats | ✓ | ✓ | ✓ | ✓ |
-| Answer approvals, stop work, answer or cancel tidying the team | ✓ | ✓ | ✓ | |
+| Answer approvals and the main assistant's questions (including a typed answer), stop work, answer or cancel tidying the team | ✓ | ✓ | ✓ | |
 | Send messages (including `/compact`), start conversations, change settings, attach pictures, restore an archived helper, switch automatic tidying | ✓ | ✓ | | |
 | Manage remote access and devices, see the audit log | ✓ | | | |
 | Shut Masthead down | ✓ | | | |

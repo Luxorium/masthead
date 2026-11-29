@@ -53,6 +53,9 @@ export const DISALLOWED = [
   'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'ExitWorktree', 'ScheduleWakeup',
   // Ways to start work later or elsewhere, outside the team: scheduling, remote runs, other projects, phone pushes.
   'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'SendToProject', 'SendToProjectContext', 'PushNotification',
+  // The lead asks the person with Masthead's own ask_person, the same on every program, which does not
+  // block its turn and survives a restart (docs/plans/0.3.0/answer-choices.md); nobody else may ask.
+  'AskUserQuestion',
 ];
 /**
  * A result's `user_message_uuids` lists at most this many messages (sdk.d.ts): Claude Code 2.1.332 kept
@@ -210,7 +213,7 @@ export class ClaudeSession implements Session {
       // not warn about the deprecated default (sdk.d.ts, mcpServersDelivery).
       mcpServersDelivery: 'argv',
       allowedTools: [`mcp__${MCP_NAME}`],
-      disallowedTools: s.canAskPerson ? DISALLOWED : [...DISALLOWED, 'AskUserQuestion'],
+      disallowedTools: DISALLOWED,
       includePartialMessages: true,
       // The lead's window while automatic tidying is on (SessionSpec.memoryWindow): Claude Code then
       // compacts it by itself mid-turn near the window's end. Only at launch: a change through

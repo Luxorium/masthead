@@ -11,15 +11,16 @@
 | `../shared/protocol.js` | `VERSION`. |
 | `./app/app.js` | `App`, the whole application ([server/app](Source-App.md)). |
 | `./cli.js` | `UsageError`, `commandPort`, `onPath`, `openSignedIn`, `parseCommand`, `parseDevWebPort`, `parsePort`, `serverProves`, `signInDir`, `signInUrl`, `unitPortFrom` and the `Opener` type ([server/cli.ts](Source-Cli.md)). |
-| `./paths.js` | `CONFIG_DIR`, `DATA_DIR`, `DEFAULT_PORT`, `mastheadCommand`, `SECRET_FILE` ([server/paths.ts](Source-Paths.md)). |
+| `./paths.js` | `CONFIG_DIR`, `DATA_DIR`, `DEFAULT_PORT`, `mastheadCommand`, `SECRET_FILE`, `SETTINGS_FILE` ([server/paths.ts](Source-Paths.md)). |
 | `./transport/auth.js` | `isPrivate`, `loadSecret`, `readSecret` ([server/transport/auth.ts](Source-Transport-Auth.md)). |
 | `./transport/http.js` | `serve` ([server/transport/http.ts](Source-Http.md)). |
 | `./transport/remote.js`, `./remote/access.js`, `./remote/tailscale.js` | `chooseTarget`, `startRemote`, `RemoteAccess`, `targetUrl`, `tailscaleFor`: remote access over the person's own Tailscale ([server/transport/remote.ts](Source-Transport-Remote.md), [Remote access](Remote-Access.md)). |
 | `./service/index.js` | `serviceFor`, `ServiceError` ([server/service](Source-Service.md)). |
 | `./service/common.js` | `statusSummary`, the one-line service status ([server/service](Source-Service.md#commonts)). |
 | `./service/awake.js` | `Awake`, `awakeCommand` ([Keep awake](Source-Service.md#keep-awake-awakets)). |
-| `./doctor.js` | `doctor`, `doctorExitCode`, `formatChecks`, `sdkBinaryPackage`, `systemDoctorFs` ([server/doctor.ts](Source-Doctor.md)). |
+| `./doctor.js` | `doctor`, `doctorExitCode`, `formatChecks`, `sdkBinaryPackage`, `systemDoctorFs`, `teamsFromSettings` ([server/doctor.ts](Source-Doctor.md)). |
 | `./backends/claude/env.js` | `findClaude`, which finds the installed `claude` ([Claude back end](Source-Backend-Claude.md)). |
+| `./backends/codex/index.js` | `CodexBackend`, only for `masthead doctor`'s Codex line ([Codex backend](Source-Backend-Codex.md)). |
 
 ## Module-level set-up
 
@@ -134,7 +135,9 @@ What each service manager writes and runs is on [server/service](Source-Service.
 - `probe(port)`: `free` when `health()` does not answer; otherwise `ours` when `readSecret()` finds a secret and `serverProves()` passes, else `other`;
 - `service`: `serviceFor(process.platform)`;
 - `sdkBinary`: `sdkBinaryPackage()`;
-- `awakeTool`: the command from `awakeCommand(process.platform, process.pid)` and whether `onPath()` finds it.
+- `awakeTool`: the command from `awakeCommand(process.platform, process.pid)` and whether `onPath()` finds it;
+- `teams` (0.3.0): `teamsFromSettings()` of `SETTINGS_FILE` as JSON, read only (doctor never rewrites the settings); a file that cannot be read or parsed gives `teamsFromSettings(null)`, the built-in Claude team only;
+- `detectProgram(id)` (0.3.0): `new CodexBackend().detect()` for `codex`, null for any other id.
 
 With `--json` anywhere in the arguments it prints the checks as a JSON array (2-space indent); otherwise `formatChecks()`. It exits with `doctorExitCode()`: 0 when every check is ok (warnings count as ok), else 1.
 
