@@ -21,7 +21,7 @@ import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
 import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
-import { CLAUDE_PROFILE, findTier } from '../../shared/protocol.js';
+import { ASK_TOOL, CLAUDE_PROFILE, findTier, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
 import type { BlobRef } from '../storage/blobs.js';
@@ -68,6 +68,8 @@ interface PendingPermission {
   /** The backend's kind of ask, for the permission mode's auto-allow (autoAllowPending). */
   askKind: PermissionAsk['kind'];
   resolve(answer: PermissionAnswer): void;
+  /** The lead's ask_person question: saved with its conversation, so a stop or shutdown leaves it open. */
+  ask?: true;
 }
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -131,6 +133,9 @@ export class App implements ConversationHost {
     for (const stored of this.store.loadAll()) {
       const conv = Conversation.restore(this, stored);
       this.conversations.set(conv.meta.id, conv);
+      // A question the lead asked before the restart is still waiting: its card comes back.
+      const ask = conv.openQuestion();
+      if (ask) this.askOpened(conv, ask);
       // Images no transcript refers to any more (a conversation saved by an older run, a failed send).
       this.safely('images', () => void this.store.collectBlobs(conv.meta.id));
     }
@@ -290,8 +295,40 @@ export class App implements ConversationHost {
 
   cancelPermissions(agentId: string): void {
     for (const p of [...this.pending.values()]) {
-      if (p.request.agentId === agentId) p.resolve({ decision: 'deny', message: 'The agent was stopped.' });
+      if (p.request.agentId === agentId && !p.ask) p.resolve({ decision: 'deny', message: 'The agent was stopped.' });
     }
+  }
+
+  /**
+   * The lead's ask_person question as a question card. It holds no backend promise: the answer goes to
+   * the conversation, which sends it to the lead as the person's message; Skip ('deny') closes it.
+   */
+  askOpened(conv: Conversation, ask: OpenAsk): void {
+    const lead = conv.agents.get(ask.agentId);
+    const request: PermissionRequest = {
+      id: ask.id,
+      convId: conv.meta.id,
+      agentId: ask.agentId,
+      agentName: lead?.name ?? 'alpha',
+      kind: 'question',
+      toolName: ASK_TOOL,
+      input: { questions: ask.questions },
+      canAlways: false,
+      questions: ask.questions,
+      ts: ask.ts,
+    };
+    const resolve = (answer: PermissionAnswer) => {
+      if (!this.pending.delete(request.id)) return;
+      this.broadcast({ t: 'permission_resolved', requestId: request.id });
+      if (answer.decision === 'deny') conv.dismissAsk(request.id);
+      else conv.answerAsk(request.id, answer.answers ?? {});
+    };
+    this.pending.set(request.id, { request, askKind: 'question', resolve, ask: true });
+    this.broadcast({ t: 'permission_request', request });
+  }
+
+  askClosed(_conv: Conversation, id: string): void {
+    if (this.pending.delete(id)) this.broadcast({ t: 'permission_resolved', requestId: id });
   }
 
   // ---- persistence ----
@@ -354,7 +391,8 @@ export class App implements ConversationHost {
 
   shutdown(): void {
     this.awake?.stop();
-    for (const p of [...this.pending.values()]) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
+    // The lead's questions stay open: they are saved with their conversations and shown again at start.
+    for (const p of [...this.pending.values()]) if (!p.ask) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
     for (const conv of this.conversations.values()) conv.shutdown();
     this.flush();
     void this.registry.dispose();
@@ -699,6 +737,7 @@ export class App implements ConversationHost {
         const conv = this.conv(msg.convId);
         conv.stopAll();
         conv.shutdown();
+        for (const p of [...this.pending.values()]) if (p.ask && p.request.convId === conv.meta.id) this.askClosed(conv, p.request.id);
         const timer = this.dirty.get(conv.meta.id);
         if (timer) clearTimeout(timer);
         this.dirty.delete(conv.meta.id);

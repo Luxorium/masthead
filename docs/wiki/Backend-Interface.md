@@ -103,7 +103,7 @@ The fake's flags can be overridden per instance (`new FakeBackend({ caps })`), w
 | `model`, `effort`, `cwd` | As named. |
 | `instructions` | Masthead's system text for this agent. |
 | `tools` | The team tools (`ToolDef[]`). |
-| `canAskPerson` | `false` for every non-lead. |
+| `canAskPerson` | `false` for every non-lead. Codex answers a non-lead's `request_user_input` empty, and the fake's `[[question]]` replies without asking; Claude Code no longer reads it, since `AskUserQuestion` is disallowed for every agent. The lead asks with the team tool `ask_person` instead. |
 | `permissionMode` | The backend's mode name. |
 | `lean` | Skip the person's own MCP servers. |
 | `dirs?` | Folders outside `cwd` the agent may use without asking: the conversation's scratch folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |

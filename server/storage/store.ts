@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { AgentInfo, ConversationMeta, Item } from '../../shared/protocol.js';
+import type { AgentInfo, ConversationMeta, Item, OpenAsk } from '../../shared/protocol.js';
 import { CONVERSATIONS_DIR } from '../paths.js';
 import { writeFileAtomic } from './atomic.js';
 import { BlobStore, blobsOf } from './blobs.js';
@@ -27,6 +27,10 @@ export interface StoredConversation {
   stoppedByPerson?: string[];
   /** Messages sent between agents so far, counted against the conversation's limit. Missing before 0.1.4. */
   agentMessages?: number;
+  /** The lead's ask_person question still waiting for the person (0.3.0; optional, format 2 unchanged). */
+  ask?: OpenAsk;
+  /** The person closed that question without answering, and the lead has not been told yet (0.3.0). */
+  askDismissed?: boolean;
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;

@@ -4,12 +4,13 @@
 // run (`runConformance('claude-code', …, { live: true })`). Cases the backend's caps rule out are skipped.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { EFFORTS } from '../shared/protocol.ts';
 import type { Backend, PermissionAnswer, PermissionAsk, Session, SessionEvents, SessionSpec, ToolDef, TurnResult } from '../server/backends/types.ts';
+import { finishWorkFolder } from './workdir.ts';
 
 export interface ConformanceOptions {
   /** A model id the backend lists; the cheapest is best for live runs. Defaults to the first listed. */
@@ -116,9 +117,12 @@ export class Recorder implements SessionEvents {
 
 /** Session folders made by spec(); removed when the test file ends (also for live runs outside run-tests). */
 const folders: string[] = [];
-after(() => {
-  for (const d of folders.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-});
+const removeFolders = () => {
+  for (const d of folders.splice(0)) finishWorkFolder(d, false);
+};
+after(removeFolders);
+// A plain script that borrows spec() (test/codex-app.live.ts) ends with process.exit(), which skips after().
+process.on('exit', removeFolders);
 function workFolder(): string {
   const dir = mkdtempSync(join(tmpdir(), 'masthead-conf-'));
   folders.push(dir);

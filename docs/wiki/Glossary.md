@@ -82,7 +82,7 @@ Terms used in the code and this wiki for Masthead 0.2.0, in alphabetical order. 
 | **Team** | All agents in one conversation. |
 | **Team map** | The page view that draws the team as a tree of cards. |
 | **`TeamActions`** | What the team tools can do (`server/core/tools.ts`); implemented by `Conversation`. |
-| **Team tools** | `send_message`, `list_agents`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`, defined once as backend-neutral `ToolDef`s by `teamToolDefs()`. |
+| **Team tools** | `send_message`, `list_agents`, `read_archive`, `compact_team`, `ask_person` (the lead's questions to the person), `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`, defined once as backend-neutral `ToolDef`s by `teamToolDefs()`. |
 | **Tick** | The machine event fed every 30 s (`TICK_MS`) while something needs watching: pause ends, run-time limit, background cap. |
 | **Tier** | A level in a team profile (`TierSpec`): backend, model, effort, `max`, `lean`, colour. Tier *i* may start only tier *i*+1; the last starts nothing. |
 | **Tier id** | A tier's unique id across all profiles (`TierId`). The `claude` profile keeps `lead`, `opus`, `sonnet`, `haiku` so 0.1.x conversations load unchanged; other profiles use `<profile>:<index>` from 0 (e.g. `codex:0`). |

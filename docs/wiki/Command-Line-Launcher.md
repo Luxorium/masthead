@@ -2,7 +2,7 @@
 
 `masthead` is the command you run. It is the compiled [server/main.ts](Source-Main.md) (`dist/server/main.js`), with its argument parsing in [server/cli.ts](Source-Cli.md). `scripts/install.sh` installs a small shell script, `~/.local/bin/masthead`, that runs that file with the Node it found; a global npm install puts the same file on `PATH`. The same file is the **launcher** (it starts a server if needed and opens the browser), the **server** itself (`masthead serve`), the **service installer** (`masthead service`) and the **set-up check** (`masthead doctor`). Folders differ per platform ([server/paths.ts](Source-Paths.md)); what differs between Linux, macOS and Windows is summed up on [Platforms](Platforms.md).
 
-> Checked against the 0.2.0 source on branch `next` (2026-11-27, including the working-tree change that makes commands follow the installed service's port). The behaviour described here is read from the code, not verified by running. The macOS and Windows paths are not verified on those systems.
+> Checked against the 0.2.0 source on branch `next` (2026-11-27); commands following the installed service's port (`commandPort()`) are part of 0.2.0. The behaviour described here is read from the code, not verified by running. The macOS and Windows paths are not verified on those systems.
 
 ## Commands
 

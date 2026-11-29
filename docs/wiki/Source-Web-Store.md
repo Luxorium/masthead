@@ -191,7 +191,7 @@ Added in 0.2.1, beside the store rather than in it: how long each helper has bee
 - `fmtSpan(ms, exact)` and `spanWords(mark, now)`: "under 1 min", "4 min", "1 h 5 min", "2 h"; a lower bound reads "over 4 min" and is empty under a minute.
 - `showsTime(a)`: a helper (`parentId`), not paused at a usage limit, running, waiting or queued.
 - `endsWithQuestion(text)`: ends with "?" (after closing Markdown or quotes), or ends with a list of options right after a line ending with "?".
-- `openQuestion(items)`: walking back from the newest item, `null` at the person's own message; the first text item that asks something counts only if anything came after it. Returns its id.
+- `openQuestion(items)`: walking back from the newest item, `null` at the person's own message, and (0.3.0) `null` at an `ask_person` tool item (`isAskTool`): a question asked with a card has the card as its pointer. The first text item that asks something counts only if anything came after it. Returns its id.
 
 **`web/src/lib/progress.svelte.ts`**: one instance, `progress`, with `$state` fields `now` (set every 15 s while any span is shown), `marks` (per agent id) and `focus` (`{id, n}`, the item `Transcript` should show). `useClock()` starts the 15 s timer for its first user and stops it after the last; `span(agentId)` gives the words; `showItem(id)` sets `focus`. At module load it listens to the store: a `conversation` snapshot starts afresh for a new chat and keeps the marks on a reconnect to the same chat, with lower-bound marks; an `agent` update of the open chat makes an exact mark; `item` and a `draft` with text count as output now (a cleared draft, `draft: null`, does not); a loaded `items` page counts its newest item's `ts`.
 

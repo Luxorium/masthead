@@ -137,8 +137,12 @@ test('doctor: the SDK private binary package warns with the reinstall fix', asyn
   const c = byName(await doctor(deps({ sdkBinary: () => '/g/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64' })), 'SDK');
   assert.ok(c.ok && c.warn);
   // npm ignores --omit=optional for a global install; --os=none --cpu=none skips the platform package.
-  // Masthead is not on the npm registry: the fix names this version's release tarball.
-  assert.ok(c.fix!.endsWith(`npm i -g --os=none --cpu=none https://github.com/Luxorium/masthead/releases/download/v${VERSION}/luxorium-masthead-${VERSION}.tgz`), c.fix);
+  // Masthead is not on the npm registry: the fix names this version's release tarball, to download and
+  // check first, because npm 12 refuses to install from an address.
+  assert.ok(c.fix!.includes(`download https://github.com/Luxorium/masthead/releases/download/v${VERSION}/luxorium-masthead-${VERSION}.tgz and the release's SHA256SUMS`), c.fix);
+  assert.ok(c.fix!.includes(`npm i -g --os=none --cpu=none ./luxorium-masthead-${VERSION}.tgz`), c.fix);
+  assert.ok(c.fix!.includes('docs/guide/installing.md'), c.fix);
+  assert.doesNotMatch(c.fix!, /npm i(nstall)? -g[^(]*https:/, 'npm is never handed the address');
   assert.ok(!c.fix!.includes('@luxorium'));
   // The resolver tries <platform>-<arch>, then the musl build.
   const asked: string[] = [];

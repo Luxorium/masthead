@@ -63,6 +63,10 @@ A `StoredConversation`, written as compact JSON:
   An archived helper is an ordinary entry here whose `info.archived` holds when it was archived (ms since 1970). On load, `Conversation`'s state for it is rebuilt with `archived` set, so it stays out of the team, cannot be woken and is left out of the "closed while working" note.
 - `stoppedByPerson` (since 0.1.4): ids of agents the person stopped, which other agents may not wake.
 - `agentMessages` (since 0.1.4): how many messages the agents have sent each other, counted against the limit of 1000.
+- `ask` (0.3.0, optional): the lead's `ask_person` question still waiting for the person, an `OpenAsk` `{id, agentId, questions, ts}`. On load `readOpenAsk()` (`server/core/ask.ts`) checks it again and drops it unless `agentId` is the lead and the questions are valid; a kept one comes back as a card ([Permissions and questions](Permissions-and-Questions.md)).
+- `askDismissed` (0.3.0, optional): `true` when the person closed that question without answering and the lead has not been told yet. Ignored when `ask` is also there.
+
+The two `ask` fields are only added, so the format stays 2: there is no migration step and no new backup. A 0.2.x Masthead reads such a file and ignores them; read from `v0.2.1-beta.1`'s code, its `toStored()` writes only `meta`, `agents`, `stoppedByPerson` and `agentMessages`, so its next save drops them. Not tried with a 0.2.x build.
 
 ### Team compaction (new in 0.2.0)
 
@@ -87,6 +91,8 @@ On start-up `Conversation.resumeCompact()` carries on from the saved phase: `ask
 JSON Lines: one `Item` per line. The file is **append-only**. When an item changes (for example, a tool call gets its result), a new line with the **same id** is appended. On reading, the last line for each id wins, and the item keeps the position where its id first appeared. Since 0.2.1 a **finished tool** (`kind: 'tool'`, `done: true`) is stored **without its `input`**: the line written when the tool started already has it, and inputs can be large (`withoutRepeatedInput()` in `server/storage/transcript.ts`, called by `Store.appendItem()`). Every reader takes the input from the item's earlier line (`mergeLines()`), so a reader that only kept the last line would lose the input. Files written before 0.2.1, whose finish lines still carry the input, read the same. A line that does not parse, such as a half-written last line after a crash, is skipped.
 
 Images are **not** written into the jsonl. A `user` or `tool` item carries `images: BlobRef[]` (`{ blob, mediaType, w, h, bytes }`) that point to files in `blobs/`. In 0.1.x files a `user` item's `images` is just a count; it is read as it is.
+
+Since 0.3.0 a `user` item may carry `answers: [{question, answer}]`: the message answered the lead's `ask_person` card, and its `text` says the same in words ("Which colour? → Red", one line per question). Older items have no `answers` and load unchanged; a 0.2.x page shows the `text`.
 
 ### Images (`blobs/`)
 
