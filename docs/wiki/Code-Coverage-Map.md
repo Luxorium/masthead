@@ -43,7 +43,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
-| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/search.ts` | [Source-App](Source-App.md#searching-saved-chats-searchts) | [Browser/server protocol](Browser-Server-Protocol.md#page--server), [MessageHits](Source-Web-Components.md#messagehitssvelte) |
 | `server/app/clients.ts` | [Source-Clients](Source-Clients.md): [admit](Source-Clients.md#admitclient-msg-the-gate), [Sessions](Source-Clients.md#sessions-version-0-1-and-2), [Rings](Source-Clients.md#rings-seq-byte-cap-and-epoch), [Drafts](Source-Clients.md#drafts-deltas-and-draft_end) | [Browser/server protocol](Browser-Server-Protocol.md) |
 | `server/remote/access.ts` | [Source-Remote-Access](Source-Remote-Access.md): [setEnabled](Source-Remote-Access.md#setenabledon), [reconcile](Source-Remote-Access.md#reconcile), [state](Source-Remote-Access.md#state) | [Remote access](Remote-Access.md) |
 | `server/remote/authorise.ts` | [Source-Remote-Access](Source-Remote-Access.md): [authorise](Source-Remote-Access.md#authorisefacts-deps), [allowedMessage](Source-Remote-Access.md#allowedmessagerole-type-and-the-role-table) | [Security model](Security-Model.md) |
@@ -119,6 +120,17 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/TeamPanel.svelte` | [Web Components](Source-Web-Components.md#teampanelsvelte) |  |
 | `web/src/lib/Transcript.svelte` | [Web Components](Source-Web-Components.md#transcriptsvelte) |  |
 | `web/src/lib/UsageMeter.svelte` | [Web Components](Source-Web-Components.md#usagemetersvelte) |  |
+| `web/src/lib/find/ChatMenu.svelte` | [Web Components](Source-Web-Components.md#chatmenusvelte) | [Web Front End](Source-Web-Front-End.md#signed-in-layout) |
+| `web/src/lib/find/ChatSearch.svelte` | [Web Components](Source-Web-Components.md#chatsearchsvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte) |
+| `web/src/lib/find/CopyAnswer.svelte` | [Web Components](Source-Web-Components.md#copyanswersvelte) | [Transcript items](Source-Web-Components.md#transcript-items) |
+| `web/src/lib/find/FindLayer.svelte` | [Web Components](Source-Web-Components.md#findlayersvelte) | [Accessibility](Source-Web-Front-End.md#accessibility) |
+| `web/src/lib/find/MessageHits.svelte` | [Web Components](Source-Web-Components.md#messagehitssvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [search.ts](Source-App.md#searching-saved-chats-searchts) |
+| `web/src/lib/find/ShortcutsDialog.svelte` | [Web Components](Source-Web-Components.md#shortcutsdialogsvelte) | [SettingsView](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |
+| `web/src/lib/find/clipboard.ts` | [Web Components](Source-Web-Components.md#clipboardts) | [markdown.ts](Source-Web-Front-End.md#rendering-markdown-safely-markdownts) |
+| `web/src/lib/find/exportChat.ts` | [Web Components](Source-Web-Components.md#exportchatts) | [Paged transcripts](Source-Web-Store.md#paged-transcripts) |
+| `web/src/lib/find/filter.ts` | [Web Components](Source-Web-Components.md#filterts) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [Layout (`App.svelte`)](Source-Web-Front-End.md#layout-appsvelte) |
+| `web/src/lib/find/find.svelte.ts` | [Web Components](Source-Web-Components.md#findsveltets) | [Simple and Advanced (`ui.svelte.ts`)](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |
+| `web/src/lib/find/keys.ts` | [Web Components](Source-Web-Components.md#keysts) | [Shortcut rules](Source-Web-Components.md#finding-copying-and-shortcuts-find), [Accessibility](Source-Web-Front-End.md#accessibility) |
 | `web/src/lib/images.ts` | [Web Images](Source-Web-Images.md#imagests) |  |
 | `web/src/lib/images/ImageViewer.svelte` | [Web Images](Source-Web-Images.md#imageviewersvelte) |  |
 | `web/src/lib/images/Thumbs.svelte` | [Web Images](Source-Web-Images.md#thumbssvelte) |  |
@@ -172,6 +184,10 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/diff.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/diff-view.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/find-components.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-export.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-filter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-keys.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
@@ -231,6 +247,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/tidy.test.ts` | Unit tests of the tidying triggers, a helper's own compaction and the must-nevers on the fake backend: [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/tidy.live.ts` | Live test on real Claude Code (Haiku): a lead in one long turn and a repeatedly woken helper both get tidied, with low thresholds: [Live tests](Live-Tests.md) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
+| `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -262,6 +279,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/prompts.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v1.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v2.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/search.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [search.ts](Source-App.md#searching-saved-chats-searchts) |
 | `test/registry.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote-wiring.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |

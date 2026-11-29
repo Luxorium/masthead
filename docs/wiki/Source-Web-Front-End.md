@@ -26,6 +26,7 @@ The 0.2.0 aim for the page (`docs/plans/0.2.0/web.md` section 0) is "simple by d
 | `web/src/lib/tools.ts` | Tool-line words; reading an `ask_person` call's questions | [below](#toolsts) |
 | `web/src/lib/images.ts`, `images/*.svelte` | Pictures | [Images](Source-Web-Images.md) |
 | `web/src/lib/*.svelte`, `transcript/`, `team/` | Components | [Web components](Source-Web-Components.md) |
+| `web/src/lib/find/` | Chat search and filters, Copy under an answer, Export as Markdown, keyboard shortcuts, the tab title's count | [Web components](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/src/lib/SettingsView.svelte`, `settings/`, `remote/` | Settings view, teams, agent programs, remote access | [Settings and remote access](Source-Web-Settings-and-Remote.md) |
 | `web/vitest.config.ts`, `web/test/*` | Page tests | [Page tests](Source-Web-Tests.md) |
 
@@ -72,7 +73,7 @@ It re-exports `toolLine` and the `ToolLine` type from `shared/toolline.ts` ([Too
 
 ## Layout (`App.svelte`)
 
-`App.svelte` is the root. On mount it calls `store.connect()` and listens for `hashchange`: a pasted sign-in address goes to `store.keyFromAddress()`, and `#/c/<id>` of a known chat opens it. An effect sets the tab title to "<chat title> · Masthead".
+`App.svelte` is the root. On mount it calls `store.connect()` and listens for `hashchange`: a pasted sign-in address goes to `store.keyFromAddress()`, and `#/c/<id>` of a known chat opens it. An effect sets the tab title with `tabTitle()` ([filter.ts](Source-Web-Components.md#filterts)): "<chat title> · Masthead", with "(N) " in front while N answers wait across all chats (`find.waitingTotal`, the same counts as the chat list's badges; "99+" above 99). Only the title changes: no sound, no browser notification, no permission prompt.
 
 ### Signed-out screen
 
@@ -84,9 +85,10 @@ It re-exports `toolLine` and the `ToolLine` type from `shared/toolline.ts` ([Too
 From top to bottom, inside `div.shell`:
 
 - A skip link, "Skip to the message box", to `#message` (the composer's textarea), and a polite live region (see [Accessibility](#accessibility)).
+- `FindLayer`: the keyboard shortcuts, their list and a second polite live region ([FindLayer](Source-Web-Components.md#findlayersvelte)).
 - `Sidebar` (the chat list), when `ui.sidebarOpen`. Choosing a chat closes the settings view, and on a narrow screen the chat list.
 - `main`, made `inert` while a drawer is open:
-  - **Header:** ☰ (shown when the chat list is hidden or the screen is narrow), the chat title (with `mayAct` a button: clicking it renames in place, Enter saves, Escape cancels, blur saves; on a device that may not act, plain text), or "New chat". Then, only when the chat has helpers, the **Team** button: "Team · 2 working" ("Team · 2" on a phone), which toggles the team panel.
+  - **Header:** ☰ (shown when the chat list is hidden or the screen is narrow), the chat title (with `mayAct` a button: clicking it renames in place, Enter saves, Escape cancels, blur saves; on a device that may not act, plain text), or "New chat". Then, while a chat is open, the ⋯ menu "Chat options" with Rename (with `mayAct`) and Export as Markdown (every device) ([ChatMenu](Source-Web-Components.md#chatmenusvelte)). Then, only when the chat has helpers, the **Team** button: "Team · 2 working" ("Team · 2" on a phone), which toggles the team panel.
   - **Banners:** one per entry in `state.problems` (the server's own sentence about saved files this Masthead leaves alone because a newer version wrote them); "Lost the connection to Masthead. Reconnecting…" while disconnected after a first state; the usage banner (`store.rateLimit`): "You've reached your Claude usage limit." or "You are close to…" (`planName()`: the program by `noticeProgram()`, as the usage meter finds it; Claude for Claude Code, else the program, such as Codex, also for a Codex window from before 0.3.0 without a program), the reset time, and Dismiss.
   - **The view**, first match wins: `SettingsView` when `ui.settingsOpen`; `FirstRun` when the state says no backend can run (`!store.canRun`); otherwise the breadcrumbs (when a helper is on screen: the chain of agents and "Back to Alpha"), `Transcript`, and the dock.
   - **Dock:** remote device requests (`DeviceRequestCard`, local page only), approval cards (`PermissionCard`, on every device; a read-only device is told it cannot answer), the tidy-up card and progress line (`CompactCard`, `CompactProgress`), and the `Composer` (if `mayAct`) inside `{#key store.composerKey}`, so each chat and helper gets its own composer with its own unsent text. When the agent on screen is archived, a read-only note takes the composer's place: an "Archived" tag, a sentence that its chat can be read and it must be restored to get work, and Restore (with `mayAct`) ([Compact team](Compact-Team.md)). Without `mayAct`, a note says what the device's role allows and how to get more; with `mayStop` (an `approve` device) it also shows Stop reply while the lead runs and Stop all while helpers are live.
@@ -115,6 +117,8 @@ From top to bottom, inside `div.shell`:
 | `settingsOpen` | The settings view replaces the chat. |
 | `teamEditors` | How many team editors are open (0.3.0; each `TeamEditor` counts itself while mounted). The connected-services notice waits while it is above 0. |
 
+One more per-device key is kept outside `ui`: `masthead.singleKeys` (`'0'` turns the single-key shortcuts off; on by default), read and written by `find.svelte.ts` ([find.svelte.ts](Source-Web-Components.md#findsveltets)).
+
 The three widths are live `matchMedia` queries, re-evaluated on change, not read once. Where `matchMedia` is missing (tests) they read false.
 
 Methods: `openSettings()` (closes the chat-list drawer on narrow screens), `closeSettings()` (focus returns to the ⚙ button, `#settings-gear`), `setAdvanced()`, `setTheme()`, `toggleTeam(open?)`, `setTeamWidth()`, `setHideFinished()`, `toggleBranch(id, open?)`, `toggleGroup(parentId)`, `teamOf(convId)`.
@@ -140,7 +144,7 @@ The grid columns come from the script, not from CSS: chat list `264px` when it i
 | Under 900 px | Drawer from the left, starts closed; choosing a chat closes it | Drawer from the right |
 | Under 600 px (phone) | As above | As above; header 56 px, shorter Team label |
 
-A drawer is the `aside` made `position: fixed` with a shadow, at most 88% of the width. While one is open, `main` is `inert`, a backdrop covers the chat, and Escape closes it (unless a `role="dialog"` element is open). The browser test checks that neither the page nor the team panel scrolls sideways at 1440, 900 and 390 px wide (the last as a 390 × 844 touch phone); other widths were only read from the code.
+A drawer is the `aside` made `position: fixed` with a shadow, at most 88% of the width. While one is open, `main` is `inert`, a backdrop covers the chat, and Escape closes it (unless a `role="dialog"` element is open, or another handler already used that Escape: `App` skips a press with `defaultPrevented`, so Esc in the chat search box first clears the search and only a second Esc closes the drawer). The browser test checks that neither the page nor the team panel scrolls sideways at 1440, 900 and 390 px wide (the last as a 390 × 844 touch phone); other widths were only read from the code.
 
 ## Accessibility
 
@@ -150,6 +154,7 @@ A drawer is the `aside` made `position: fixed` with a shadow, at most 88% of the
 - **Coarse pointers (touch):** `.btn` and many component controls get at least 44 px height; inputs, selects and textareas get 16 px text so iOS does not zoom. The helpers' Stop buttons always show the word "Stop" beside the square (0.2.1).
 - **Reduced motion:** animations and transitions are cut to 0.01 ms and smooth scrolling is turned off; the running dot does not pulse; the question "Waiting for your answer" shows is scrolled to without smoothing and its highlight does not fade (0.2.1).
 - **Contrast:** `--faint` is the lightest grey that the comment says still passes WCAG AA (4.6:1 on `--bg`); palette colours are each at least 4.5:1 on the background per their comment.
+- **Keyboard shortcuts:** ? / j k m, ↑ and Esc ([Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find)). Single keys fire only when the person is not typing, never with Ctrl, Alt or Cmd held, and never inside a widget with keys of its own (menus, list boxes, the team tree, tab lists, radio groups, sliders, dialogs, and the `role="alertdialog"` cards); Esc never stops work, and no key stops, deletes or approves anything. The single keys can be turned off per device (WCAG 2.1.4); the list opens from Settings too, for devices without a ? key. `FindLayer` has its own polite live region for "Copied", "Opened …" and "Saved …"; the chat search has one saying how many chats are shown.
 - **Labels:** icon buttons have `aria-label`s; the transcript's live controls use `aria-expanded`; usage bars are `role="progressbar"`.
 - **Checked by:** the browser test runs axe-core's WCAG 2 A/AA rules on the first load, the settings view, a chat with the team panel, "Waiting for your answer" (fake backend), an archived chat, the tidy card and the phone layout, and fails on serious or critical problems ([Page tests](Source-Web-Tests.md#browser-test-testuie2emjs)).
 
@@ -176,7 +181,7 @@ The result is inserted with `{@html}`. Everything else from agents or tools (the
 
 **Drafts.** `renderDraft(text)` renders a reply that grows every 70 ms. `splitDraft(text)` cuts it into finished blocks (each ending at a blank line outside a code fence, or where a fence closes) and the unfinished tail, and says whether the tail is inside an open fence. Finished blocks go through `renderMarkdown`, so each is rendered once and then comes from the cache. The tail is rendered with the same steps each time; a tail inside an unclosed fence is shown as escaped plain code with no highlighting until the fence closes. Because blocks are rendered apart, a list broken by a blank line can look split until the reply ends; the finished item is then rendered whole.
 
-**`handleCopyClick(ev)`** is one click handler, set on the transcript column, that serves every Copy button. It finds the nearest `[data-copy]`, copies the text of the `<code>` in the same block with `navigator.clipboard.writeText`, and shows "Copied" for 1.2 s. Clipboard access needs a secure context; `127.0.0.1`, `localhost` and the https remote address count as one (not checked in a browser).
+**`handleCopyClick(ev)`** is one click handler, set on the transcript column, that serves every Copy button. It finds the nearest `[data-copy]` and copies the text of the `<code>` in the same block with `copyText()` ([clipboard.ts](Source-Web-Components.md#clipboardts)): `navigator.clipboard.writeText`, and if that is missing or refused, a hidden selected textarea and `document.execCommand('copy')`. It shows "Copied" for 1.2 s, or "Couldn't copy" for 3 s when neither way worked, then "Copy" again (the words from `T.find`). The clipboard API needs a secure context; `127.0.0.1`, `localhost` and the https remote address count as one (not checked in a browser). The Copy under a whole answer is a separate component, [CopyAnswer](Source-Web-Components.md#copyanswersvelte), using the same `copyText()`.
 
 ## Rendering speed
 
