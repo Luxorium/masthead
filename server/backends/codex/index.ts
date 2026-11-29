@@ -42,6 +42,7 @@ import {
   type SpawnAppServer,
 } from './cli.js';
 import { RpcError, RpcPeer } from './rpc.js';
+import { commandStanding, fileStanding } from './standing.js';
 import type { InitializeParams } from './protocol/InitializeParams.js';
 import type { ModelListResponse } from './protocol/v2/ModelListResponse.js';
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.js';
@@ -83,6 +84,8 @@ export const CODEX_CAPS: BackendCaps = {
   compact: true,
   // One app-server serves every session: an agent's env (its scratch TMPDIR) cannot be its own.
   sessionEnv: false,
+  // A decline carries no reason: the person's note goes to the agent as their message.
+  declineReason: false,
 };
 
 /** Codex levels Masthead never sends: `max` (no max in Masthead) and `ultra` ("automatic task delegation"). */
@@ -147,6 +150,8 @@ interface Server {
   checked: Map<string, Promise<string[]>>;
   /** The person's own config sandbox per cwd (for inherit), learned once per process with an ephemeral probe thread. */
   ownSandbox: Map<string, Promise<SandboxPolicy | null>>;
+  /** This app-server refused an acceptForSession it had not listed: commands get allow once only. */
+  sessionRuleRefused?: boolean;
 }
 
 export class CodexBackend implements Backend {
@@ -491,6 +496,8 @@ export class CodexSession implements Session {
   private interruptPending = false;
   private drafting: string | null = null; // item id of the draft being shown
   private fileChanges = new Map<string, unknown>();
+  /** Commands answered with an acceptForSession Codex did not list, until their item ends (see itemCompleted). */
+  private unlistedSession = new Set<string>();
   private asks = new Map<string, AbortController>();
   private usage: { used: number; max: number } | null = null;
   private policed = false;
@@ -1042,21 +1049,25 @@ export class CodexSession implements Session {
       case 'item/tool/call':
         return this.toolCall(p);
       case 'item/commandExecution/requestApproval': {
-        const decisions: unknown[] = Array.isArray(p.availableDecisions) ? p.availableDecisions : ['accept', 'acceptForSession', 'decline'];
-        const has = (d: string) => decisions.some((x) => x === d || (x && typeof x === 'object' && d in (x as object)));
-        const always = has('acceptForSession') ? 'acceptForSession' : decisions.find((x) => x && typeof x === 'object' && 'acceptWithExecpolicyAmendment' in (x as object));
-        const a = await this.ask(p, { kind: 'command', toolName: 'shell', input: { command: p.command, cwd: p.cwd }, description: p.reason ?? undefined, canAlways: !!always });
-        const decision: CommandExecutionRequestApprovalResponse['decision'] = a.decision === 'deny' ? 'decline' : a.decision === 'always' && always ? (always as any) : 'accept';
+        const st = commandStanding(p, !this.on?.sessionRuleRefused);
+        const a = await this.ask(p, { kind: 'command', toolName: 'shell', input: { command: p.command, cwd: p.cwd }, description: p.reason ?? undefined, canAlways: st.options.length > 0, standing: st.options });
+        const chosen = a.decision === 'always' ? st.decisions[a.standing ?? ''] ?? st.decisions[st.options[0]?.id ?? ''] : undefined;
+        // Codex says nothing when it refuses an answer it did not list: the command just fails unstarted.
+        if (chosen === 'acceptForSession' && st.unlisted && typeof p.itemId === 'string') this.unlistedSession.add(p.itemId);
+        const decision: CommandExecutionRequestApprovalResponse['decision'] = a.decision === 'deny' ? 'decline' : chosen ?? 'accept';
         return { decision } satisfies CommandExecutionRequestApprovalResponse;
       }
       case 'item/fileChange/requestApproval': {
-        const a = await this.ask(p, { kind: 'file', toolName: 'apply_patch', input: { changes: this.fileChanges.get(p.itemId) ?? null, grantRoot: p.grantRoot ?? null }, description: p.reason ?? undefined, canAlways: true });
-        return { decision: a.decision === 'deny' ? 'decline' : a.decision === 'always' ? 'acceptForSession' : 'accept' } satisfies FileChangeRequestApprovalResponse;
+        const changes = this.fileChanges.get(p.itemId) ?? null;
+        const standing = fileStanding(changes, p.grantRoot);
+        const a = await this.ask(p, { kind: 'file', toolName: 'apply_patch', input: { changes, grantRoot: p.grantRoot ?? null }, description: p.reason ?? undefined, canAlways: standing.length > 0, standing });
+        return { decision: a.decision === 'deny' ? 'decline' : a.decision === 'always' && standing.length ? 'acceptForSession' : 'accept' } satisfies FileChangeRequestApprovalResponse;
       }
       case 'item/permissions/requestApproval': {
-        const a = await this.ask(p, { kind: 'tool', toolName: 'permissions', input: p.permissions, description: p.reason ?? undefined, canAlways: true });
+        // Allow once only: what a session-wide grant would cover could not be said plainly.
+        const a = await this.ask(p, { kind: 'tool', toolName: 'permissions', input: p.permissions, description: p.reason ?? undefined, canAlways: false });
         const granted = a.decision === 'deny' ? {} : { ...(p.permissions?.network ? { network: p.permissions.network } : {}), ...(p.permissions?.fileSystem ? { fileSystem: p.permissions.fileSystem } : {}) };
-        return { permissions: granted, scope: a.decision === 'always' ? 'session' : 'turn' } satisfies PermissionsRequestApprovalResponse;
+        return { permissions: granted, scope: 'turn' } satisfies PermissionsRequestApprovalResponse;
       }
       case 'item/tool/requestUserInput': {
         const qs: Array<{ id: string; header: string; question: string; options: Array<{ label: string; description?: string }> | null }> = p.questions ?? [];
@@ -1258,6 +1269,11 @@ export class CodexSession implements Session {
         return;
       }
       case 'commandExecution':
+        if (this.unlistedSession.delete(it.id) && it.status === 'failed' && it.processId == null && it.exitCode == null) {
+          // Codex refused "don't ask again" (it sends nothing but this): never offered again until it restarts.
+          if (this.on) this.on.sessionRuleRefused = true;
+          this.ev.notice?.('Codex did not accept “don’t ask again” for that command, so it did not run. Until Codex restarts, Masthead asks about each command.');
+        }
         return this.toolFinished({ id: it.id, result: clip(it.aggregatedOutput ?? (it.status === 'declined' ? 'Declined.' : '')), isError: it.status !== 'completed' || (it.exitCode ?? 0) !== 0 });
       case 'fileChange': {
         this.fileChanges.delete(it.id);

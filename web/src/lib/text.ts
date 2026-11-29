@@ -311,10 +311,41 @@ export const T = {
     several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
+    /** From an older server that does not say what "always" covers. */
     always: 'Allow for this session',
     alwaysTitle: 'Allow, and stop asking for this in this session',
     showDetails: 'Show details',
     hideDetails: 'Hide details',
+    cancel: 'Cancel',
+    /** Opens the note field under an approval card. */
+    denyNote: 'Deny with a note…',
+    noteLabel: (name: string) => `Tell ${name} what to do instead (optional)`,
+    noteKeys: 'Enter denies; Shift+Enter starts a new line.',
+    noteCount: (n: number, max: number) => `${n} of ${max} characters`,
+    noteSend: 'Deny and send note',
+    /** Opens what "don't ask again" would cover. */
+    dontAsk: 'Don’t ask again…',
+    dontAskHead: 'Allow, and don’t ask again for:',
+    whereKeep: 'Where to keep it',
+    allowStanding: 'Allow and don’t ask again',
+  },
+
+  /** What a "don't ask again" rule covers and where it is kept (the approval card). */
+  standing: {
+    command: 'This exact command:',
+    prefix: 'Any command starting with:',
+    tool: 'Every use of:',
+    site: 'Fetching pages from:',
+    read: 'Reading files in:',
+    edit: 'Changing files in:',
+    folder: 'Working in the folder:',
+    file: 'Changes to:',
+    edits: 'File edits without asking (the program’s “accept edits” mode)',
+    where: {
+      session: (name: string) => `For ${name} only, until it stops or restarts.`,
+      thread: (name: string) => `For ${name} only, until Codex or Masthead restarts.`,
+      codexRules: (_name: string) => 'Saved in your Codex rules: every Codex session on this computer, from now on, also outside Masthead.',
+    },
   },
 
   device: {

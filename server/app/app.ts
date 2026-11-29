@@ -24,6 +24,7 @@ import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile,
 import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
+import { answerFor } from '../core/approvals.js';
 import type { BlobRef } from '../storage/blobs.js';
 import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
@@ -278,6 +279,7 @@ export class App implements ConversationHost {
       canAlways: !isQuestion && ask.canAlways,
       questions: isQuestion ? ask.questions : undefined,
       ts: Date.now(),
+      ...(!isQuestion && ask.standing?.length ? { standing: ask.standing } : {}),
     };
     return new Promise<PermissionAnswer>((resolvePermission) => {
       const settle = (answer: PermissionAnswer) => {
@@ -712,7 +714,7 @@ export class App implements ConversationHost {
         this.conv(msg.convId).stopAll();
         return;
       case 'permission':
-        this.answerPermission(msg);
+        this.answerPermission(msg, client);
         return;
       case 'settings':
         // A partial update changes only the fields it names.
@@ -778,20 +780,12 @@ export class App implements ConversationHost {
     }
   }
 
-  private answerPermission(msg: Extract<ClientMsg, { t: 'permission' }>): void {
+  private answerPermission(msg: Extract<ClientMsg, { t: 'permission' }>, client: Client): void {
     const p = this.pending.get(String(msg.requestId));
     if (!p) return; // already answered, perhaps from another tab
-    if (msg.decision === 'deny') {
-      p.resolve({ decision: 'deny', message: (typeof msg.message === 'string' && msg.message.trim()) || 'The person declined this.' });
-    } else if (p.request.kind === 'question') {
-      const answers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(msg.answers ?? {})) if (typeof v === 'string') answers[k] = v;
-      p.resolve({ decision: 'allow', answers });
-    } else if (msg.decision === 'always' && p.request.canAlways) {
-      p.resolve({ decision: 'always' });
-    } else {
-      p.resolve({ decision: 'allow' });
-    }
+    const answer = answerFor(p.request, msg, client.role);
+    if ('refused' in answer) throw new ClientError('refused', answer.refused);
+    p.resolve(answer);
   }
 
   /**

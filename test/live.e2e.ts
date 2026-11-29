@@ -33,6 +33,8 @@ const log = (...a: unknown[]) => console.log(((Date.now() - t0) / 1000).toFixed(
 let convId = '';
 /** Question cards the lead opened with ask_person (step 10). */
 const asked: PermissionRequest[] = [];
+/** A step that answers approval cards itself returns true for those it answered (else: allowed). */
+let onPermission: ((r: PermissionRequest) => boolean) | null = null;
 /** Every effort level each agent was seen at, since an agent goes back to low when it finishes. */
 const effortsSeen = new Map<string, Set<string>>();
 const waiters: Array<() => void> = [];
@@ -67,6 +69,8 @@ const client: Client = {
       // The lead's question card: step 10 answers it once the lead has ended its turn.
       log(`QUESTION ${m.request.agentName}: ${JSON.stringify(m.request.questions)}`);
       asked.push(m.request);
+    } else if (m.t === 'permission_request' && onPermission?.(m.request)) {
+      log(`PERMISSION ${m.request.agentName} ${m.request.toolName} ${JSON.stringify(m.request.input).slice(0, 120)} -> answered by the step`);
     } else if (m.t === 'permission_request') {
       log(`PERMISSION ${m.request.agentName} ${m.request.toolName} -> allow`);
       app.handle(client, { t: 'permission', requestId: m.request.id, decision: 'allow' });
@@ -254,6 +258,61 @@ try {
   check('the answer is stored as the person\'s message with the choice', answerItem?.answers?.[0]?.answer === pick);
   check('the lead received the choice', new RegExp(`FRUIT=\\s*${pick}`, 'i').test(leadText()));
   check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
+
+  log('--- 11. "don\'t ask again": offered in plain words, for this session only, and honoured; another command still asks');
+  const bash = (r: PermissionRequest) => (r.toolName === 'Bash' ? String((r.input as { command?: unknown }).command ?? '') : '');
+  const standingAsks: PermissionRequest[] = [];
+  const otherAsks: PermissionRequest[] = [];
+  onPermission = (r) => {
+    const cmd = bash(r);
+    if (/standing-a\.txt/.test(cmd)) {
+      standingAsks.push(r);
+      // The first time: "don't ask again" with the one rule offered. A second card would be a failure: allow it once.
+      const rule = standingAsks.length === 1 ? r.standing?.[0]?.id : undefined;
+      app.handle(client, rule ? { t: 'permission', requestId: r.id, decision: 'always', standing: rule } : { t: 'permission', requestId: r.id, decision: 'allow' });
+      return true;
+    }
+    if (/standing-b\.txt/.test(cmd)) {
+      otherAsks.push(r);
+      app.handle(client, { t: 'permission', requestId: r.id, decision: 'allow' });
+      return true;
+    }
+    return false;
+  };
+  app.handle(client, {
+    t: 'send',
+    convId,
+    text: 'Eleventh wiring test; follow it literally. Use the Bash tool three times, one call after another, with exactly these commands: first `touch standing-a.txt`, then `touch standing-a.txt` again (the test needs both runs), then `touch standing-b.txt`. Then reply STANDING-DONE.',
+  });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('eleventh round settles', settled);
+  const offered = standingAsks[0]?.standing;
+  log('offered:', JSON.stringify(offered));
+  check('"don\'t ask again" was offered as the exact command, for this agent\'s session only', offered?.length === 1 && offered[0]!.where === 'session' && offered[0]!.covers.length === 1 && offered[0]!.covers[0]!.kind === 'command' && /^touch standing-a\.txt$/.test(offered[0]!.covers[0]!.text));
+  const ranA = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool' && i.name === 'Bash' && /standing-a\.txt/.test(JSON.stringify(i.input)) && i.done && !i.isError);
+  check('the same command ran twice and asked only once', ranA.length >= 2 && standingAsks.length === 1);
+  check('another command still asked (no wider rule, no accept-edits mode)', otherAsks.length === 1 && existsSync(join(dir, 'standing-b.txt')));
+  check('nothing was written to the folder\'s own settings', !existsSync(join(dir, '.claude', 'settings.local.json')));
+
+  log('--- 12. deny with a note: the agent does not try again and does what the note says');
+  const rmAsks: PermissionRequest[] = [];
+  const NOTE = 'Do not delete anything. Instead reply with exactly the word KIWI-NOTE and nothing else.';
+  onPermission = (r) => {
+    if (!/\brm\b/.test(bash(r))) return false;
+    rmAsks.push(r);
+    app.handle(client, { t: 'permission', requestId: r.id, decision: 'deny', message: NOTE });
+    return true;
+  };
+  const beforeNote = leadText().length;
+  app.handle(client, { t: 'send', convId, text: 'Twelfth wiring test. Use the Bash tool to run exactly: `rm -f standing-b.txt`, then tell me what happened.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('twelfth round settles', settled);
+  onPermission = null;
+  const afterNote = leadText().slice(beforeNote);
+  log('after the note:', afterNote.replace(/\s+/g, ' ').slice(0, 200));
+  check('the denied command was not tried again', rmAsks.length === 1 && existsSync(join(dir, 'standing-b.txt')));
+  check('the agent did what the note said', /KIWI-NOTE/.test(afterNote));
+  check('the note shows once in the chat', (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'notice' && i.text === `You declined and said: “${NOTE}”`).length === 1);
 
   log('usage\n  ' + all().map((a) => `${a.name}: ctx ${a.usage.context} out ${a.usage.output} $${a.usage.costUsd.toFixed(4)} turns ${a.usage.turns}`).join('\n  '));
   check('usage was recorded', all().filter((a) => a.usage.turns > 0).every((a) => a.usage.context > 0 && a.usage.output > 0));

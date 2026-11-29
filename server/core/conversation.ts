@@ -32,6 +32,7 @@ import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
 import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
+import { noteMessage, noteNotice } from './approvals.js';
 import { rememberTeam } from '../settings/settings.js';
 
 /** What a conversation needs from the app around it. */
@@ -755,9 +756,27 @@ export class Conversation implements AgentHost, TeamActions {
     // Time spent waiting for the person's approval does not count toward the run-time limit.
     this.apply(agent, { type: 'ApprovalOpened' });
     const done = () => void this.apply(agent, { type: 'ApprovalClosed' });
-    const p = this.host.askPermission(this, agent, ask);
+    // The note goes out before the backend sees the answer: a Codex steer must come before its decline.
+    const p = this.host.askPermission(this, agent, ask).then((a) => {
+      if (a.decision === 'deny' && a.note) this.declinedWithNote(agent, a.note);
+      return a;
+    });
     p.then(done, done);
     return p;
+  }
+
+  /**
+   * The person denied with a note: shown in the agent's chat, once. A program whose decline carries no
+   * reason (Codex) gets the note as the person's message, into the running turn when it can take it,
+   * else as the next message (the backend's send decides); a program that passes the reason on has it
+   * in the deny's message already (core/approvals.ts).
+   */
+  private declinedWithNote(agent: Agent, note: string): void {
+    agent.addItem({ kind: 'notice', level: 'info', text: noteNotice(note) });
+    if (this.backend(agent)?.caps.declineReason !== false) return;
+    this.personPending.add(agent.id);
+    this.apply(agent, { type: 'Input', from: 'person' });
+    agent.deliver(noteMessage(note));
   }
 
   turnEnded(agent: Agent, outcome: TurnOutcome): void {

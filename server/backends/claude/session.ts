@@ -20,6 +20,7 @@ import { EFFORTS, type Effort, type Question } from '../../../shared/protocol.js
 import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
 import { agentEnv } from './env.js';
 import { MCP_NAME, mcpServer } from './mcp.js';
+import { claudeStanding } from './standing.js';
 
 /** An async queue used as the input stream of a Claude Code session. */
 export class Channel<T> implements AsyncIterable<T> {
@@ -258,20 +259,23 @@ export class ClaudeSession implements Session {
     // Masthead's own tools are checked by the conversation, not by the person.
     if (toolName.startsWith(`mcp__${MCP_NAME}__`)) return { behavior: 'allow', updatedInput: input };
     const isQuestion = toolName === 'AskUserQuestion';
+    const standing = isQuestion ? null : claudeStanding(o.suggestions);
     const ask: PermissionAsk = {
       kind: isQuestion ? 'question' : toolName === 'Bash' ? 'command' : toolName === 'Edit' || toolName === 'Write' || toolName === 'NotebookEdit' ? 'file' : 'tool',
       toolName,
       input,
       title: o.title,
       description: o.description ?? o.decisionReason,
-      canAlways: !isQuestion && (o.suggestions?.length ?? 0) > 0,
+      canAlways: !!standing,
+      ...(standing ? { standing: [standing.option] } : {}),
       questions: isQuestion && Array.isArray(input.questions) ? (input.questions as Question[]) : undefined,
       signal: o.signal,
     };
     const a = await this.ev.askPermission(ask);
     if (a.decision === 'deny') return { behavior: 'deny', message: a.message || 'The person declined this.' };
     if (isQuestion && a.answers) return { behavior: 'allow', updatedInput: { ...input, answers: a.answers } };
-    if (a.decision === 'always' && o.suggestions?.length) return { behavior: 'allow', updatedInput: input, updatedPermissions: o.suggestions };
+    // Only the rule shown to the person, for this session (claude/standing.ts), never Claude Code's whole suggestion.
+    if (a.decision === 'always' && standing) return { behavior: 'allow', updatedInput: input, updatedPermissions: standing.updates };
     return { behavior: 'allow', updatedInput: input };
   }
 

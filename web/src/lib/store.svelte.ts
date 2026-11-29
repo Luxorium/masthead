@@ -851,8 +851,9 @@ export class Store {
     this.send({ t: 'settings', settings: patch });
   }
 
-  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>): void {
-    if (!this.send({ t: 'permission', requestId, decision, answers })) return;
+  /** `extra`: a deny's note (`message`), or the chosen "don't ask again" rule (`standing`). */
+  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>, extra?: { message?: string; standing?: string }): void {
+    if (!this.send({ t: 'permission', requestId, decision, answers, ...extra })) return;
     this.pending = this.pending.filter((p) => p.id !== requestId);
   }
 

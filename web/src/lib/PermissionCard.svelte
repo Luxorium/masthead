@@ -11,6 +11,7 @@
   import { store } from './store.svelte.ts';
   import { toolLine } from './tools.ts';
   import DiffView from './transcript/DiffView.svelte';
+  import ApprovalActions from './ApprovalActions.svelte';
   import { fileChanges } from './diff.ts';
 
   let { request }: { request: PermissionRequest } = $props();
@@ -196,18 +197,7 @@
       {#if showDetail}<pre class="detail">{detail}</pre>{/if}
     {/if}
     {#if request.description}<p class="desc">{request.description}</p>{/if}
-    {#if store.mayAnswer}
-      <div class="actions">
-        <button class="btn danger" onclick={() => store.answer(request.id, 'deny')}>{T.card.deny}</button>
-        {#if request.canAlways}
-          <button class="btn" onclick={() => store.answer(request.id, 'always')} title={T.card.alwaysTitle}>{T.card.always}</button>
-        {/if}
-        <button class="btn primary" onclick={() => store.answer(request.id, 'allow')}>{T.card.allow}</button>
-      </div>
-    {:else}
-      <!-- A read-only device sees what is waiting, but the server refuses its answers: no buttons. -->
-      <p class="cannot" role="note">{T.device.cannotAnswer}</p>
-    {/if}
+    <ApprovalActions {request} />
   {/if}
 </div>
 

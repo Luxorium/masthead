@@ -690,9 +690,16 @@ test('claude adapter: approvals are translated both ways, and Masthead tools are
   await ticks();
   const can = processes[0]!.options.canUseTool!;
   const signal = new AbortController().signal;
-  const rules = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }];
+  // What Claude Code 2.1.332 suggests for `touch a.txt` (docs/plans/0.3.0/approvals-and-folder-check.md):
+  // only the rule goes back, for this session; never the folder's settings file or accept-edits mode.
+  const suggestions = [
+    { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls' }], behavior: 'allow', destination: 'localSettings' },
+    { type: 'addDirectories', directories: ['/w'], destination: 'session' },
+    { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+  ];
+  const rules = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls' }], behavior: 'allow', destination: 'session' }];
   assert.deepEqual(await can('mcp__masthead__spawn_agent', { x: 1 }, { signal } as never), { behavior: 'allow', updatedInput: { x: 1 } });
-  assert.deepEqual(await can('Bash', { command: 'ls' }, { signal, suggestions: rules } as never), { behavior: 'allow', updatedInput: { command: 'ls' }, updatedPermissions: rules });
+  assert.deepEqual(await can('Bash', { command: 'ls' }, { signal, suggestions } as never), { behavior: 'allow', updatedInput: { command: 'ls' }, updatedPermissions: rules });
   assert.deepEqual(await can('Bash', { command: 'rm' }, { signal } as never), { behavior: 'deny', message: 'no' });
   assert.deepEqual(await can('AskUserQuestion', { questions: [] }, { signal } as never), { behavior: 'allow', updatedInput: { questions: [], answers: { 'Which?': 'A' } } });
   assert.deepEqual(asked, ['command', 'command', 'question']);

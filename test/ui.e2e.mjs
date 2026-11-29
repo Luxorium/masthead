@@ -608,6 +608,51 @@ try {
     await axeCheck(page, 'edit tool line opened');
   }
 
+  // ---- Approval answers (0.3.0, fake only): "Don't ask again…" says what it covers and for how long,
+  // takes focus on itself so Enter alone allows nothing, and is honoured; "Deny with a note…" sends the
+  // note on Enter, which shows once in the chat and reaches the agent as the reason.
+  if (fake) {
+    log('approval answers');
+    const box = page.locator('textarea#message');
+    const cmdCard = () => page.locator('.card[role="alertdialog"]', { hasText: 'make tidy' }).first();
+    await box.fill('Run the shell command `make tidy`');
+    await box.press('Enter');
+    await cmdCard().waitFor({ timeout: 20_000 });
+    await cmdCard().getByRole('button', { name: 'Don’t ask again…' }).click();
+    const panel = cmdCard().getByRole('group', { name: 'Allow, and don’t ask again for:' });
+    const said = ((await panel.textContent()) ?? '').replace(/\s+/g, ' ');
+    const focused = await panel.evaluate((el) => document.activeElement === el);
+    check('"Don’t ask again…" says what it covers and for how long, and takes focus on itself', said.includes('This exact command: make tidy') && /For \S+ only, until it stops or restarts\./.test(said) && focused);
+    await axeCheck(page, 'approval card, don’t ask again');
+    await page.screenshot({ path: `${shots}/approval-standing-${scheme}.png` });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    check('Enter alone on the panel allows nothing', (await cmdCard().count()) === 1);
+    await cmdCard().getByRole('button', { name: 'Allow and don’t ask again' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg, .text, .bubble, p')].some((el) => el.textContent.includes('Ran make tidy (always allowed).')), null, { timeout: 15_000 }).catch(() => {});
+    await box.fill('Run the shell command `make tidy`');
+    await box.press('Enter');
+    const honoured = await page.waitForFunction(() => document.body.textContent.includes('Ran make tidy (not asked again).'), null, { timeout: 15_000 }).then(() => true, () => false);
+    check('the standing rule is honoured: the same command runs without a card', honoured && (await cmdCard().count()) === 0);
+
+    const rmCard = page.locator('.card[role="alertdialog"]', { hasText: 'rm -rf build' }).first();
+    await box.fill('Run the shell command `rm -rf build`');
+    await box.press('Enter');
+    await rmCard.waitFor({ timeout: 20_000 });
+    await rmCard.getByRole('button', { name: 'Deny with a note…' }).click();
+    const note = rmCard.getByRole('textbox', { name: /what to do instead/ });
+    check('the note field takes focus', await note.evaluate((el) => document.activeElement === el));
+    await axeCheck(page, 'approval card, deny with a note');
+    await note.fill('Only clean build/tmp.');
+    await page.screenshot({ path: `${shots}/approval-note-${scheme}.png` });
+    await note.press('Enter');
+    await rmCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    const shown = await page.waitForFunction(() => [...document.querySelectorAll('.notice')].filter((n) => n.textContent === 'You declined and said: “Only clean build/tmp.”').length === 1, null, { timeout: 15_000 }).then(() => true, () => false);
+    check('Enter in the note denies; the note shows once in the chat', shown && (await rmCard.count()) === 0);
+    const reason = await page.waitForFunction(() => document.body.textContent.includes('Permission denied.'), null, { timeout: 15_000 }).then(() => true, () => false);
+    check('the agent got the deny', reason);
+  }
+
   // ---- Progress without asking (0.2.1): time on an activity, the "waiting for helpers" list, and
   // "Waiting for your answer". Fake only (helpers finish on cue); in a fresh chat.
   if (fake) {
@@ -873,6 +918,22 @@ try {
       check('phone: the opened edit line fits the width and its "Show all" is at least 44 px', (await noSideways(p)) && lineShow >= 44);
       await pline.evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.screenshot({ path: `${shots}/diff-phone-line-light.png` });
+    }
+    if (fake) {
+      // Approval answers on a phone: every button on the card, and in its note panel, is at least 44 px.
+      await p.locator('textarea').fill('Run the shell command `make phone`');
+      await p.locator('textarea').press('Enter');
+      const acard = p.locator('.card[role="alertdialog"]', { hasText: 'make phone' }).first();
+      await acard.waitFor({ timeout: 20_000 });
+      const heights = await acard.locator('.actions .btn').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+      await acard.getByRole('button', { name: 'Deny with a note…' }).tap();
+      const noteHeights = await acard.locator('.panel .btn').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+      log(`phone approval buttons: ${heights.join(',')} / note ${noteHeights.join(',')}`);
+      check('phone: the approval card’s buttons are at least 44 px, its note panel’s too, nothing sideways', heights.length === 4 && heights.every((h) => h >= 44) && noteHeights.length === 2 && noteHeights.every((h) => h >= 44) && (await noSideways(p)));
+      await p.screenshot({ path: `${shots}/approval-phone-light.png` });
+      await acard.getByRole('button', { name: 'Cancel' }).tap();
+      await acard.getByRole('button', { name: 'Allow', exact: true }).tap();
+      await acard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     }
     if (fake) {
       // A helper that keeps working (a long background task) so its row has the Stop square.
