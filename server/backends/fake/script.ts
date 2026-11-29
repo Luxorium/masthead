@@ -44,6 +44,8 @@ function duration(v: string | undefined): number | undefined {
 }
 
 export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
+  // The note Masthead puts before a compacted helper's next message quotes its task: context, not a request.
+  text = text.replace(/\[Masthead compacted your memory\.[\s\S]*?\]\n\n/, '');
   const steps: Step[] = [];
   for (const m of text.matchAll(/\[\[([a-z-]+)(?:\s+([^\]]*))?\]\]/g)) {
     const [, name, arg] = m;

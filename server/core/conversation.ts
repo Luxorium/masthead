@@ -710,7 +710,10 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.isLead(agent)) {
       if (!outcome.interrupted && !outcome.error) this.leadTurnEndedForCompact();
       else if (this.meta.compact?.phase === 'compacting') void this.runCompact(); // between turns all the same
-    } else this.helperMemoryCheck(agent, 'waiting');
+    } else if (st.phase === 'waiting') {
+      // Once the backend has closed the turn (checked again then: a message may have come meanwhile).
+      setImmediate(() => !this.closed && this.helperMemoryCheck(agent, 'waiting'));
+    }
   }
 
   /** Helpers whose parent was told their report waits on a background command, this run. */
@@ -1417,7 +1420,7 @@ export class Conversation implements AgentHost, TeamActions {
           const report = this.lastWords(a);
           return `- ${a.name}: ${this.label(a.tier)}${job ? `, ${job}` : ''}, archived ${when}${report ? `\n  Report: ${report}` : ''}`;
         })
-        .join('\n');
+        .join('\n') + tidies;
     }
     // Any finished helper's chat, archived or not; never the lead's, nor a helper still working.
     const a = this.find(name);

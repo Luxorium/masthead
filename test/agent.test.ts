@@ -274,6 +274,27 @@ test('agent: a turn that folded in more messages than a result lists still ends 
   assert.equal(turns.length, 2);
 });
 
+test('claude adapter: the lead\'s memory window goes to Claude Code as autoCompactWindow at launch (at least 100k); none without one', async () => {
+  const sched = new Scheduler(() => 2);
+  const { host, processes } = fakeHost(sched);
+  let window: number | undefined = 285_714;
+  host.memoryWindow = () => window;
+  const lead = new Agent(info('alpha', 'lead'), host);
+  lead.deliver('hi');
+  await ticks();
+  assert.deepEqual(processes[0]!.options.settings, { autoCompactWindow: 285_714 });
+  window = 28_571;
+  const small = new Agent(info('bravo'), host, { owesReport: true, seed: 'x' });
+  small.start();
+  await ticks();
+  assert.deepEqual(processes[1]!.options.settings, { autoCompactWindow: 100_000 });
+  window = undefined;
+  const none = new Agent(info('charlie'), host, { owesReport: true, seed: 'x' });
+  none.start();
+  await ticks();
+  assert.equal(processes[2]!.options.settings, undefined);
+});
+
 test('agent: with a Claude Code that never names messages, a result still ends the turn', async () => {
   const sched = new Scheduler(() => 1);
   const { host, processes, turns } = fakeHost(sched);
