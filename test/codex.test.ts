@@ -11,6 +11,7 @@ import { nativeAgentTools, parseLogin, parseVersion, prepareCatalog, promptTools
 import { FAKE_PNG, FakeAppServer, FakeCodex, type FakeCodexOptions } from '../server/backends/codex/testing/fake-app-server.ts';
 import type { PermissionAnswer, PermissionAsk, ToolDef } from '../server/backends/types.ts';
 import { Recorder, runConformance, spec } from './backend-conformance.ts';
+import { argvText, commandStanding, fileStanding } from '../server/backends/codex/standing.ts';
 
 function make(opts: FakeCodexOptions = {}, more: Partial<CodexOptions> = {}) {
   const fake = new FakeCodex(opts);
@@ -383,13 +384,77 @@ test('codex approvals: command, file, permissions and a question, each answered 
   await done(r, 3);
   s.send('d', 'ASK PERSON');
   await done(r, 4);
-  assert.deepEqual(r.asks.map((a) => [a.kind, a.toolName, a.canAlways]), [['command', 'shell', true], ['file', 'apply_patch', true], ['tool', 'permissions', true], ['question', 'request_user_input', false]]);
+  // A permissions request is allowed once only since 0.3.0: what a session grant covers could not be said plainly.
+  assert.deepEqual(r.asks.map((a) => [a.kind, a.toolName, a.canAlways]), [['command', 'shell', true], ['file', 'apply_patch', true], ['tool', 'permissions', false], ['question', 'request_user_input', false]]);
+  assert.deepEqual(r.asks[0]!.standing, [{ id: 'thread', where: 'thread', covers: [{ kind: 'command', text: "/usr/bin/bash -lc 'ls'" }] }]);
+  assert.deepEqual(r.asks[1]!.standing, [{ id: 'thread', where: 'thread', covers: [{ kind: 'file', text: '/tmp/a.txt' }] }]);
   assert.match(r.turns[0]!.text, /printed/);
   assert.match(r.turns[1]!.text, /file decline/);
   assert.match(r.turns[2]!.text, /"scope":"turn"/);
   assert.match(r.turns[3]!.text, /"colour":\{"answers":\["teal"\]\}/);
   assert.deepEqual(r.asks[3]!.questions![0]!.options.map((o) => o.label), ['teal', 'red']);
   assert.deepEqual((r.asks[1]!.input as { changes: unknown[] }).changes.length, 1, 'the file card shows the changes');
+});
+
+test('codex approvals (0.172 offer): "don\'t ask again" is acceptForSession for that exact command in that thread; the rules file is the second choice', async () => {
+  let pick: PermissionAnswer = { decision: 'always', standing: 'thread' };
+  const { r, s, fake } = await session({}, () => pick);
+  s.send('a', 'Run as 0.172 the command `touch a.txt`');
+  await done(r);
+  // Offered: the narrow one first (Codex did not list it), then the person's Codex rules (listed).
+  assert.deepEqual(r.asks[0]!.standing, [
+    { id: 'thread', where: 'thread', covers: [{ kind: 'command', text: "/usr/bin/bash -lc 'touch a.txt'" }] },
+    { id: 'rules', where: 'codexRules', covers: [{ kind: 'prefix', text: 'touch a.txt' }] },
+  ]);
+  assert.deepEqual(fake.servers[0]!.decisions, ['acceptForSession']);
+  s.send('b', 'Run as 0.172 the command `touch a.txt`');
+  await done(r, 2);
+  assert.equal(r.asks.length, 1, 'the same command in the same thread is not asked again');
+  assert.match(r.turns[1]!.text, /printed/);
+  // A bare "always" (a 0.2.x page) gets the narrowest; the rules option sends Codex's own amendment.
+  pick = { decision: 'always', standing: 'rules' };
+  s.send('c', 'Run as 0.172 the command `mkdir b`');
+  await done(r, 3);
+  assert.deepEqual(fake.servers[0]!.decisions.at(-1), { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['mkdir', 'b'] } });
+  assert.equal(r.count('notice'), 0);
+});
+
+test('codex approvals: when Codex refuses the unlisted acceptForSession it says nothing; Masthead tells the person once and offers allow once until Codex restarts', async () => {
+  const { r, s, fake } = await session({}, () => ({ decision: 'always', standing: 'thread' }), { refuseUnlisted: true });
+  s.send('a', 'Run as 0.172 the command `touch a.txt`');
+  await done(r);
+  assert.deepEqual(fake.servers[0]!.decisions, ['acceptForSession']);
+  assert.equal(r.count('notice'), 1);
+  assert.match(String(r.log.find((e) => e.ev === 'notice')!.data), /did not accept “don’t ask again” for that command, so it did not run/);
+  s.send('b', 'Run as 0.172 the command `touch a.txt`');
+  await done(r, 2);
+  assert.deepEqual(r.asks[1]!.standing!.map((o) => o.id), ['rules'], 'never something wider: only the listed choices are left');
+  assert.equal(r.count('notice'), 1);
+  assert.equal(fake.servers[0]!.decisions.at(-1), 'accept', 'a stale thread choice cannot save a permanent rule');
+});
+
+test('codex standing: pure mapping of what Codex offers', () => {
+  assert.equal(argvText(['git', 'commit', '-m', 'a b', "it's", '']), `git commit -m 'a b' 'it'\\''s' ''`);
+  // An older offer listing acceptForSession: just that, not marked unlisted.
+  const listed = commandStanding({ command: 'ls', availableDecisions: ['accept', 'acceptForSession', 'decline'] });
+  assert.deepEqual([listed.options.map((o) => o.id), listed.unlisted], [['thread'], false]);
+  // No standing decision offered at all (a network approval, say): none.
+  assert.deepEqual(commandStanding({ command: 'curl x', availableDecisions: ['accept', 'decline'] }).options, []);
+  assert.deepEqual(commandStanding({ command: 'ls', availableDecisions: null }).options, []);
+  assert.equal(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }).unlisted, true);
+  assert.deepEqual(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }, false).options.map((o) => o.where), ['codexRules']);
+  // Only for an ordinary command; never without a command.
+  assert.deepEqual(commandStanding({ kind: 'writeStdin', command: 'x', availableDecisions: null }).options, []);
+  assert.deepEqual(commandStanding({ command: '', availableDecisions: ['accept', 'acceptForSession'] }).options, []);
+  // After a refusal only the listed amendment is left.
+  const offer = { command: 'ls', availableDecisions: ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['ls'] } }, 'cancel'] as never };
+  assert.deepEqual(commandStanding(offer, false).options.map((o) => o.where), ['codexRules']);
+  assert.equal(commandStanding(offer).unlisted, true);
+  // Files: known paths only, and never with a grant to write anywhere in a folder.
+  assert.deepEqual(fileStanding([{ path: '/a' }, { path: '/a' }, { path: '/b' }], null)[0]!.covers.map((c) => c.text), ['/a', '/b']);
+  assert.deepEqual(fileStanding([{ path: '/a' }], '/root'), []);
+  assert.deepEqual(fileStanding(null, null), []);
+  assert.deepEqual(fileStanding([{ path: 3 }], null), []);
 });
 
 test('codex: a sub-agent cannot ask the person: the question is answered empty without a card', async () => {

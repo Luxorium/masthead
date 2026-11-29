@@ -4,7 +4,7 @@
  * it opens sessions, takes messages and reports what happened as neutral events. It never builds
  * protocol Items or page text, and it decides nothing about when an agent's work is over.
  */
-import type { Effort, ImageAttachment, Question, RateLimitNotice } from '../../shared/protocol.js';
+import type { Effort, ImageAttachment, Question, RateLimitNotice, StandingOption } from '../../shared/protocol.js';
 
 export type BackendId = 'claude-code' | 'codex' | 'fake' | (string & {});
 
@@ -63,6 +63,11 @@ export interface BackendCaps {
   contextUsage: boolean;
   /** Can skip the person's own MCP servers. */
   lean: boolean;
+  /**
+   * false: a deny's `message` never reaches the model (Codex's decline has no reason), so the core sends
+   * the person's note as their message instead. Absent means true.
+   */
+  declineReason?: boolean;
   /** Can compact a session's memory on request (Session.compact). */
   compact: boolean;
   /** SessionSpec.env reaches only this session's process (false: a process shared by sessions, e.g. Codex's app-server). */
@@ -145,8 +150,8 @@ export interface ImagePart {
 export type Content = string | Array<TextPart | ImagePart>;
 
 export interface Session {
-  /** Queues a message; `id` is the runtime's and comes back in turnEnded.consumed. */
-  send(id: string, content: Content): void;
+  /** Queues a message. When returned, the promise settles after a live steer is accepted or queued for the next turn. */
+  send(id: string, content: Content): void | Promise<void>;
   interrupt(): Promise<void>;
   /** May return a promise; a rejection means the change did not reach the session. */
   setEffort(effort: Effort): void | Promise<void>;
@@ -230,14 +235,21 @@ export interface PermissionAsk {
   title?: string;
   description?: string;
   canAlways: boolean;
+  /** The "don't ask again" rules the backend can describe in plain words, narrowest first. */
+  standing?: StandingOption[];
   questions?: Question[];
   signal: AbortSignal;
 }
 
 export interface PermissionAnswer {
   decision: 'allow' | 'always' | 'deny';
+  /** With 'always': the chosen PermissionAsk.standing id (always one of them). */
+  standing?: string;
   answers?: Record<string, string>;
+  /** With 'deny': what the model is told (the person's note in Masthead's words, see core/approvals.ts). */
   message?: string;
+  /** With 'deny': the person's own note, if they wrote one. */
+  note?: string;
 }
 
 export interface Backend {

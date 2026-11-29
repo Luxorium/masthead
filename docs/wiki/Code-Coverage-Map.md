@@ -9,6 +9,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | File | Explained on | Also see |
 |---|---|---|
 | `server/core/ask.ts` | [server/core/tools.ts](Source-Core-Tools.md): [ask_person](Source-Core-Tools.md#ask_person-servercoreaskts) | [server/core/conversation.ts](Source-Core-Conversation.md#the-leads-question-ask_person), [Permissions and questions](Permissions-and-Questions.md) |
+| `server/core/approvals.ts` | [Approval answers](Permissions-and-Questions.md#the-answer) | |
 | `server/core/conversation.ts` | [server/core/conversation.ts](Source-Core-Conversation.md): [ConversationHost](Source-Core-Conversation.md#conversationhost), [Clock](Source-Core-Conversation.md#clock), [Creating, restoring, saving](Source-Core-Conversation.md#creating-restoring-saving), [Actions by the person](Source-Core-Conversation.md#actions-by-the-person), [AgentHost implementation](Source-Core-Conversation.md#agenthost-implementation), [The state machine](Source-Core-Conversation.md#the-state-machine), [Clocks and the shared timer](Source-Core-Conversation.md#clocks-and-the-shared-timer), [Waiting for an answer](Source-Core-Conversation.md#waiting-for-an-answer), [The lead's question](Source-Core-Conversation.md#the-leads-question-ask_person), [TeamActions implementation](Source-Core-Conversation.md#teamactions-implementation), [Constants](Source-Core-Conversation.md#constants) | [State machine](State-Machine.md), [Team rules](Team-Rules.md) |
 | `server/core/machine.ts` | [server/core/machine.ts](Source-Core-Machine.md): [Types](Source-Core-Machine.md#types), [Constants](Source-Core-Machine.md#constants), [Helpers](Source-Core-Machine.md#helpers), [step()](Source-Core-Machine.md#stepprev-ev-ctx) | [State machine](State-Machine.md) |
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
@@ -23,10 +24,12 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/backends/claude/env.ts` | [env.ts](Source-Backend-Claude.md#envts) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/claude/mcp.ts` | [mcp.ts](Source-Backend-Claude.md#mcpts) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/claude/session.ts` | [session.ts](Source-Backend-Claude.md#sessionts) | [Backend-Interface](Backend-Interface.md) |
+| `server/backends/claude/standing.ts` | [Standing rules](Permissions-and-Questions.md#standing-rules) | |
 | `server/backends/codex/cli.ts` | [Detection](Source-Backend-Codex.md#detection-detect), [Process-tree stop](Source-Backend-Codex.md#process-tree-stop) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/families.ts` | [The generated Codex team](Source-Backend-Codex.md#the-generated-codex-team) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/generate-protocol.mjs` | [What is experimental](Source-Backend-Codex.md#what-is-experimental) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/index.ts` | [How Codex is driven](Source-Backend-Codex.md#how-codex-is-driven), [Events](Source-Backend-Codex.md#events) | [Backend-Interface](Backend-Interface.md) |
+| `server/backends/codex/standing.ts` | [Standing rules](Permissions-and-Questions.md#standing-rules) | |
 | `server/backends/codex/protocol/**` | [What is experimental](Source-Backend-Codex.md#what-is-experimental) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/rpc.ts` | [How Codex is driven](Source-Backend-Codex.md#how-codex-is-driven) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/testing/fake-app-server.ts` | [What was verified and how](Source-Backend-Codex.md#what-was-verified-and-how) | [Source-Tests](Source-Tests.md) |
@@ -113,6 +116,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/FolderPicker.svelte` | [Web Components](Source-Web-Components.md#folderpickersvelte) |  |
 | `web/src/lib/LeanNotice.svelte` | [Web Components](Source-Web-Components.md#leannoticesvelte) | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) |
 | `web/src/lib/PermissionCard.svelte` | [Web Components](Source-Web-Components.md#permissioncardsvelte) |  |
+| `web/src/lib/ApprovalActions.svelte` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
+| `web/src/lib/approval-words.ts` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
 | `web/src/lib/SettingsMenu.svelte` | [Web Components](Source-Web-Components.md#settingsmenusvelte) |  |
 | `web/src/lib/SettingsView.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |  |
 | `web/src/lib/Sidebar.svelte` | [Web Components](Source-Web-Components.md#sidebarsvelte) |  |
@@ -193,6 +198,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
+| `web/test/approval-actions.test.ts` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/progress.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | |
@@ -252,6 +258,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |
+| `test/approvals.test.ts` | [Approval answers](Permissions-and-Questions.md#the-answer) | |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -259,6 +266,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/backpressure.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/characterisation.test.ts` | [Tests](Source-Tests.md) | [Storage on disk](Storage-on-Disk.md) |
 | `test/codex-app.live.ts` | [Codex: `test/codex-app.live.ts`](Live-Tests.md#codex-testcodex-applivets) | [Source-Backend-Codex](Source-Backend-Codex.md#running-the-codex-live-tests) |
+| `test/codex-home-guard.ts` | [Codex live test](Live-Tests.md#codex-testcodex-applivets) | |
 | `test/codex-compact.live.ts` | [Codex: `test/codex-compact.live.ts`](Live-Tests.md#codex-testcodex-compactlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#compaction-compact) |
 | `test/codex-restart.live.ts` | [Codex: `test/codex-restart.live.ts`](Live-Tests.md#codex-testcodex-restartlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
 | `test/codex-restart-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |

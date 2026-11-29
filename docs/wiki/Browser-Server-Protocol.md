@@ -138,7 +138,7 @@ Messages handled by `App.dispatch()`:
 | `interrupt` | `convId` | `interruptLead()`: ends the lead's current turn, keeps its session; agents it started keep working. | Events. |
 | `stop_agent` | `convId`, `agentId` | `stopAgent(agentId, 'Stopped by the person.')`: that agent and everything under it; on the lead, its agents are stopped and the lead interrupted. | Events. |
 | `stop_all` | `convId` | `stopAll()`. | Events. |
-| `permission` | `requestId`, `decision` (`allow`/`always`/`deny`), `answers?`, `message?` | Settles an open approval or question; an unknown id is ignored (another tab may have answered). For the lead's own `ask_person` question no backend is waiting: `allow` goes to `Conversation.answerAsk()`, which sends the answers to the lead as the person's message; `deny` goes to `Conversation.dismissAsk()`. See [Permissions and questions](Permissions-and-Questions.md). | `permission_resolved` to every tab. |
+| `permission` | `requestId`, `decision` (`allow`/`always`/`deny`), `answers?`, `message?`, `standing?` | Settles an open approval or question; an unknown id is ignored (another tab may have answered). For the lead's own `ask_person` question no backend is waiting: `allow` goes to `Conversation.answerAsk()`, which sends the answers to the lead as the person's message; `deny` goes to `Conversation.dismissAsk()`. See [Permissions and questions](Permissions-and-Questions.md). | `permission_resolved` to every tab. |
 | `settings` | `settings` (a `SettingsPatch`) | `sanitizeSettings(patch, current)`: only valid named fields change. Saved, limits re-checked, running agents updated (`Conversation.settingsChanged()`), keep-awake re-evaluated. | `settings` to every tab. |
 | `rename` | `convId`, `title` | Whitespace collapsed, trimmed, at most 120 characters; ignored if empty. | `conversations`. |
 | `delete` | `convId` | Stops everything, ends all processes, removes the conversation and its folder. | `deleted`, then `conversations`. |
@@ -183,7 +183,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `item` | `convId`, `agentId`, `item` (+ `seq`, `truncated?` for v2) | A transcript item was added or updated; an update has the same `id` and replaces the earlier one. |
 | `draft` | v1: `draft: Draft \| null`. v2: `dseq`, `kind`, `append` or `text` (+ `seq`) | The text or thinking being written now. |
 | `draft_end` | `convId`, `agentId`, `itemId?` (+ `seq`) | Version 2 only: the draft ended. |
-| `permission_request` | `request` (+ `seq` for v2) | An agent needs approval or the lead asked a question. The lead's `ask_person` question comes the same way, as a request of kind `question` with `toolName: 'ask_person'`, also again after a restart. Version 2 tabs get it only when subscribed. |
+| `permission_request` | `request` (+ `seq` for v2) | An agent needs approval or the lead asked a question. Optional `PermissionRequest.standing` lists each offered scope and coverage for `permission.standing` to select. A denial note uses the existing `permission.message`. The lead's `ask_person` question comes the same way, as a request of kind `question` with `toolName: 'ask_person'`, also again after a restart. Version 2 tabs get it only when subscribed. |
 | `approval` | `summary: ApprovalSummary` | Version 2 only, every tab: a request was opened somewhere. |
 | `permission_resolved` | `requestId` | A request was answered, cancelled or withdrawn. |
 | `settings` | `settings` | Settings changed. |

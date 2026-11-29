@@ -292,7 +292,7 @@ export class Agent {
   }
 
   /** Sends a message into the session, starting or resuming it if needed. */
-  deliver(content: Content): void {
+  deliver(content: Content): void | Promise<void> {
     if (this.compactRun) {
       // Compacting: the message waits until it has finished (compact() sends it then). A finished agent
       // given work meanwhile shows it is about to work, not done.
@@ -322,12 +322,14 @@ export class Agent {
     if (this.session && !this.closing) {
       // Every message goes the same way, so none can sit in the backlog of a live process. A backend that
       // cannot take a message during a turn gets it when the turn ends (still unanswered meanwhile).
+      let delivery: void | Promise<void> = undefined;
       for (const m of msgs) {
         this.sent.push(m);
         if (this.inTurn && !this.midTurnDelivery) this.afterTurn.push(m);
-        else this.session.send(m.id, m.content);
+        else delivery = this.session.send(m.id, m.content);
       }
       if (this.info.status !== 'running') this.setStatus('running');
+      return delivery;
     } else {
       this.backlog.push(...msgs);
       this.ensureProcess();

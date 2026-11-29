@@ -9,6 +9,9 @@
  * - "Call the tool T with input {json}"         → an item/tool/call request, then the tool's text
  * - "Count slowly …"                            → a slow turn (deltas); steered text is answered too
  * - "Run the shell command `c`"                 → a command approval request; declined → "denied"
+ * - "Run as 0.172 the command `c`"              → the same, offering what codex 0.172 offers (accept, an
+ *                                                 execpolicy amendment, cancel); an acceptForSession is
+ *                                                 remembered for that exact command in that thread
  * - "EDIT FILE"                                 → a file-change approval request
  * - "ASK PERSON"                                → item/tool/requestUserInput
  * - "WANT PERMISSION"                           → item/permissions/requestApproval
@@ -59,6 +62,8 @@ export interface FakeCodexOptions {
   holdTurnStart?: boolean;
   /** The next `times` runs of `codex debug <cmd>` fail with this error output. */
   cliFails?: { cmd: 'models' | 'prompt-input'; stderr: string; times: number };
+  /** A command answer not in availableDecisions fails the command unstarted, saying nothing (a Codex that refuses it). */
+  refuseUnlisted?: boolean;
 }
 
 export const FAKE_CATALOG = {
@@ -148,6 +153,8 @@ interface Thread {
   /** Raw items added with thread/inject_items (in the model's history, in no turn). */
   injected?: unknown[];
   params: any;
+  /** Commands allowed with acceptForSession in this thread (codex: that exact command, while the server runs). */
+  forSession?: Set<string>;
   /** The thread's sandbox. A turn's sandboxPolicy override sticks (`sticky`): resume params then change nothing (codex 0.172). */
   sandbox?: unknown;
   sticky?: boolean;
@@ -164,6 +171,8 @@ function fakeSandbox(mode: unknown, own?: unknown): unknown {
 
 export class FakeAppServer {
   readonly received: Array<{ method: string; params: any; id?: number | string }> = [];
+  /** Every command approval answer, in order. */
+  readonly decisions: unknown[] = [];
   readonly threads = new Map<string, Thread>();
   /** Ids of ephemeral threads started (probes); none is ever kept. */
   readonly ephemeral: string[] = [];
@@ -418,6 +427,30 @@ export class FakeAppServer {
       this.note('item/completed', { ...base, item: { type: 'agentMessage', id, text: '1\n2\n3\n4\n5', phase: 'commentary' } });
       const extra = (t.turn?.steered ?? []).some((s) => /EXTRA/.test(s));
       await say(extra ? 'DONE EXTRA' : 'DONE');
+      return end('completed');
+    }
+    if ((m = /Run as 0\.172 the command `([^`]+)`/.exec(text))) {
+      const itemId = this.id('exec');
+      const command = `/usr/bin/bash -lc '${m[1]}'`;
+      const argv = m[1]!.split(' ');
+      this.note('item/started', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: 'inProgress' } });
+      const offered = ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: argv } }, 'cancel'];
+      let decision: unknown = 'accept';
+      if (!t.forSession?.has(command)) {
+        const r = await this.ask('item/commandExecution/requestApproval', { ...base, itemId, kind: 'command', command, cwd: '/tmp', reason: null, proposedExecpolicyAmendment: argv, availableDecisions: offered });
+        decision = r.decision;
+        this.decisions.push(decision);
+      }
+      const listed = offered.some((d) => JSON.stringify(d) === JSON.stringify(decision)) || (typeof decision === 'object' && decision !== null && 'acceptWithExecpolicyAmendment' in decision);
+      if (!listed && this.opts.refuseUnlisted) {
+        this.note('item/completed', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: 'failed', exitCode: null, processId: null, aggregatedOutput: null } });
+        await say('exec_command failed: approval request failed');
+        return end('completed');
+      }
+      if (decision === 'acceptForSession') (t.forSession ??= new Set()).add(command);
+      const ok = decision !== 'decline' && decision !== 'cancel';
+      this.note('item/completed', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: ok ? 'completed' : 'declined', exitCode: ok ? 0 : null, processId: ok ? 1 : null, aggregatedOutput: ok ? 'conformance\n' : null } });
+      await say(ok ? 'It printed: conformance' : 'The command was denied.');
       return end('completed');
     }
     if ((m = /Run the shell command `([^`]+)`/.exec(text))) {
