@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../shared/protocol.js';
-import { App } from './app/app.js';
 import { UsageError, commandPort, onPath, openSignedIn, parseCommand, parseDevWebPort, parsePort, serverProves, signInDir, signInUrl, unitPortFrom, type Opener } from './cli.js';
 import { DATA_DIR, DEFAULT_PORT, HOME, LOG_FILE, mastheadCommand, SECRET_FILE } from './paths.js';
 import { isPrivate, loadSecret, readSecret } from './transport/auth.js';
@@ -27,7 +26,6 @@ import { sanitizeSettings } from './settings/settings.js';
 import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, teamsFromSettings } from './doctor.js';
 import { findClaude } from './backends/claude/env.js';
 import { CONFIG_DIR, SETTINGS_FILE } from './paths.js';
-import { CodexBackend } from './backends/codex/index.js';
 
 // Masthead approves its own tools ahead of the permission callback on purpose; the SDK's notice about that is noise here.
 const emitWarning = process.emitWarning.bind(process);
@@ -161,6 +159,7 @@ async function serviceCommand(p: number): Promise<void> {
 
 /** `masthead doctor`: one line per check, exit 1 when something is wrong. */
 async function doctorCommand(p: number): Promise<void> {
+  const { CodexBackend } = await import('./backends/codex/index.js');
   const { root, legacy } = scratchRoots(process.platform, process.env, HOME, DATA_DIR);
   const checks = await doctor({
     platform: process.platform,
@@ -274,6 +273,8 @@ function secretOrExit(): string {
 }
 
 async function runServer(): Promise<void> {
+  // Terminal clients attach to this process and do not need to load the agent runtimes themselves.
+  const { App } = await import('./app/app.js');
   // Masthead's own lines also go to a small capped file in the data folder (the journal can lose them).
   teeConsole(new LogFile(LOG_FILE));
   const p = port();
