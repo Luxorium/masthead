@@ -111,7 +111,8 @@ export const spawnAppServer: SpawnAppServer = makeSpawnAppServer();
 
 /**
  * CodexOptions.endReason from the app-server's own exitReason(): out of memory (its scope said so), stopped
- * by Masthead, ended from outside (a signal), else unknown.
+ * by Masthead, ended from outside (SIGKILL, SIGTERM, SIGINT or SIGHUP Masthead did not send), else unknown
+ * (a crash signal, an exit code, no exitReason): Codex's "stopped unexpectedly" wording.
  */
 export async function endReasonOf(proc: Pick<AppServerProcess, 'exitReason'>): Promise<'oom' | 'stopped' | 'killed' | 'unknown'> {
   const r = await proc.exitReason?.();

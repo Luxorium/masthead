@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope } from '../backends/types.js';
-import { endReasonOf, makeSpawnAppServer, type AppServerProcess } from '../backends/codex/cli.js';
+import { makeSpawnAppServer } from '../backends/codex/cli.js';
 import { realTreeDeps } from '../backends/proctree.js';
 import { AgentScopes, agentKey, createAgentScopes } from '../service/scopes.js';
 import { fakeBackendSelected } from '../backends/fake/index.js';
@@ -129,8 +129,8 @@ export class App implements ConversationHost {
     // Agents' programs in groups of their own: only for a real start as a Linux user service (scopes.ts); tests pass their own.
     const settings = () => this.currentSettings;
     this.scopes = opts.scopes !== undefined ? opts.scopes : opts.store ? null : createAgentScopes({ platform: process.platform, env: process.env, dataDir: DATA_DIR, settings });
-    // Codex's one app-server: in its own scope when there are scopes, and why it ended for Codex's restart notice.
-    const codex = opts.store ? {} : { codex: { spawnAppServer: makeSpawnAppServer(realTreeDeps, this.scopes ? () => this.scopes?.forShared('codex') : undefined), endReason: (exit: { proc: AppServerProcess }) => endReasonOf(exit.proc) } };
+    // Codex's one app-server in its own scope when there are scopes (why it ended comes from the registry's default).
+    const codex = this.scopes ? { codex: { spawnAppServer: makeSpawnAppServer(realTreeDeps, () => this.scopes?.forShared('codex')) } } : {};
     this.registry = opts.registry ?? new BackendRegistry({ claude: this.claude, ...(opts.claude ? {} : { findClaude }), ...codex });
     // Detect every backend in the background; a usable Codex adds its generated team profile. Only
     // for a real start (no Claude Code or registry handed in): tests decide themselves when to detect.

@@ -341,3 +341,20 @@ test('codex: the app-server end reason for its restart notice comes from exitRea
   assert.equal(await of({ code: 1 }), 'unknown');
   assert.equal(await endReasonOf({}), 'unknown', 'a process without exitReason');
 });
+
+test('exit reason: crash signals are a crash, kill signals from outside a kill, other signals are not guessed', async () => {
+  const { exitReason, CRASH_SIGNALS, KILL_SIGNALS } = await import('../server/backends/exitreason.ts');
+  const { endReasonOf } = await import('../server/backends/codex/cli.ts');
+  for (const signal of ['SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE']) {
+    assert.ok(CRASH_SIGNALS.includes(signal));
+    assert.deepEqual(exitReason({ signal }), { kind: 'crashed', limitBytes: null, text: `crashed (${signal})` });
+    assert.equal(await endReasonOf({ exitReason: async () => exitReason({ signal }) }), 'unknown', 'Codex says "stopped unexpectedly"');
+  }
+  for (const signal of ['SIGKILL', 'SIGTERM', 'SIGINT', 'SIGHUP']) {
+    assert.ok(KILL_SIGNALS.includes(signal));
+    assert.equal(exitReason({ signal }).kind, 'killed');
+    assert.equal(exitReason({ signal, requested: true }).kind, 'stopped', 'sent by Masthead');
+  }
+  assert.deepEqual(exitReason({ signal: 'SIGUSR1' }), { kind: 'unknown', limitBytes: null, text: 'ended on signal SIGUSR1' });
+  assert.equal(exitReason({ signal: 'SIGSEGV', outcome: { outOfMemory: true, limitBytes: null } }).kind, 'out-of-memory', 'memory first');
+});

@@ -272,6 +272,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/scratch-app.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scratchts) |
 | `test/scopes.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scopests) |
 | `test/scopes-runtime.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Service](Source-Service.md#scopests) |
+| `test/codex-scope.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Codex backend](Source-Backend-Codex.md) |
 | `test/scoped.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [server/backends/scoped.ts](Backend-Interface.md#serverbackendsscopedts) |
 | `test/logfile.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#logfilets) |
 | `test/restart.live.ts` | [Live tests](Live-Tests.md#claude-code-testrestartlivets) | [Restarting the app](Walkthrough-Restarting-the-App.md) |

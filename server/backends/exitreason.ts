@@ -3,7 +3,12 @@
 // handling (AppServerProcess.exitReason in codex/cli.ts).
 import type { ScopeOutcome } from './types.js';
 
-export type ExitKind = 'out-of-memory' | 'stopped' | 'killed' | 'exited' | 'unknown';
+export type ExitKind = 'out-of-memory' | 'stopped' | 'killed' | 'crashed' | 'exited' | 'unknown';
+
+/** Signals someone sends to end a program: when Masthead did not send it, something outside Masthead did. */
+export const KILL_SIGNALS = ['SIGKILL', 'SIGTERM', 'SIGINT', 'SIGHUP'];
+/** Signals a program gets from its own fault: a crash, not a stop from outside. */
+export const CRASH_SIGNALS = ['SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGTRAP', 'SIGSYS'];
 
 export interface ExitFacts {
   /** Masthead asked it to end. */
@@ -31,7 +36,9 @@ export function formatLimit(bytes: number): string {
 
 /**
  * Out of memory wins over everything else (a group stopped for memory also sends its programs
- * SIGTERM); then a stop Masthead asked for; then a signal from outside; then an exit code.
+ * SIGTERM); then a stop Masthead asked for; then a crash signal; then a kill signal from outside; then an
+ * exit code. Another signal is not guessed at. A program that exits with code 0 on SIGTERM (Codex 0.172
+ * does) reads as having ended by itself: the code alone cannot tell.
  */
 export function exitReason(f: ExitFacts): ExitReason {
   const o = f.outcome;
@@ -44,7 +51,9 @@ export function exitReason(f: ExitFacts): ExitReason {
     };
   }
   if (f.requested) return { kind: 'stopped', limitBytes: null, text: 'was stopped by Masthead' };
-  if (f.signal) return { kind: 'killed', limitBytes: null, text: `was ended from outside Masthead (${f.signal})` };
+  if (f.signal && CRASH_SIGNALS.includes(f.signal)) return { kind: 'crashed', limitBytes: null, text: `crashed (${f.signal})` };
+  if (f.signal && KILL_SIGNALS.includes(f.signal)) return { kind: 'killed', limitBytes: null, text: `was ended from outside Masthead (${f.signal})` };
+  if (f.signal) return { kind: 'unknown', limitBytes: null, text: `ended on signal ${f.signal}` };
   if (typeof f.code === 'number') return { kind: 'exited', limitBytes: null, text: `ended by itself (exit code ${f.code})` };
   return { kind: 'unknown', limitBytes: null, text: 'ended for a reason Masthead cannot tell' };
 }
