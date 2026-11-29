@@ -64,7 +64,7 @@ export class FakeBackend implements Backend {
   readonly caps: BackendCaps;
   readonly sessions: FakeSession[] = [];
   /** Session id -> what the session remembers (its last reply word), as a CLI's session files would. */
-  readonly stored = new Map<string, { lastWord: string | null }>();
+  readonly stored = new Map<string, { lastWord: string | null; extra?: number }>();
   readonly opts: Required<Omit<FakeOptions, 'caps' | 'models'>>;
   private modelList: ModelInfo[];
 
@@ -205,6 +205,7 @@ export class FakeSession implements Session {
     this.compactions += 1;
     await sleep(this.step || 1);
     if (this.dead) throw new Error('The fake session ended during compaction.');
+    this.memory().extra = 0; // what [[memory]] added is summarized away
     this.ev.compacted?.();
   }
   /** How many times compact() ran. */
@@ -212,11 +213,16 @@ export class FakeSession implements Session {
 
   async contextUsage(): Promise<{ used: number; max: number }> {
     const max = FAKE_MODELS.find((m) => m.id === this.model)?.contextWindow;
-    return { used: 1000 + this.turns * 500, max: max ?? 200_000 };
+    return { used: this.used(), max: max ?? 200_000 };
   }
 
-  private memory() {
+  private memory(): { lastWord: string | null; extra?: number } {
     return this.backend.stored.get(this.sessionId ?? '') ?? { lastWord: null };
+  }
+
+  /** The context it reports: a little per turn, plus what [[memory]] added since the last compaction. */
+  private used(): number {
+    return 1000 + this.turns * 500 + (this.memory().extra ?? 0);
   }
 
   private async pump(): Promise<void> {
@@ -298,7 +304,7 @@ export class FakeSession implements Session {
       await this.stream(text);
       this.ev.text(text, error !== undefined);
     }
-    this.ev.usage({ context: 1000 + this.turns * 500, output: text.length });
+    this.ev.usage({ context: this.used(), output: text.length });
     const consumed = !this.backend.caps.consumedIds ? null : selfStarted ? [] : batch.filter((m) => done.has(m.id) || interrupted).map((m) => m.id);
     this.ev.turnEnded({ consumed, text, error, apiError, interrupted });
   }
@@ -405,6 +411,12 @@ export class FakeSession implements Session {
         return { error: step.message, stopTurn: true };
       case 'crash':
         return { crash: true };
+      case 'memory': {
+        const m = this.memory();
+        m.extra = (m.extra ?? 0) + step.tokens;
+        this.ev.usage({ context: this.used() });
+        return {};
+      }
       case 'compact': {
         // Keep the first finished helper list_agents shows, so the summary has a "kept … because …".
         const list = await this.run({ kind: 'tool', name: 'list_agents', input: {} });

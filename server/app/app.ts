@@ -213,7 +213,7 @@ export class App implements ConversationHost {
   /** The team-compaction flow changed: every tab hears the state, and which agents are archived. */
   compactChanged(conv: Conversation): void {
     if (this.conversations.get(conv.meta.id) !== conv) return;
-    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null } as unknown as ServerMsg);
+    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null, history: conv.meta.compactHistory ?? [] } as unknown as ServerMsg);
     this.broadcast({ t: 'archived', convId: conv.meta.id, agents: conv.infos().filter((a) => a.archived !== undefined) } as unknown as ServerMsg);
   }
 

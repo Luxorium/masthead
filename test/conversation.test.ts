@@ -654,7 +654,7 @@ test('effort: back to low when a piece of work ends; a level a parent sets for a
 });
 
 test('usage limit: a sub-agent pauses instead of failing, keeps its children, and resumes when the limit resets', () => {
-  const { conv, host, block, byName, items, reports } = setup();
+  const { conv, host, block, byName, items, reports, settings } = setup();
   const { c, minutes, tickNow } = withClock(host);
   block('opus');
   block('sonnet');
@@ -676,6 +676,9 @@ test('usage limit: a sub-agent pauses instead of failing, keeps its children, an
   tickNow();
   assert.equal(bravo.info.pausedUntil, undefined);
   assert.equal(notices(items, 'bravo', /usage limit has reset/).length, 1);
+  assert.notEqual(c.fn, null, 'with automatic tidying on, the timer keeps checking while agents work');
+  settings.autoCompact = false;
+  tickNow();
   assert.equal(c.fn, null, 'the timer stops when nothing needs watching');
 });
 

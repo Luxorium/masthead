@@ -13,6 +13,7 @@
  *   task, then a turn the backend starts by itself  - [[background-silent]] the task ends, no turn
  * - [[limit]] / [[limit 60s]]  the usage limit   - [[error text]]   an ordinary failed turn
  * - [[crash]]          the process dies
+ * - [[memory 250k]]    the session's memory grows by that many tokens (until it is compacted)
  * The core's tidy message ("Call compact_team with the finished helpers to keep…") makes the lead call
  * list_agents, keep the first finished helper it lists (with a reason) and call compact_team.
  * Anything else gets "Fake reply: <the message's first line>".
@@ -31,7 +32,8 @@ export type Step =
   | { kind: 'limit'; seconds: number }
   | { kind: 'error'; message: string }
   | { kind: 'crash' }
-  | { kind: 'compact' };
+  | { kind: 'compact' }
+  | { kind: 'memory'; tokens: number };
 
 function duration(v: string | undefined): number | undefined {
   if (!v) return undefined;
@@ -53,6 +55,10 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
     else if (name === 'limit') steps.push({ kind: 'limit', seconds: (duration(arg) ?? 60_000) / 1000 });
     else if (name === 'error') steps.push({ kind: 'error', message: arg?.trim() || 'The fake turn failed.' });
     else if (name === 'crash') steps.push({ kind: 'crash' });
+    else if (name === 'memory') {
+      const m = /^(\d+)(k?)$/.exec(arg?.trim() ?? '');
+      if (m) steps.push({ kind: 'memory', tokens: Number(m[1]) * (m[2] ? 1000 : 1) });
+    }
   }
   // The core's tidy message ("… Call compact_team with the finished helpers to keep and why …").
   if (/call compact_team with the finished helpers/i.test(text)) steps.push({ kind: 'compact' });
@@ -75,8 +81,8 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
   const word = /reply with exactly the word ([A-Za-z0-9_-]+)/i.exec(text);
   if (word) steps.push({ kind: 'word', word: word[1]! });
   if (info.hasImage) steps.push({ kind: 'reply', text: 'I see an image.' });
-  // Only markers that say nothing (think, background) still need a reply.
-  if (!steps.some((s) => s.kind !== 'think')) {
+  // Only markers that say nothing (think, background, memory) still need a reply.
+  if (!steps.some((s) => s.kind !== 'think' && s.kind !== 'memory')) {
     const first = text.trim().split('\n')[0] ?? '';
     steps.push({ kind: 'reply', text: `Fake reply: ${first.replace(/\[\[[^\]]*\]\]/g, '').trim().slice(0, 120) || '(empty)'}` });
   }
