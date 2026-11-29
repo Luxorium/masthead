@@ -54,8 +54,8 @@ export async function claudeCommands(path: string | null, cwd: string, query: ty
     const list = await Promise.race([
       q.supportedCommands(),
       new Promise<never>((_, reject) => {
+        // Discovery can stall without any other handle keeping the process alive.
         timer = setTimeout(() => reject(new Error('Claude Code did not list its commands in time.')), timeoutMs);
-        timer.unref?.();
       }),
     ]);
     return fromSdk(Array.isArray(list) ? list : []);

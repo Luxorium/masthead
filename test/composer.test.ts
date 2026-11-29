@@ -223,6 +223,13 @@ test('commands: checking waits for a fresh list for the folder; fallback shares 
   assert.equal(c.refusal(undefined, '/a', '/model'), null);
 });
 
+test('commands: a backend that never responds reaches the discovery deadline', async () => {
+  const commands = new ComposerCommands(Date.now, 20);
+  const backend = stubBackend('claude-code', []);
+  backend.commands = () => new Promise(() => {});
+  assert.equal(await commands.menu(backend, '/workspace'), null);
+});
+
 test('commands: failed discovery keeps unverified invocations from running and leaves paths as chat', async () => {
   let now = 1_000_000;
   const list = new ComposerCommands(() => now);

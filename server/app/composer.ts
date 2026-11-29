@@ -38,7 +38,6 @@ export class ComposerCommands {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('The command list did not arrive in time.')), this.askMs);
-      timer.unref?.();
     });
     entry.list = Promise.race([Promise.resolve().then(() => ask(cwd)), deadline]).finally(() => clearTimeout(timer)).then(
       (list) => {
