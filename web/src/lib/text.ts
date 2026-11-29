@@ -192,6 +192,27 @@ export const T = {
     paused: (time: string) => `Paused until ${time} · usage limit`,
     failedWith: (reason: string) => `Failed: ${reason}`,
     stoppedWith: (reason: string) => `Stopped · ${reason}`,
+    /** Inside the wait tool (0.3.0): it waits on purpose until about `time`. */
+    waitUntil: (time: string) => `Waiting · until ${time}`,
+    waitHelpersUntil: (n: number, time: string) => `Waiting for ${plural(n, 'helper', 'helpers')} · until ${time}`,
+    /** A waiting helper that gave its working place to the next one in line (0.3.0). */
+    parked: 'place freed',
+  },
+  /** The Team panel's queue (0.3.0): helpers waiting for one of their level's places, shared by all chats. */
+  queue: {
+    title: 'Waiting for a place',
+    help: 'Each level lets only so many helpers work at once, across all chats. The others start as places free up.',
+    working: (n: number, limit: number) => `${n} of ${limit} working across all chats`,
+    workingAll: (n: number) => `${n} working across all chats`,
+    /** Before the server says how many work in other chats: only this chat's own count is known. */
+    workingHere: (n: number, limit: number) => `${n} working in this chat, ${limit} at a time across all chats`,
+    list: (n: number, level: string) => `${plural(n, `${level} helper`, `${level} helpers`)} waiting in this chat`,
+    waited: (span: string) => `waiting ${span}`,
+    others: (n: number) => (n === 1 ? '1 more waiting in another chat' : `${n} more waiting in other chats`),
+    limit: 'Helpers at a time (all chats)',
+    fewer: (level: string) => `Fewer ${level} helpers at a time, in all chats`,
+    more: (level: string) => `More ${level} helpers at a time, in all chats`,
+    gone: 'This chat’s team was removed in Settings, so its limits cannot be changed here.',
   },
 
   team: {
@@ -319,6 +340,13 @@ export const T = {
     runLimitHelp: 'A helper still working after this long is stopped, and the one that started it is told.',
     noLimit: 'No limit',
     minutes: (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`),
+    /** Advanced (0.3.0): messages between agents, a helper waiting on its background command, parking. */
+    messageRate: 'Most messages between agents in a minute, in one chat',
+    messageLoop: 'Most messages between two agents in 10 minutes',
+    backgroundWait: 'Longest wait on a background command',
+    backgroundWaitHelp: 'A helper that has finished its work but still waits on a command it started is stopped after this long.',
+    parkWhileWaiting: 'Waiting helpers give their place to others',
+    parkWhileWaitingHelp: 'Off: a helper waiting for its own helpers keeps its place. Choose off on a computer short on memory: on can mean up to twice as many programs open.',
     claude: (v: string) => `Claude Code ${v}`,
     claudeMissing: 'Claude Code not found',
   },
@@ -427,6 +455,8 @@ export const T = {
     cannotAnswer: 'This device is read only, so it cannot answer. Answer on the computer.',
     /** On the tidy-up card a read-only device sees. */
     cannotTidy: 'This device is read only, so it cannot choose. Choose on the computer.',
+    /** On the held-back messages card a read-only device sees. */
+    cannotAllow: 'This device is read only, so it cannot allow more. Allow more on the computer.',
     /** The reply stop control for a device that may stop but not send. */
     stopReply: 'Stop reply',
   },
@@ -780,6 +810,17 @@ export const T = {
       timer: 'A regular check while the team worked',
       'helper-memory': 'A helper’s memory was full',
     } as Record<string, string>,
+  },
+
+  /** The card when Masthead holds back messages between agents (0.3.0, meta.messageGuard). */
+  guard: {
+    title: 'Messages between agents held back',
+    loop: (a: string, b: string, n: number) => `${a} and ${b} sent each other ${n} messages in 10 minutes, which looks like a loop, so Masthead stopped passing them on.`,
+    rate: (limit: number) => `Agents in this chat sent more than ${limit} messages in a minute, so Masthead is holding some back.`,
+    more: (pairs: number, held: number) => `${plural(pairs, 'more pair', 'more pairs')} stopped for the same reason (${held} held back).`,
+    held: (n: number, time: string) => `${plural(n, 'message', 'messages')} held back, the last at ${time}.`,
+    help: 'Allow more lets them carry on and doubles the limit for this chat.',
+    allow: 'Allow more',
   },
 
   /** The message box's menus: `/` for commands, `@` for files. */

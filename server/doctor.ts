@@ -48,6 +48,8 @@ export interface DoctorDeps {
   logFile?: { path: string; size: number | null };
   /** os.totalmem() */
   totalMemory?: number;
+  /** The running server's open agent programs and how many wait without a working place (/api/health), or null. */
+  agentPrograms?(): Promise<{ open: number; parked: number } | null>;
   /** Linux: what /tmp is (server/service/usage.ts tmpInfo). */
   tmp?(): { path: string; fstype: string; size: number; free: number } | null;
   /** What the conversations' scratch folders hold (scratchUsage in server/service/scratch-size.ts), null when their folder does not exist. */
@@ -302,7 +304,14 @@ export function releaseTarball(version: string): string {
   return `https://github.com/Luxorium/masthead/releases/download/v${version}/luxorium-masthead-${version}.tgz`;
 }
 
-function memoryCheck(deps: DoctorDeps): Check | null {
+/** "4 agent programs open (2 waiting without a working place)", or '' when not known. */
+export function programsLine(p: { open: number; parked: number } | null | undefined): string {
+  if (!p || !Number.isFinite(p.open)) return '';
+  const n = `${p.open} agent program${p.open === 1 ? '' : 's'} open`;
+  return p.parked > 0 ? `${n} (${p.parked} waiting without a working place)` : n;
+}
+
+function memoryCheck(deps: DoctorDeps, programs: { open: number; parked: number } | null = null): Check | null {
   if (!deps.serviceUsage || !deps.totalMemory) return null;
   let u: ReturnType<NonNullable<DoctorDeps['serviceUsage']>>;
   try {
@@ -315,15 +324,25 @@ function memoryCheck(deps: DoctorDeps): Check | null {
   const big = u.largest?.length ? `; largest: ${u.largest.map((p) => `${p.name} ${formatBytes(p.bytes)}`).join(', ')}` : '';
   const kids = u.children === null ? '' : `, ${u.children} other process${u.children === 1 ? '' : 'es'}`;
   // Programs' own memory (memory.stat anon): file cache is left out, the kernel gives it back when needed.
-  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM in use by programs${kids}${big}`;
+  const progs = programsLine(programs);
+  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM in use by programs${kids}${big}${progs ? `; ${progs}` : ''}`;
   if (u.memoryBytes < deps.totalMemory * MEMORY_WARN_SHARE) return { name, ok: true, detail };
   return {
     name,
     ok: true,
     warn: true,
     detail: `${detail}: high; if memory runs out, the system stops programs and work can be lost`,
-    fix: 'Close conversations you no longer need and ask agents to close programs they have finished with.',
+    fix: `Close conversations you no longer need and ask agents to close programs they have finished with.${programs && programs.parked > 0 ? ' Waiting helpers that gave their place to others keep their programs open. Switch off "Waiting helpers give their place to others" in Settings, Advanced, to keep fewer open.' : ''}`,
   };
+}
+
+/** Memory (Linux service) with the open agent programs in it; elsewhere the programs on a line of their own. And /tmp. */
+async function usageChecks(deps: DoctorDeps): Promise<Check[]> {
+  const programs = (await deps.agentPrograms?.().catch(() => null)) ?? null;
+  const memory = memoryCheck(deps, programs);
+  const progs = programsLine(programs);
+  const own: Check | null = !memory && progs ? { name: 'Agent programs', ok: true, detail: progs } : null;
+  return [memory, own, await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null);
 }
 
 function ago(ms: number): string {
@@ -474,7 +493,7 @@ export async function doctor(deps: DoctorDeps): Promise<Check[]> {
     secretCheck(deps),
     await portCheck(deps),
     await serviceCheck(deps),
-    ...[memoryCheck(deps), await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null),
+    ...(await usageChecks(deps)),
     sdkBinaryCheck(deps),
     ...[awakeCheck(deps), logCheck(deps)].filter((c): c is Check => c !== null),
     ...[scratchPathCheck(deps), scratchCheck(deps)].filter((c): c is Check => c !== null),

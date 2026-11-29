@@ -32,6 +32,7 @@ Why a `waiting` agent is not finished. Several can hold at once.
 | `backgroundSince?: number` | Awake time since which a sub-agent has waited on background work **alone**; drives the background cap. |
 | `pause?: { until, personWoke, backgroundStopped }` | Paused at a usage limit until the wall-clock time `until`. `personWoke`: the person's message reached it during the pause (a later limit then counts as a new pause). `backgroundStopped`: closing the process at the limit ended background commands. |
 | `approvals: number` | Approval cards open while it runs; the run-time clock stops meanwhile. |
+| `waits?: number` | Inside the `wait_for_news` tool (only while running); the run-time clock stops meanwhile, as for approvals. `WaitStarted` counts it up and `WaitEnded` counts it down; `TurnEnded` and `ProcessLost` delete it. |
 
 ### `AgentState`
 
@@ -43,7 +44,7 @@ Why a `waiting` agent is not finished. Several can hold at once.
 | `holds` | See `Holds`. |
 | `owesReport` | Its parent waits for a report. The shell reads it fresh from the `Agent` before each step and writes it back after. |
 | `limitStreak` | Usage-limit pauses in a row; a turn that gets through resets it. |
-| `run: { ms, since? }` | Run-time clock for the current piece of work: counts only `running` with no approval open. `since` is set while the clock runs. |
+| `run: { ms, since? }` | Run-time clock for the current piece of work: counts only while the run clock runs (see [State machine](State-Machine.md#the-run-clock)). `since` is set while it runs. |
 | `liveSince?` | Awake time it last became live (queued, running or waiting). |
 | `stoppedByPerson` | The person stopped it while it was working; other agents may not wake it. Saved with the conversation. |
 | `archived?` | Archived by a team compaction: a finished helper out of the team, never woken until the person restores it. Saved (the shell keeps the time in `AgentInfo.archived`). See [Compact team](Compact-Team.md). |
@@ -73,7 +74,7 @@ A union on `type`:
 | `ChildEnded` | `reported` | yes, always with `reported: false` (`settle()`) |
 | `Background` | `active` | no (the background count is read fresh) |
 | `BackgroundIdle` | | yes |
-| `Tick` | `maxRunMs`, `backgroundCapMs` | yes |
+| `Tick` | `maxRunMs`, `backgroundCapMs` (0: no background cap, row 22) | yes |
 | `Stop` | `by: StopBy`, `why` | yes |
 | `ApprovalOpened`, `ApprovalClosed` | | yes |
 | `Woken` | `by: 'person' \| 'agent'`, `parentCanReceive` | yes |
@@ -81,6 +82,8 @@ A union on `type`:
 | `Status` | `status: AgentStatus` | yes: the runtime changed the agent's status itself |
 | `Archive` | | yes (`archiveAndCompact()`, a team compaction) |
 | `Unarchive` | | yes (`restoreAgent()`, the person restores it) |
+| `WaitStarted` | | yes (`Conversation.wait()`, when the `wait_for_news` tool is called) |
+| `WaitEnded` | | yes (`endWait()`, when a wait ends) |
 
 The events marked "no" are handled by `step()` and tested in `test/machine.test.ts`, but `server/core/conversation.ts` does not send them (checked by searching for each `type:` literal).
 
@@ -90,7 +93,7 @@ The events marked "no" are handled by `step()` and tested in `test/machine.test.
 |---|---|
 | `send { urgent }` | Nothing in `exec`: the caller delivers the content (`deliverTo()` / `userSend()`). `urgent` marks the person's own message, which passes a pause. |
 | `report { status, text }` | `report()` to the parent. |
-| `end { kind, error? }` | `agent.end(kind, error)` (which also releases the slot), then `releaseWaitsOn(agent)`. |
+| `end { kind, error? }` | `agent.end(kind, error)` (which also releases the slot), then `releaseWaitsOn(agent)`. The wait is forgotten first (`waits.forget()`, `clearWaitUntil()`). |
 | `setEffortLow` | `agent.setEffort('low')`. |
 | `releaseSlot` | `scheduler.release(tier, id)`. |
 | `pauseRuntime` | Nothing: messages are held in the conversation's `held` map. |
@@ -118,7 +121,7 @@ What the shell tells `step()` about the world:
 
 ### `WaitReason`
 
-`'paused' | 'approval' | 'answer' | 'children' | 'background'`.
+`'paused' | 'approval' | 'wait' | 'answer' | 'children' | 'background'`.
 
 ## Constants
 
@@ -136,7 +139,7 @@ What the shell tells `step()` about the world:
 - **`live(s)`**: `phase` is `queued`, `running` or `waiting`.
 - **`holding(s)`**: anything still has to happen before a waiting agent may finish: children, an answer, background work or a pause. Open approvals do not count.
 - **`backgroundOnly(s)`**: a sub-agent that is `waiting` with background work and no children, answer or pause.
-- **`waitReason(s)`**: the one reason to show, by priority: `paused`; `approval` (only while running); then, only while waiting, `answer`, `children`, `background`. No caller outside the file and its tests at present.
+- **`waitReason(s)`**: the one reason to show, by priority: `paused`; `approval` and `wait` (only while running, in that order); then, only while waiting, `answer`, `children`, `background`. No caller outside the file and its tests at present.
 - **`statusOf(s)`**: the `AgentStatus` the page and agents see: `end.kind` when ended, else the phase. The shell compares it with the runtime's status in `agentChanged()`.
 - **`ranMs(s, now)`**: run time so far, including the running stretch since `run.since`.
 - `clone(s)` (private): a deep enough copy that `step()` never changes its input.
@@ -155,18 +158,19 @@ Returns `{ state, effects }`. The input state is not changed (the invariant test
 3. **The event.** One `case` per event type; the comments name the table rows. Points worth knowing that the table does not spell out:
    - `TurnStarted` and `Status` `queued`/`running` do not change the phase while paused: during a pause the shell owns the status.
    - `TurnEnded` and `ProcessLost` without a usage limit reset the streak and end any pause with `resumeRuntime` (a turn got through: send what was held).
+   - `TurnEnded` and `ProcessLost` (any outcome) delete `holds.waits`: a wait never outlives its turn or its process.
    - `RecipientTurnEnded` and `RecipientEnded` that end a wait set a `waiting` agent with nothing else holding it back to `running`, because the "No answer" note starts its next turn.
-   - `Tick`: first a pause whose time has come ends. If the agent is in a turn (the person woke it), the pause just ends and the phase stays `running`; otherwise it emits the notice "The usage limit has reset; resumed.", `resumeRuntime` with `RESUME_NOTE` (plus `BACKGROUND_STOPPED_NOTE` if so) and goes `queued`, since the process was closed at the limit. Then, for a live sub-agent that is not paused: the run-time limit (row 21, "Stopped after N minutes: the run-time limit set by the person.", reported if owed), then the background cap (row 22: `finish('done', lastText + BACKGROUND_CLOSED)`).
+   - `Tick`: first a pause whose time has come ends. If the agent is in a turn (the person woke it), the pause just ends and the phase stays `running`; otherwise it emits the notice "The usage limit has reset; resumed.", `resumeRuntime` with `RESUME_NOTE` (plus `BACKGROUND_STOPPED_NOTE` if so) and goes `queued`, since the process was closed at the limit. Then, for a live sub-agent that is not paused: the run-time limit (row 21, "Stopped after N minutes: the run-time limit set by the person.", reported if owed), then, only when `backgroundCapMs` is above 0, the background cap (row 22: `finish('done', lastText + BACKGROUND_CLOSED)`). The default of 0 never ends an agent for background work.
    - `Stop` on the lead ends its pause, drops what was held and calls `released()`; the lead never ends. On a live sub-agent: `stoppedByPerson` if `by` is `person`, `stopChildren` with the same `why`, `dropHeld`, `endAs('stopped', why, by)`, a notice, then `report` only for the person's stop with a report owed, `childEndedQuietly` for other stops, and nothing for `restart`.
    - `Woken` by the person clears `stoppedByPerson`. An ended sub-agent goes back to `queued` with its run clock reset and owes a report if `parentCanReceive`.
    - `Status` (the runtime's own change): `waiting`/`idle` are taken as they are. An end status makes the lead `waiting` or `idle` instead (**the lead never ends**), and is **ignored for a `queued` state**: that is a wake-up the runtime has not shown yet. Otherwise the agent ends with no effects (this is how a shutdown outside the machine is recorded).
    - `Archive`: only for a sub-agent in phase `ended`: sets `archived`, clears `owesReport`, emits `save`. Ignored for the lead and for an agent that is not ended. `Unarchive` clears `archived` and emits `save`; the phase stays `ended`, so a later `Woken` follows the usual path.
    - `Restored`: clears holds, streak, report debt and run clock; the lead goes `idle`; a sub-agent that was live ends `stopped` with "Masthead was closed while this agent was working." and `by: 'restart'`.
-4. **Bookkeeping after every event:** sets `liveSince` when it becomes live (clears it when not); starts or stops the run clock (`running` with no approvals open); sets or clears `backgroundSince` for an agent waiting on background work alone, however it got there; emits `save` when `stoppedByPerson` changed.
+4. **Bookkeeping after every event:** sets `liveSince` when it becomes live (clears it when not); starts or stops the run clock (the rule is on [State machine](State-Machine.md#the-run-clock)); sets or clears `backgroundSince` for an agent waiting on background work alone, however it got there; emits `save` when `stoppedByPerson` changed.
 
 ## Tests
 
-`test/machine.test.ts`: one test per row of the table (rows 12–14 share one test), two "fix" regressions (the background cap starting when a child ends; a pause ending during a person's turn keeps the clock on), "archive: only a finished helper is archived; nothing but Unarchive changes it; never the lead", and two invariant sweeps that run many event sequences and check that a waiting sub-agent always has a hold, the lead never ends, an ended agent holds nothing and `step()` is pure. Not run for this page; read only.
+`test/machine.test.ts`: one test per row of the table (rows 12–14 share one test), two "fix" regressions (the background cap starting when a child ends; a pause ending during a person's turn keeps the clock on), "archive: only a finished helper is archived; nothing but Unarchive changes it; never the lead", and two invariant sweeps that run many event sequences and check that a waiting sub-agent always has a hold, the lead never ends, an ended agent holds nothing and `step()` is pure. Not run for this page; read only. The `wait_for_news` tool and parking are tested mostly in `test/waiting.test.ts` (see [Source-Core-Conversation](Source-Core-Conversation.md#the-wait-tool-and-parking)).
 
 ## Related pages
 

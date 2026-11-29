@@ -55,9 +55,18 @@ Returns a new copy of the built-in Claude team profile: id `claude` (`CLAUDE_PRO
 
 Every tier has `backend: 'claude-code'` and a label from `modelLabel(model)` ("Opus 5.5" and so on).
 
+### Limit constants
+
+- `MESSAGE_RATE_LIMIT` = `200`: the default for `messageRateLimit` (messages between agents in one chat in a minute, checked by `server/core/guard.ts`).
+- `MESSAGE_LOOP_LIMIT` = `100`: the default for `messageLoopLimit` (messages between the same two agents in 10 minutes).
+- `MESSAGE_LIMIT_MAX` = `10_000`: the most either message limit may be set to.
+- `BACKGROUND_WAIT_MINUTES` = `0`: the default for `backgroundWaitMinutes` (no limit).
+
+The default message numbers come from real use of 0.2.1: at most 40 messages per pair in 10 minutes and 78 per chat in a minute, so the defaults are over twice that.
+
 ### `defaultSettings()`
 
-The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAgentProcesses: false`, `agentMemoryLimitMb: 0`, `keepAwake: true`, `autoCompact: true`, `compactTokens: DEFAULT_COMPACT_TOKENS` (200,000, from `server/core/tidy.ts`; 0.3.0), `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
+The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAgentProcesses: false`, `agentMemoryLimitMb: 0`, `keepAwake: true`, `autoCompact: true`, `compactTokens: DEFAULT_COMPACT_TOKENS` (200,000, from `server/core/tidy.ts`; 0.3.0), `defaultCwd: HOME`, `messageRateLimit: 200`, `messageLoopLimit: 100`, `backgroundWaitMinutes: 0`, `parkWhileWaiting: true`. The function passes the result through `withCompat()`, which fills in `tiers`.
 
 `MAX_AGENT_MEMORY_MB` = 1,048,576 (1 TB) and `MIN_AGENT_MEMORY_MB` = 256 bound `agentMemoryLimitMb` (0.3.0).
 
@@ -122,7 +131,9 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
 6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `leanNoticeDone` (0.3.0, optional) is taken only when it is `true`, so once the person has answered the connected-services notice no patch can make it show again; a missing field means not answered yet. `maxRunMinutes` is clamped to 0–1440. `keepAgentProcesses` must be a boolean; one still missing becomes `false`. `agentMemoryLimitMb` is a whole number (`clampInt`, so fractions are cut) clamped to 0–`MAX_AGENT_MEMORY_MB`, and then 1–255 is raised to `MIN_AGENT_MEMORY_MB` (`memoryLimit()`: an agent program alone needs about that); a non-number keeps the base value, and a base without one gives 0. `compactTokens` is `clampInt` to `MIN_COMPACT_TOKENS`..`MAX_COMPACT_TOKENS` (20,000–2,000,000, from `server/core/tidy.ts`); a missing or malformed one keeps `base`'s, or becomes `DEFAULT_COMPACT_TOKENS` (200,000) when `base` has none. All three were added in 0.3.0 within format 2, so a 0.2.x file loads with keeping off, no memory limit and the default `compactTokens`, and needs no migration (`test/settings.test.ts` for the first two, `test/tidy.test.ts` for `compactTokens`). `defaultCwd` must pass `absoluteFolder`.
-7. Return `withCompat(d)`.
+
+7. The 0.3.0 fields. `messageRateLimit` and `messageLoopLimit` are clamped to 0–10,000, and `backgroundWaitMinutes` to 0–1440. `parkWhileWaiting` must be a boolean. A field that is missing or malformed keeps its value from `base`; one that `base` lacks too (a `base` made before the fields existed) gets its default. Loading a file uses the defaults as `base`, so a 0.2.x file gets `200`, `100`, `0` and `true`. A page patch keeps the current value. On the Settings page the four sit under Advanced ("Show team controls").
+8. Return `withCompat(d)`.
 
 ### `SETTINGS_FORMAT`
 

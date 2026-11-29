@@ -19,8 +19,9 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 | **Secret** | "does not exist yet (made on first start)" is fine. A folder: "Remove …; a new secret is made on the next start." Readable by others (macOS, Linux): "Restart Masthead: a secret others could read is replaced with a new one (sign in again with masthead)." Windows, reachable by others: "Delete … and restart Masthead; a new private secret is made." |
 | **Port 7717** (or the port your service uses) | "in use by another program": "Stop that program, or use another port: masthead --port <n>." "served by this Masthead" is fine. |
 | **Service** | "not installed" is fine if you start Masthead yourself; to start it at login: `masthead service install`. Installed but not running: `masthead service install`. "written by an older Masthead" (it lacks the out-of-memory setting or the record of why it stopped): run `masthead service install` (or `scripts/install.sh` again) once. |
-| **Service memory** | Linux, while the service runs: how much memory the programs inside Masthead's service use, how many other programs run there, and the biggest ones by name. When each agent has its own group (next line), this is Masthead itself; otherwise it includes everything the agents started. Memory the system only borrows for files is not counted. A `[WARN]` past half the computer's memory: close chats you no longer need and ask agents to close programs they have finished with. |
+| **Service memory** | Linux, while the service runs: how much memory the programs inside Masthead's service use, how many other programs run there, and the biggest ones by name. When each agent has its own group (next line), this is Masthead itself; otherwise it includes everything the agents started. Memory the system only borrows for files is not counted. When known, it also shows how many agent programs are open and how many are waiting without a working place. A `[WARN]` past half the computer's memory: close chats you no longer need and ask agents to close programs they have finished with. |
 | **Agent processes** | How each agent's programs (its browser, commands and so on) are kept together so a stop ends all of them. On Linux, when Masthead runs as the service, it says "each agent in its own systemd scope": every agent's programs run in a separate group of their own, so one agent using too much memory is stopped alone and Masthead carries on. It lists how many run and the memory of the biggest ones, any kept from before the last restart, the memory limit per agent and whether programs are kept through a restart. Otherwise it says why not (for example Masthead was started by hand, or it is macOS or Windows); that is fine and nothing needs doing. A `[WARN]` "systemd-run was not found": install systemd's `systemd-run` if you want separate groups. A `[WARN]` "high": stop agents you no longer need, or set a **Memory limit per agent** in Settings. |
+| **Agent programs** | Where the service-memory line is not shown, while Masthead runs: how many agent programs are open, and how many wait without a working place. When helpers wait without a place, switching off **Waiting helpers give their place to others** keeps fewer programs open. |
 | **Temporary folder** | A `[WARN]` when `/tmp` is a small or nearly full memory disk (tmpfs). Agents now keep their scratch files in Masthead's own folder, but other programs may still fill `/tmp`. |
 | **SDK private binary** | A `[WARN]`, not a failure: an unused private copy of Claude Code was installed with Masthead. Harmless, but you can reinstall without it: run the install command from [Installing Masthead](installing.md) again (it includes `--os=none --cpu=none`). |
 | **Keep awake** | The tool that keeps the computer awake was not found, so it may sleep while agents work. On Linux: "Install systemd (systemd-inhibit), or keep the computer awake yourself". See [Keeping the computer awake](keeping-awake.md). |
@@ -206,6 +207,38 @@ start, run `masthead serve` in a terminal to see why.
 Your Claude plan's limit was reached (with Codex it says **your Codex usage limit**: your Codex
 plan's limit). Helpers pause (**Paused until … · usage limit**) and carry on by
 themselves when it resets. Nothing is lost.
+
+### Helpers sit in "Waiting for a place"
+
+Each level lets only so many helpers work at once, across all your chats. The Team panel's
+**Waiting for a place** shows who waits, in what order, and how many work in other chats. They start
+as places free up; nothing is wrong. To let more work at once, press **+** there (it applies to every
+chat; another device needs to be allowed **everything**), or stop helpers you no longer need. A
+helper that was waiting for its own helpers and wants its place back goes first.
+
+### "Masthead stopped passing messages between two helpers"
+
+Two helpers sent each other more messages than usual (100 in 10 minutes by default), which looks like
+a loop, so Masthead stopped passing them on; or the helpers in a chat sent more than 200 messages in a
+minute, so some are held back. A card in the chat says which, and how many were held back. If the work
+is real, press **Allow more**: the helpers carry on and the limit doubles for this chat. If they were
+going round in circles, stop them instead. A device allowed read only sees the card without the button. The
+two limits are in the settings (with **Show team controls** on): **Most messages between agents in a
+minute, in one chat** and **Most messages between two agents in 10 minutes**; **No limit** switches
+one off.
+
+### A helper waits on a background command for a long time
+
+A helper that started a command in the background (a server, a long build) waits for it before it
+reports, however long that takes. After 10 minutes the one that started it is told and can message
+it for a report now, or stop it. To have Masthead end such helpers after a while, set **Longest wait
+on a background command** in the settings (with **Show team controls** on).
+
+### "Moved the running command to the background"
+
+You wrote to an agent while a command it ran had been going for 10 seconds or more. With Claude Code,
+Masthead moves that command to the background so the agent can read your message: the command keeps
+running and nothing is lost. The agent may finish what it was doing before it answers you.
 
 ### Something else
 

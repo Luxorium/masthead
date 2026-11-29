@@ -354,7 +354,7 @@ test('invariants, wider: lead and sub-agents, every event, busy varied — waiti
     { type: 'TurnEnded', text: 't', interrupted: false }, { type: 'TurnEnded', text: 't', error: 'e', interrupted: false }, { type: 'TurnEnded', text: '', interrupted: true },
     { type: 'TurnEnded', text: '', interrupted: false, usageLimit: {} }, { type: 'ProcessLost', error: 'x' }, { type: 'ProcessLost', error: 'x', usageLimit: {} },
     { type: 'Tick', maxRunMs: 30 * 60_000, backgroundCapMs: 600_000 }, { type: 'RecipientTurnEnded', recipientIsLead: false, interrupted: false },
-    { type: 'RecipientTurnEnded', recipientIsLead: true, interrupted: false }, { type: 'RecipientEnded' }, { type: 'ApprovalOpened' }, { type: 'ApprovalClosed' },
+    { type: 'RecipientTurnEnded', recipientIsLead: true, interrupted: false }, { type: 'RecipientEnded' }, { type: 'ApprovalOpened' }, { type: 'ApprovalClosed' }, { type: 'WaitStarted' }, { type: 'WaitEnded' },
     { type: 'Stop', by: 'person', why: 'p' }, { type: 'Stop', by: 'agent', why: 'a' }, { type: 'Woken', by: 'agent', parentCanReceive: true }, { type: 'Woken', by: 'person', parentCanReceive: false },
     { type: 'Input', from: 'agent' }, { type: 'Input', from: 'person' }, { type: 'Status', status: 'running' }, { type: 'Status', status: 'queued' }, { type: 'Status', status: 'stopped' },
     { type: 'Restored' },
@@ -396,4 +396,33 @@ test('archive: only a finished helper is archived; nothing but Unarchive changes
   const back = run(a.s, [{ type: 'Unarchive' }, { type: 'Woken', by: 'agent', parentCanReceive: true }]).s;
   assert.equal(back.archived, false);
   assert.equal(back.phase, 'queued', 'restored, it can be woken again');
+});
+
+test('row 22 (0.3.0): with no background cap (0, the default) waiting on background work never ends the agent', () => {
+  const w = run(running(), [{ type: 'Background', active: 1 }, { type: 'TurnEnded', text: 'Server up.', interrupted: false }]).s;
+  const { s, fx } = run(w, [[{ type: 'Tick', maxRunMs: 0, backgroundCapMs: 0 }, { now: T0 + 48 * 60 * 60_000 }]]);
+  assert.equal(s.phase, 'waiting');
+  assert.equal(s.holds.backgroundSince, T0, 'still timed, for the parent\'s notice and list_agents');
+  assert.equal(fx.length, 0);
+});
+
+test('wait (0.3.0): WaitStarted/WaitEnded count like an approval card: the run clock stops, nothing holds it from finishing', () => {
+  const r = running();
+  const waiting = run(r, [[{ type: 'WaitStarted' }, { now: T0 + 1000 }]]).s;
+  assert.equal(waiting.holds.waits, 1);
+  assert.equal(waiting.phase, 'running');
+  assert.equal(waitReason(waiting), 'wait');
+  assert.equal(holding(waiting), false, 'a wait is not a hold');
+  assert.equal(ranMs(waiting, T0 + 10 * 60_000), 1000, 'the clock stopped when the wait began');
+  const back = run(waiting, [[{ type: 'WaitEnded' }, { now: T0 + 10 * 60_000 }]]).s;
+  assert.equal(back.holds.waits, undefined);
+  assert.equal(ranMs(back, T0 + 10 * 60_000 + 500), 1500, 'and runs again after');
+  // A wait never outlives its turn, its process or the agent.
+  assert.equal(run(waiting, [{ type: 'TurnEnded', text: 'x', interrupted: true }]).s.holds.waits, undefined);
+  assert.equal(run(waiting, [{ type: 'ProcessLost', error: 'gone' }]).s.holds.waits, undefined);
+  assert.equal(run(waiting, [{ type: 'Stop', by: 'person', why: 'Stop' }]).s.holds.waits, undefined);
+  // The run-time limit does not count the wait.
+  const long = run(waiting, [[{ type: 'Tick', maxRunMs: 60_000, backgroundCapMs: 0 }, { now: T0 + 30 * 60_000 }]]).s;
+  assert.ok(live(long), 'not stopped by the run-time limit while waiting');
+  assert.equal(run(ended(), [{ type: 'WaitStarted' }]).s.holds.waits, undefined, 'an ended agent does not start waiting');
 });

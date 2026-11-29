@@ -79,6 +79,7 @@ With a scope it also keeps `procEnd`, a promise settled when the process exits: 
 | `close('graceful')` | Closes the input channel. |
 | `close('now')` | `q.close()`. Both set `closeRequested`, so no `exited` follows. |
 | `contextUsage()` | `q.getContextUsage()` → `{ used: totalTokens, max: maxTokens }`; throws "no process" when there is none. |
+| `yieldTool(toolId)` | `q.backgroundTasks(toolId)` (sdk.d.ts line 3652, Agent SDK 0.3.332): the foreground call goes on in the background. Resolves `true` only when the SDK answers `true`; `false` when there is no query, the session is closing, the SDK has no such method, or it finds no foreground task with that id. A rejection (the SDK throws when background tasks are disabled by `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`) passes through. |
 | `compact()` | See [Compaction](#compaction-compact). |
 
 #### Message translation (`handle`, line 402; `stream`, line 513)
@@ -115,7 +116,7 @@ If `rate_limit_info.unifiedWindows` is present (it is not in the SDK's types, so
 
 ## `mcp.ts`
 
-`MCP_NAME = 'masthead'`; the model sees the tools as `mcp__masthead__<name>`. `mcpServer(defs)` (line 61) builds one in-process server with `createSdkMcpServer` (`alwaysLoad: true`). A tool's result is returned as text, with `isError` when the text starts with `Error:`.
+`MCP_NAME = 'masthead'`; the model sees the tools as `mcp__masthead__<name>`. `mcpServer(defs)` (line 52) builds one in-process server with `createSdkMcpServer` (`alwaysLoad: true`, `timeout: TEAM_TOOL_TIMEOUT_MS`, line 62). That `timeout` is this server's tool-call limit, 20 minutes ([Backend interface](Backend-Interface.md#team-tools-and-long-calls-030)). It overrides a `MCP_TOOL_TIMEOUT` the person may have set for their own servers: per the SDK's typings, a per-server `timeout` overrides that environment variable, and without either the SDK bounds nothing. So the wait tool (`wait_for_news`) is not cut short for a call of up to 900 s by that setting. A tool's result is returned as text, with `isError` when the text starts with `Error:`.
 
 The SDK helper takes zod shapes, so `zodShape()` (line 48) turns the top-level `properties` of a `ToolDef`'s JSON Schema back into zod. Supported subset (`zodFor`, line 15):
 
@@ -166,6 +167,18 @@ The list is the one at start-up: sdk.d.ts says Claude Code can find more skills 
 | `findClaude()` (line 107) | Locates it and runs `--version` (a `.js` entry with this Node; 15 s timeout; with `agentEnv()`). Not found → error "Claude Code was not found. Install it and sign in with `claude`, then restart Masthead."; `--version` fails → path kept, `version: null`, error "Could not run …". |
 | `agentEnv()` (line 127) | `process.env` without the variables a running Claude Code session sets about itself (`SESSION_VARS`, line 8: `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ID`, …) and any `CLAUDE_CODE_BRIDGE_*`, compared in upper case on Windows; adds `CLAUDE_AGENT_SDK_CLIENT_APP=masthead/<version>`. Credentials pass through untouched. |
 
+## Long tool calls and backgrounding (0.3.0)
+
+Measured on Claude Code 2.1.332 (Agent SDK 0.3.332) for the 0.3.0 design, section 6 (`docs/plans/0.3.0/waiting-and-limits.md`):
+
+- **A blocking team-tool call of 900 s** returns normally, through the in-process MCP server with Masthead's 20-minute timeout: started 2.1 s, returned 902.2 s, turn ended normally.
+- **`yieldTool`** (`Query.backgroundTasks(toolUseId)`): with a 30 s foreground Python call running for 8 s, the method returned `true`, the tool returned at once ("Command was manually backgrounded by user …"), the command carried on and finished (output 4242, exit 0), and the message queued just before was answered in the same turn. Haiku first went on with its task (read the output file, polled it) and answered the message at the end of that turn: sooner than with the call blocking, not necessarily at once.
+- **Foreground `sleep`:** Claude Code 2.1.332 blocks a foreground `sleep 30` itself ("Blocked: sleep 30 followed by … use Monitor with an until-loop … or run_in_background"); older versions did not. The description of `wait_for_news` tells agents to use it instead of `sleep`.
+- **Closing a process with a background command:** the background `sleep 7777` ran in its own process group (pgid = its pid), so Masthead's group signal did not reach it directly; it was gone 6 s after `close('now')` all the same. Claude Code ends its background commands itself when it is closed.
+- **Not measured:** a Claude Code killed (SIGKILL after the 3 s grace) before it can end them.
+
+Which calls are moved: `Agent.personWrote()` (`server/runtime/agent.ts` line 1011) runs only for the person's message. It moves every open `Bash` or `PowerShell` call that has run for `YIELD_SHELL_AFTER_MS` (10 s, line 101) or more. On success the chat gets the notice "Moved the running command to the background so <Name> could read your message." Round 4 of [test/waiting.live.ts](Live-Tests.md#claude-code-and-codex-testwaitinglivets) checks this path on this backend.
+
 ## Compaction: `compact()`
 
 Claude Code compacts when the user message `/compact` arrives (the SDK has no method for it). `compact()` rejects at once when there is no process ("Claude Code is not running.") or a compaction is already running ("Already compacting."). Seen with Claude Code 2.1.331 (the code comment at `session.ts` line 360; the figures below were recorded earlier with Haiku and not re-run for this page): `system/status` (compacting), `init`, `compact_boundary` (`trigger: 'manual'`, 16,302 → 5,688 tokens, about 3 s), two replayed user messages (the summary and `<local-command-stdout>Compacted</local-command-stdout>`), then a result naming the message's id with `local_command: 'compact'` and empty text; the next turn still knew a word from before. `compact()` sends `/compact` under its own id; while it runs, `init` does not count as a turn start, and that result settles the promise instead of ending a turn (a failed result rejects it with the errors, the result text or "The compaction failed."; the process ending rejects it too). `getContextUsage` did not show the smaller context right after compaction, only after the next turn.
@@ -201,6 +214,7 @@ These checks were made before or alongside the move into `server/backends/claude
 - `exited` carries the `apiError` of the last assistant error only if no `result` cleared it first.
 - `namesConsumed` is per process: a new process starts with `null` for unnamed results until its `init` lists `interrupt_receipt_v1` or it names one.
 - `unifiedWindows` is outside the SDK's types and could change with any Claude Code release.
+- `yieldTool()` returns `false` when the SDK has no `backgroundTasks` method, so an older Agent SDK keeps the call blocking.
 - So is `command_lifecycle`. If Claude Code stopped sending it, a turn that folded in more than 64 messages would again leave the rest unanswered; the runtime's 60 s stall fallback is cleared by any turn start, such as one Claude Code starts by itself for a finished background command, which is how the lead stayed busy before 0.3.0.
 
 ## Tests

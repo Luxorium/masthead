@@ -29,7 +29,11 @@ export interface TeamActions {
   /** ask_person (the lead only): shows the questions to the person; their answer comes later as their message. */
   ask?(agent: Agent, questions: unknown): string;
   /** The agent's backend capabilities; all on when the conversation does not say. */
-  caps?(agent: Agent): Pick<BackendCaps, 'efforts'> | undefined;
+  caps?(agent: Agent): (Pick<BackendCaps, 'efforts'> & Partial<Pick<BackendCaps, 'background'>>) | undefined;
+  /** wait: up to `seconds`, ending early when something reaches the agent; resolves with why. */
+  wait?(agent: Agent, seconds: number): Promise<string>;
+  /** The longest wait for this agent's backend. */
+  waitMax?(agent: Agent): number;
   /** The capabilities of the program a new agent of `tier` runs on (a mixed team's levels differ). */
   tierCaps?(tier: Tier): Pick<BackendCaps, 'efforts'> | undefined;
 }
@@ -72,6 +76,18 @@ export function teamToolDefs(agent: Agent, team: TeamActions): ToolDef[] {
     (a) => team.message(agent, s(a.to), s(a.message), a.wait === true),
   );
   add('list_agents', 'List the agents in this conversation: name, tier, status, effort, who started each and its task.', object({}, []), () => team.list(agent));
+  if (team.wait) {
+    const wait = team.wait.bind(team);
+    const max = team.waitMax?.(agent) ?? 900;
+    const bg = team.caps?.(agent)?.background !== false ? ', or one of your background commands ends' : '';
+    defs.push({
+      // Not `wait`: Codex has a tool of its own by that name, which hides a dynamic tool called so (live-checked, 0.172.0).
+      name: 'wait_for_news',
+      description: `Wait up to "seconds" for something outside the team, e.g. a build, a deploy or a set time; use it instead of sleep. Returns early, saying why, when a message, a report or the person reaches you${bg}. To wait only for reports or the person, end your turn instead: you are woken.`,
+      input: object({ seconds: { type: 'integer', minimum: 1, maximum: max } }, ['seconds']),
+      run: (raw) => wait(agent, Number((raw as { seconds?: unknown } | null)?.seconds)),
+    });
+  }
   if (team.readArchive) {
     const readArchive = team.readArchive.bind(team);
     add(

@@ -33,7 +33,7 @@ const KEY_PREFIX = 'key.';
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** What the server needs from the app; tests pass a stand-in. */
-export type ServedApp = Pick<App, 'connect' | 'disconnect' | 'handle' | 'workingCount'>;
+export type ServedApp = Pick<App, 'connect' | 'disconnect' | 'handle' | 'workingCount'> & Partial<Pick<App, 'agentPrograms'>>;
 
 export interface ServeOptions {
   /** 0 picks a free port (tests). */
@@ -97,7 +97,7 @@ export function serve(app: ServedApp, opts: ServeOptions): Promise<Server> {
     const url = pathOf(req);
     if (!url) return void send(res, 400, 'Bad request');
     if (url.pathname === '/api/health') {
-      return void sendJson(res, 200, { name: 'masthead', version: VERSION, pid: process.pid, busy: app.workingCount() });
+      return void sendJson(res, 200, { name: 'masthead', version: VERSION, pid: process.pid, busy: app.workingCount(), agents: app.agentPrograms?.() });
     }
     if (url.pathname === '/api/proof') {
       // Lets `masthead` check that this server knows its secret before sending it the secret: the answer

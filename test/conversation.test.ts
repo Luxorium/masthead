@@ -580,19 +580,33 @@ test('restart: the person\'s stop marks and the message counter are saved and re
   assert.match(again.message(again.lead, 'charlie', 'wake'), /^Error: the person stopped "charlie"/);
 });
 
-test('restart: the message cap carries on, and effort requests are refused at it', () => {
-  const { conv, host, block } = setup();
+test('guard: a 0.2.1 chat at the old 1,000 cap still messages; a loop trips for that pair only and survives a restart', () => {
+  const { conv, host, block, settings, items } = setup();
   block('opus');
+  settings.messageLoopLimit = 3;
   conv.spawn(conv.lead, 'A', 'task', undefined);
+  conv.spawn(conv.lead, 'B', 'task', undefined);
   const stored = JSON.parse(JSON.stringify(conv.toStored()));
-  stored.agentMessages = 999;
+  stored.agentMessages = 1000; // where 0.2.1 refused everything
+  delete stored.meta.messageGuard;
   const again = Conversation.restore(host, stored);
   const bravo = [...again.agents.values()].find((a) => a.name === 'bravo')!;
-  assert.match(again.message(bravo, 'lead', 'one more'), /^Delivered/);
-  assert.match(again.message(bravo, 'lead', 'too many'), /limit of messages/);
-  assert.match(again.setOwnEffort(bravo, 'medium', 'why'), /^Error: .*limit of messages/);
-  assert.equal(bravo.info.effort, 'low');
-  assert.equal(JSON.parse(JSON.stringify(again.toStored())).agentMessages, 1000);
+  const charlie = [...again.agents.values()].find((a) => a.name === 'charlie')!;
+  for (let i = 0; i < 3; i++) assert.match(again.message(bravo, 'charlie', `ping ${i}`), /^Delivered/);
+  const refused = again.message(charlie, 'bravo', 'pong');
+  assert.match(refused, /^Error: Masthead stopped passing messages between/);
+  assert.match(refused, /report|end your turn/);
+  assert.ok(items.some((x) => x.agent === 'alpha' && x.item.kind === 'notice' && /loop/.test((x.item as { text: string }).text)), 'the person is told in the lead\'s chat');
+  assert.match(again.message(bravo, 'lead', 'other pair'), /^Delivered/, 'other pairs are not touched');
+  assert.match(again.setOwnEffort(bravo, 'medium', 'why'), /^Asked/, 'an effort request to the lead is another pair');
+  assert.ok(again.meta.messageGuard?.loops?.length, 'the trip is saved with the conversation');
+  // After a restart the pair is still stopped, until the person allows more.
+  const third = Conversation.restore(host, JSON.parse(JSON.stringify(again.toStored())));
+  const b3 = [...third.agents.values()].find((a) => a.name === 'bravo')!;
+  assert.match(third.message(b3, 'charlie', 'still?'), /^Error: Masthead stopped passing/);
+  third.allowMoreMessages();
+  assert.match(third.message(b3, 'charlie', 'now'), /^Delivered/);
+  assert.equal(third.meta.messageGuard?.loopFactor, 2, 'Allow more doubles the limit for this chat');
 });
 
 test('restart: files from before 0.1.4 (no marks, no counter) still load', () => {
@@ -856,8 +870,8 @@ test('usage limit: agents\' messages to a paused agent are held and sent in orde
   assert.deepEqual(sent.slice(4), ['The usage limit has reset. Carry on from where you stopped.']);
 });
 
-test('background: a sub-agent waiting only on background work is finished after 10 minutes; the lead is not', async () => {
-  const { conv, host, reports } = setup();
+test('background: by default a helper waiting on its own background command is never ended; its parent is told once, at 10 minutes', async () => {
+  const { conv, host, reports, items } = setup();
   conv.spawn(conv.lead, 'Server', 'task', undefined);
   await tick();
   const again = Conversation.restore(host, JSON.parse(JSON.stringify(conv.toStored())));
@@ -866,6 +880,40 @@ test('background: a sub-agent waiting only on background work is finished after 
   Object.defineProperty(bravo, 'hasBackgroundWork', { get: () => true, configurable: true });
   bravo.owesReport = true;
   bravo.lastText = 'The dev server is up.';
+  const before = reports('alpha', 'bravo').length; // the first run's failure report (no backend)
+  endTurn(again, bravo, { text: 'The dev server is up.' });
+  assert.equal(bravo.status, 'waiting');
+  const page = items.filter((x) => x.agent === 'alpha' && x.item.kind === 'notice').map((x) => (x.item as { text: string }).text);
+  assert.ok(page.some((t) => /waiting on a background command; its report comes when that ends\.$/.test(t)), 'the page line, with no time limit in it');
+  const told = () => items.filter((x) => x.agent === 'alpha' && x.item.kind === 'notice' && /^Told alpha: "bravo" has waited/.test((x.item as { text: string }).text)).length;
+  minutes(4);
+  tickNow();
+  assert.match(again.list(again.lead), /- bravo: Opus 5\.5, waiting on a background command for 4m/);
+  assert.equal(told(), 0);
+  minutes(6);
+  tickNow();
+  assert.equal(told(), 1, 'told once at 10 minutes');
+  assert.equal(bravo.status, 'waiting', 'not ended');
+  minutes(120);
+  tickNow();
+  assert.equal(told(), 1, 'and never again for the same piece of work');
+  assert.equal(bravo.status, 'waiting');
+  assert.equal(reports('alpha', 'bravo').length, before, 'no report while the command runs');
+  assert.match(again.list(again.lead), /waiting on a background command for 2h10m/);
+});
+
+test('background: with backgroundWaitMinutes set, the helper is finished after that long, with its text; the lead is not', async () => {
+  const { conv, host, reports, settings } = setup();
+  settings.backgroundWaitMinutes = 10;
+  conv.spawn(conv.lead, 'Server', 'task', undefined);
+  await tick();
+  const again = Conversation.restore(host, JSON.parse(JSON.stringify(conv.toStored())));
+  const { minutes, tickNow } = withClock(host);
+  const bravo = [...again.agents.values()].find((a) => a.name === 'bravo')!;
+  Object.defineProperty(bravo, 'hasBackgroundWork', { get: () => true, configurable: true });
+  bravo.owesReport = true;
+  bravo.lastText = 'The dev server is up.';
+  const before = reports('alpha', 'bravo').length; // the first run's failure report (no backend)
   endTurn(again, bravo, { text: 'The dev server is up.' });
   assert.equal(bravo.status, 'waiting');
   minutes(4);
@@ -873,8 +921,9 @@ test('background: a sub-agent waiting only on background work is finished after 
   minutes(6);
   tickNow();
   assert.equal(bravo.status, 'done');
-  const r = reports('alpha', 'bravo');
-  assert.match((r[r.length - 1]!.item as { text: string }).text, /The dev server is up\.\n\nA background command was still running when Masthead closed this agent\./);
+  const r = reports('alpha', 'bravo').slice(before);
+  assert.equal(r.length, 1, 'one report, never two');
+  assert.match((r[0]!.item as { text: string }).text, /The dev server is up\.\n\nA background command was still running when Masthead closed this agent\./);
 
   Object.defineProperty(again.lead, 'hasBackgroundWork', { get: () => true, configurable: true });
   endTurn(again, again.lead);

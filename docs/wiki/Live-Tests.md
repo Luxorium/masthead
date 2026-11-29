@@ -13,6 +13,8 @@
 | Claude Code and systemd (Linux) | `node --import tsx test/scopes.live.ts [A] [B] [C]` | Agents' programs in their own systemd scopes: a test server as its own transient user unit; stops, restarts, keeping, and an out-of-memory kill under a limit | A few short Haiku turns per scenario |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
 | Codex (and Claude Code) | `node --import tsx test/codex-app.live.ts` | A permission prompt, an image, stop all, a mixed Claude + Codex team, and the sandbox put back after a bypass turn, through a real `App` | Real, small Codex usage (`gpt-6-luna`, low effort) and a little Claude usage (`claude-haiku-5-5`, low effort) |
+| Claude Code | `node --import tsx test/waiting.live.ts claude` | `test/waiting.live.ts`: the wait tool (`wait_for_news`) and parking, four rounds (the fourth moves a shell call to the background) | Real, small Haiku usage; every tier `claude-haiku-5-5` |
+| Codex | `node --import tsx test/waiting.live.ts codex` | The same, rounds 1 to 3 (round 4 is Claude Code only) | Real, small Codex usage; every tier `gpt-6-luna` (`MASTHEAD_CODEX_MODEL`) |
 | Codex | `node --import tsx test/codex-compact.live.ts` | `Agent.compact()` on a finished Codex agent (its thread reopened only for this), through a minimal host | One short turn plus one compaction (`gpt-6-luna`, low effort) |
 | Codex | `node --import tsx test/codex-restart.live.ts` | The shared app-server killed (by its pid) while a helper works: restart, carry-on, notices, an idle second chat, through a real `App`; then killed again while a lead works with two steered messages (one kept, one lost) | A few short turns (`gpt-6-luna`, low effort); about two minutes |
 | Claude Code and Codex | `node --import tsx test/mixed-team.live.ts` | A mixed team both ways (Claude Code lead with a Codex helper, Codex lead with a Claude Code helper), through a real `App` (0.3.0) | Real, small usage of both: `claude-haiku-5-5` and `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`), automatic effort off |
@@ -121,6 +123,30 @@ Exit 1 on failure; the temp folder is kept then. 13 checks; passed on 2026-11-28
 3. **Hard kill:** the server runs as a child on port 7801 with its systemd variables removed (so it cannot read or delete the real service's last-stop marker); its whole process group gets SIGKILL while the lead is mid-turn. The stored lead says `running`; on the next start the page notice says the lead was asked to carry on, the person typed once, the answer comes once, and a further restart sends nothing.
 
 The work folder is removed when everything passed and kept otherwise (`finishWorkFolder()`). Exit 1 on failure. See [Restarting the app](Walkthrough-Restarting-the-App.md).
+
+## Claude Code and Codex: `test/waiting.live.ts`
+
+Run it with `node --import tsx test/waiting.live.ts claude` (Haiku for every tier) or `node --import tsx test/waiting.live.ts codex`. For Codex the model is `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`) and the binary is `MASTHEAD_CODEX`. It checks the wait tool (`wait_for_news`, 0.3.0) and parking on a real agent program. It is not part of `npm test`.
+
+Run `ROUNDS=5 node --import tsx test/waiting.live.ts claude` and `ROUNDS=5 node --import tsx test/waiting.live.ts codex` separately for the 900-second duration check. Use a disposable signed-in CLI home and scratch `TMPDIR` for each run, especially on Codex, which can record trust for the working folder. The harness starts its own CLI and uses no HTTP server. It stops polling on Ctrl+C, SIGTERM, or a rejected provider quota.
+
+**Set-up** (top of the file):
+
+- A fresh folder `masthead-waiting-claude-…` or `masthead-waiting-codex-…` under the system temp directory, used as `defaultCwd`.
+- `defaultSettings()`, with every tier of every profile set to the model. For Codex the tiers also get `backend: 'codex'`. `permissionMode` is `bypassPermissions` for Claude Code and `default` for Codex. `autoEffort` is on. The Opus level may run 1 at once and Sonnet 2. Every approval request is allowed.
+- A stand-in host records each agent's items and logs them with timestamps. Each wait has its own time limit, from 20 seconds to 6 minutes.
+
+**Rounds**, each printed as PASS or FAIL:
+
+1. **A wait ends early on a report.** The lead starts a helper (`bravo`) and calls `wait_for_news` for 600 s. Checks: the wait's text is `A report from "bravo" arrived`; it ended within 240 s; the lead's reply in the same turn carries the helper's word.
+2. **A wait ends early on a message, read in the same turn.** A helper (`bravo`) calls `wait_for_news` for 600 s and the lead sends it a message asking for one more word. The wait ends with `A message from "alpha" arrived`, `waitUntil` clears, and the helper includes the word in its original turn.
+3. **Parking.** The Opus level allows one agent at a time. A parent (`bravo`) starts a leaf helper and ends its turn until the leaf reports; a second Opus helper (`charlie`) is queued for the one place. Checks: the waiting parent parked; the queued helper ran while the parent was waiting; never more than one Opus agent working; the parent got its place back and reported the leaf's word; no place is held, parked or queued at the end.
+4. **Claude Code only: the person writes during a shell call.** A 45-second foreground Python command runs. The person writes 12 seconds into the command. The test checks for the notice, the answer to the person, and the command's eventual output.
+5. **Opt-in duration check.** The lead calls `wait_for_news` for 900 seconds. The test checks that the wait reaches its deadline, clears `waitUntil`, and delivers the exact tool result to the model in a completed turn. The test allows up to 60 seconds for startup, 930 seconds for the tool result, and 60 seconds for turn completion.
+
+Claude Code passed rounds 1–4 on 2026-11-28 after the tool rename. Codex passed rounds 1–3 with GPT-6 Luna on 2026-11-28 and again after the baseline merge. See the [plan's measured results](../plans/0.3.0/waiting-and-limits.md#6-measured-2026-11-28-this-machine) for the original 900-second backend probes.
+
+The work folder is removed when everything passed. Otherwise it is kept and its path printed (`finishWorkFolder()` in `test/workdir.ts`). Codex threads the run created are deleted with `codex delete --force`.
 
 ## Claude Code and systemd: `test/scopes.live.ts`
 

@@ -267,7 +267,8 @@ test('v2: state carries backends for version 2 tabs only; check_backends re-dete
   app.connect(c2);
   assert.equal('backends' in (v1[0]!.state as object), false, 'a version 1 state is unchanged');
   app.handle(c2, { t: 'hello', protocol: 2 });
-  assert.deepEqual((v2.at(-1)!.state as { backends: Array<{ id: string }> }).backends.map((b) => b.id), ['fake']);
+  assert.equal(v2.at(-1)!.t, 'slots', 'the places and queue follow the state (0.3.0)');
+  assert.deepEqual((v2.findLast((m) => m.t === 'state')!.state as { backends: Array<{ id: string }> }).backends.map((b) => b.id), ['fake']);
   app.handle(c2, { t: 'check_backends' });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(detected, 1);
@@ -445,6 +446,36 @@ test('delete_profile: refused with the count while chats use it, deleted with fo
   const c2: Client = { send: (m) => void out.push(m as Record<string, unknown>) };
   app2.connect(c2);
   app2.handle(c2, { t: 'hello', protocol: 2 });
-  const st = out.at(-1)!.state as { problems?: Array<{ what: string }> };
+  const st = out.findLast((m) => m.t === 'state')!.state as { problems?: Array<{ what: string }> };
   assert.deepEqual(st.problems?.map((p) => p.what), ['settings']);
+});
+
+test('slots: a version 2 tab gets the places and queue after its state and on every change; a version 1 tab never does', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { App } = await import('../server/app/app.ts');
+  const { defaultSettings } = await import('../server/settings/settings.ts');
+  const { Store } = await import('../server/storage/store.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'mh-slots-'));
+  const settings = defaultSettings();
+  const app = new App({ store: new Store(join(dir, 'c')), settingsFile: join(dir, 's.json'), settings, claude: { path: null, version: null } });
+  const v1: Array<Record<string, unknown>> = [];
+  const v2: Array<Record<string, unknown>> = [];
+  const c1: Client = { send: (m) => void v1.push(m as Record<string, unknown>) };
+  const c2: Client = { send: (m) => void v2.push(m as Record<string, unknown>) };
+  app.connect(c1);
+  app.connect(c2);
+  app.handle(c2, { t: 'hello', protocol: 2 });
+  assert.deepEqual(v2.at(-1), { t: 'slots', tiers: [], queue: [] });
+  const sched = (app as unknown as { scheduler: import('../server/core/scheduler.ts').Scheduler }).scheduler;
+  const sonnet = settings.tiers.sonnet.max;
+  for (let i = 0; i < sonnet + 1; i++) void sched.acquire('sonnet', `s${i}`, 'o').catch(() => {});
+  await new Promise((r) => setTimeout(r, 400));
+  const slots = v2.filter((m) => m.t === 'slots');
+  assert.equal(slots.length, 2, 'many changes in one moment are sent once');
+  assert.deepEqual(slots[1]!.tiers, [{ tier: 'sonnet', limit: sonnet, working: sonnet, queued: 1, parked: 0 }]);
+  assert.deepEqual(slots[1]!.queue, [], 'an agent of no conversation is left out of the queue list');
+  assert.equal(v1.some((m) => m.t === 'slots'), false);
+  app.shutdown();
 });

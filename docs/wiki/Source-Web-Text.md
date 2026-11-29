@@ -88,7 +88,11 @@ Words for statuses, sizes and paths, shared by every component that shows an age
 - `fmtTokens(n)`: `950`, `12k`, `1.5k`, `1.00M`.
 - `shortPath(path, home)`: replaces the home folder with `~`. Windows paths (`C:\…`) are compared without case.
 - `childPath(parent, name)`: joins with the parent's own separator (`\` on Windows).
-- `statusWords(agent)`: what an agent is doing, wherever the page shows one. Paused until a time (usage limit), waiting for a named agent, its `activity` while running, failed or stopped with a short reason, else `STATUS_LABEL`. The comment asks that a new sub-state be added here as one line.
+- `statusWords(agent, helpers)`: what an agent is doing, wherever the page shows one. Paused until a time (usage limit), inside the wait tool ("Waiting · until 14:05", or "Waiting for 2 helpers · until 14:05" when `helpers` are live), waiting for a named agent, its `activity` while running, failed or stopped with a short reason, else `STATUS_LABEL`. A waiting agent that gave its working place back (`parked`) ends with "· place freed". The comment asks that a new sub-state be added here as one line.
+- `clockTime(ms)`: a time of day for "until …" lines, as the person's system writes it.
+- `waitsOnPurpose(agent)`: inside the wait tool (`waitUntil` set while running or waiting).
+- `holdsPlace(agent)`: holds one of its level's working places (running, or waiting and not `parked`); the same count as the server's limits.
+- `dotClass(agent)`: the status dot's class; an agent waiting on purpose shows the waiting dot.
 - `shortReason(error)`: known server reasons named plainly ("by you", "run-time limit", "by Bravo", "Alpha ended first", "Masthead was closed"), anything else cut to its first sentence and 60 characters.
 - `STATUS_LABEL`: the word per status, from `T.status`. `waiting` covers both waiting on its helpers and on a command left running in the background.
 

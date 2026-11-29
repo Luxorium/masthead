@@ -1,8 +1,8 @@
 <script lang="ts">
   // The team: one outline of every agent (team/TeamOutline.svelte), which scrolls only up and down.
-  // Shown once the main assistant has started a helper. Below it automatic tidying for this chat, when
-  // it was last tidied (team/CompactHistory.svelte), the memory line, and in Advanced the levels
-  // (helpers at a time, thinking time).
+  // Shown once the main assistant has started a helper. The queue is above the outline. Tidying, memory,
+  // and the Advanced level controls are below it.
+  import QueueSection from './team/QueueSection.svelte';
   import TeamOutline from './team/TeamOutline.svelte';
   import CompactProgress from './team/CompactProgress.svelte';
   import CompactHistory from './team/CompactHistory.svelte';
@@ -76,6 +76,7 @@
         <!-- Simple too: which team this chat uses (its levels are only editable in Advanced). -->
         <p class="small muted chat-team">{T.team.usesTeam(chatTeam.label)}</p>
       {/if}
+      <QueueSection />
       <TeamOutline />
       {#if store.conv && store.mayAct}
         <!-- Per chat: the person may switch automatic tidying off here only (the setting covers all chats). -->

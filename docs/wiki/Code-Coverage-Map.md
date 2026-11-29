@@ -1,6 +1,6 @@
 # Code coverage map
 
-Every source file of Masthead 0.2.0 and the wiki page and section that explains it (rows for 0.3.0-beta.1's agent scopes and log file added on branch `work/agent-scopes`, 2026-11-28). This is a map for readers ("where is this file explained?"), not test coverage; for what the tests exercise see [Tests](Source-Tests.md).
+Every source file of Masthead 0.3.0 and the wiki page and section that explains it. This is a map for readers ("where is this file explained?"), not test coverage; for what the tests exercise see [Tests](Source-Tests.md).
 
 `node docs/check-coverage.mjs` checks this page against the tree: it lists source files with no row, rows for files that no longer exist, and links to pages or headings that do not exist. A row whose path ends in `/**` covers every file under that folder (used for generated code). Run it after adding, moving or deleting a file, and before a release.
 
@@ -16,7 +16,9 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
 | `server/core/scheduler.ts` | [server/core/scheduler.ts](Source-Core-Scheduler.md): [SlotCancelled](Source-Core-Scheduler.md#class-slotcancelled-extends-error), [TierOff](Source-Core-Scheduler.md#class-tieroff-extends-error), [class Scheduler](Source-Core-Scheduler.md#class-scheduler) | [Slot scheduling](Slot-Scheduling.md) |
 | `server/core/tidy.ts` | [Compact team](Compact-Team.md): [When it runs](Compact-Team.md#when-it-runs), [History](Compact-Team.md#history) | [server/core/conversation.ts](Source-Core-Conversation.md#archived-helpers-and-team-compaction) |
-| `server/core/tools.ts` | [server/core/tools.ts](Source-Core-Tools.md): [TeamActions](Source-Core-Tools.md#teamactions), [teamToolDefs](Source-Core-Tools.md#teamtooldefsagent-team), [send_message and wait](Source-Core-Tools.md#send_message-and-wait) | [Team rules](Team-Rules.md) |
+| `server/core/tools.ts` | [server/core/tools.ts](Source-Core-Tools.md): [TeamActions](Source-Core-Tools.md#teamactions), [teamToolDefs](Source-Core-Tools.md#teamtooldefsagent-team), [send_message and wait](Source-Core-Tools.md#send_message-and-wait), [The wait tool](Source-Core-Tools.md#the-wait-tool) | [Team rules](Team-Rules.md) |
+| `server/core/guard.ts` | [The message guard](Source-Core-Conversation.md#the-message-guard) | [Team rules](Team-Rules.md#message-guard) |
+| `server/core/wait.ts` | [The wait tool and parking](Source-Core-Conversation.md#the-wait-tool-and-parking) | [The wait tool](Source-Core-Tools.md#the-wait-tool), [Slot scheduling](Slot-Scheduling.md#parking) |
 
 ## Server: runtime and backends
 
@@ -171,6 +173,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/team/CompactHistory.svelte` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
 | `web/src/lib/team/CompactProgress.svelte` | [Web Components](Source-Web-Components.md#compactprogresssvelte) |  |
 | `web/src/lib/team/Expander.svelte` | [Web Components](Source-Web-Components.md#expandersvelte) |  |
+| `web/src/lib/team/QueueSection.svelte` | [Web Components](Source-Web-Components.md#queuesectionsvelte) | [Slot scheduling](Slot-Scheduling.md#what-the-person-sees) |
 | `web/src/lib/team/TeamOutline.svelte` | [Web Components](Source-Web-Components.md#teamoutlinesvelte) |  |
 | `web/src/lib/team/TierControls.svelte` | [Web Components](Source-Web-Components.md#tiercontrolssvelte) |  |
 | `web/src/lib/team/history.ts` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
@@ -182,6 +185,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/transcript/DiffView.svelte` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
 | `web/src/lib/visible.ts` | [Web Components](Source-Web-Components.md#visiblets) |  |
 | `web/src/lib/transcript/DraftView.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
+| `web/src/lib/transcript/GuardCard.svelte` | [Web Components](Source-Web-Components.md#transcript-items) | [Team rules](Team-Rules.md#message-guard) |
 | `web/src/lib/transcript/InboundItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/NoticeItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/QuestionItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) | [Permissions and questions](Permissions-and-Questions.md) |
@@ -208,12 +212,14 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/find-filter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/find-keys.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/guard-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Team rules](Team-Rules.md#message-guard) |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
 | `web/test/approval-actions.test.ts` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/progress.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | |
+| `web/test/queue-section.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Slot scheduling](Slot-Scheduling.md#what-the-person-sees) |
 | `web/test/remote-section.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/remote-signin.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/restricted-device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -222,6 +228,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/settings-logic.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/setup.ts` | [Web Tests](Source-Web-Tests.md#vitestconfigts-and-setupts) |  |
 | `web/test/signin.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/store-slots.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web Store](Source-Web-Store.md) |
 | `web/test/store-v2.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/store.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/team-outline.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -291,6 +298,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/doctor.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/fake-backend.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/fixtures/**` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/guard.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Team rules](Team-Rules.md#message-guard) |
 | `test/http.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/launcher.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/live.e2e.ts` | [Claude Code: `test/live.e2e.ts](Live-Tests.md#claude-code-testlivee2ets) | [Source-Tests](Source-Tests.md) |
@@ -312,6 +320,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/storage-wiring.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/storage.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/unit.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/waiting.live.ts` | [Live tests](Live-Tests.md#claude-code-and-codex-testwaitinglivets) | [Source-Core-Conversation](Source-Core-Conversation.md#the-wait-tool-and-parking) |
+| `test/waiting.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Slot scheduling](Slot-Scheduling.md#parking) |
 | `test/workdir.ts` | [Work folders of live and browser runs](Source-Tests.md#work-folders-of-live-and-browser-runs-testworkdirts) | [Live tests](Live-Tests.md) |
 | `test/service-health.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md) |
 | `test/restart.test.ts` | [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart) | [Tests](Source-Tests.md) |

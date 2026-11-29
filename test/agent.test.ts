@@ -1090,6 +1090,40 @@ test('agent: the effort is said again only when it changed since the agent was l
   assert.doesNotMatch(text(2), /thinking effort/);
 });
 
+test('runtime on fake: the person\'s message moves a long shell call to the background (Session.yieldTool), with a notice; a refusal changes nothing', async (t) => {
+  const { host, items, wait, backend } = onFake();
+  host.settings = () => ({ ...defaultSettings(), permissionMode: 'default' });
+  host.askPermission = () => new Promise(() => {}); // the command stays running (waiting for its card)
+  const before = Agent.yieldShellAfterMs;
+  Agent.yieldShellAfterMs = 0;
+  t.after(() => void (Agent.yieldShellAfterMs = before));
+  const a = new Agent(info('bravo'), host, { owesReport: true, seed: 'Run the shell command `make all`' });
+  a.start();
+  await wait(() => items.some((i) => i.kind === 'tool' && i.name === 'Bash'));
+  const session = backend.sessions[0]! as unknown as { yieldTool?: (id: string) => Promise<boolean> };
+  const asked: string[] = [];
+  let answer: boolean | Error = new Error('not supported by this Claude Code');
+  session.yieldTool = async (id) => {
+    asked.push(id);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  a.personWrote();
+  await wait(() => asked.length === 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(items.filter((i) => i.kind === 'notice').length, 0, 'a refusal is no error and says nothing');
+  answer = true;
+  a.personWrote();
+  await wait(() => items.some((i) => i.kind === 'notice'));
+  assert.match((items.find((i) => i.kind === 'notice') as { text: string }).text, /^Moved the running command to the background so Bravo could read your message\.$/);
+  assert.equal(asked[1], asked[0], 'the running shell call, by its tool id');
+  Agent.yieldShellAfterMs = 60_000;
+  a.personWrote();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(asked.length, 2, 'a shell call younger than the threshold is left alone');
+  a.end('stopped');
+});
+
 test('agent: nothing goes in front of a command of its program; the effort note waits for the next message', async () => {
   const sched = new Scheduler(() => 1);
   const { host, processes } = fakeHost(sched);

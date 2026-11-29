@@ -34,8 +34,12 @@ The older `--tier-lead`, `--tier-opus`, `--tier-sonnet`, `--tier-haiku` variable
 - `tierSpec(settings, tier)`: the `TierSpec` for a tier id (`findTier` from `shared/protocol.ts`), or undefined.
 - `tierClass(settings, tier)`: `pal-<colour>` from the profile. If the profile is gone, 0.1.x ids fall back to fixed colours (lead amber, opus violet, sonnet blue, haiku teal); anything else, or a colour not in `PALETTE`, is `pal-slate`.
 - `profileById(settings, id)`: that profile, else the built-in Claude profile, else the first.
+- `tierLabel(tier)`: the level's own label, else its model's.
+- `chatTeam(settings, conv)`: the team a chat uses; `gone` when its team was removed (the stored copy of the levels, not changeable).
+- `stepMax(max, by, min)`: a level's limit after − or +, kept within `min` and `MAX_PER_TIER`.
+- `editTier(settings, profileId, tierId, edit)`: changes one level inside a copy of the settings, for `store.updateSettings`.
 
-Used by `TeamOutline` (rows and the archived list), `TierControls` and `Composer`. Tested in `web/test/tiers.test.ts`.
+Used by `TeamOutline` (rows and the archived list), `TierControls`, `QueueSection` and `Composer`. Tested in `web/test/tiers.test.ts`.
 
 ### Status dots
 

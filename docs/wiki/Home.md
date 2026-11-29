@@ -124,6 +124,9 @@ Masthead's agents can run commands and change files as you, so two pages cover h
 - A team can limit concurrent helpers and helper run time. There is no spend cap. Lowering a tier limit affects future starts. [Slot scheduling](Slot-Scheduling.md) · [Safety model](Safety-Model.md)
 - Keep-awake prevents idle sleep only. Closing the lid or choosing Sleep can still suspend the machine. [Keeping the computer awake](../guide/keeping-awake.md)
 - See the account notice for subscription considerations and the relevant terms. [Your account, API keys and the terms](../guide/accounts-and-terms.md)
+- **Codex has a `wait` and a sleep of its own.** Checked live with Codex 0.172.0: its own top-level `wait` tool (for exec cells) hides a team tool of the same name ("failed to parse function arguments: missing field cell_id"), which is why Masthead's wait tool is called `wait_for_news`. Codex also has an interruptible `clock.sleep` that ends early when new input arrives; Masthead does not see it, so an agent sleeping there shows as working, is not parked, and its run clock runs ([Codex backend](Source-Backend-Codex.md)).
+
+- Helpers waiting on a background command keep their working place. The parent gets a reminder at ten minutes, and the helper waits for the command by default. [Slot scheduling](Slot-Scheduling.md#parking) · [Team rules](Team-Rules.md#background-commands)
 
 ## How to read this wiki
 

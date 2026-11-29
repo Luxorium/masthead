@@ -31,11 +31,12 @@ This page explains the machine for someone reading the code for the first time. 
 | `children` | Number of live agents it started. |
 | `answer?: { from, reminded }` | It asked its parent or the lead with `send_message` and `wait: true`; `from` is the id of the agent it waits on, `reminded` whether that agent was reminded once already. Only sub-agents get this hold (`Asked` is ignored for the lead). |
 | `background` | Background commands its backend reports as running. |
-| `backgroundSince?` | Since when (awake time) a sub-agent has waited on background work **alone**; used for the 10-minute cap. |
+| `backgroundSince?` | Since when (awake time) a sub-agent has waited on background work **alone**; used for the parent's notice after 10 minutes (`BACKGROUND_TELL_MS`) and for the cap the person may set (`backgroundWaitMinutes`, row 22). |
 | `pause?: { until, personWoke, backgroundStopped }` | Paused at a usage limit until `until` (wall clock). `personWoke`: the person sent it a message during the pause. `backgroundStopped`: closing the process at the limit ended background commands (the resume note then says so). |
 | `approvals` | Approval cards open. Only matters while `running`: the run clock stops meanwhile. It does not keep an agent waiting. |
+| `waits?` | Calls of the wait tool (`wait_for_news`) in progress (0.3.0). Only while `running`, like `approvals`: the run clock stops meanwhile, and it does not keep an agent waiting. `WaitStarted` adds one (only while live), `WaitEnded` takes one off (the field is deleted at 0), and `TurnEnded` and `ProcessLost` delete it: a wait never outlives its turn. |
 
-`holding(s)` is true when anything except approvals holds: `children > 0`, an `answer`, `background > 0`, or a `pause`.
+`holding(s)` is true when anything except approvals and waits holds: `children > 0`, an `answer`, `background > 0`, or a `pause`.
 
 ### AgentState
 
@@ -46,7 +47,7 @@ This page explains the machine for someone reading the code for the first time. 
 | `holds` | As above. |
 | `owesReport` | It must send a report to its parent when it ends. Set at spawn, and on waking if the parent can receive one. |
 | `limitStreak` | Usage-limit pauses in a row; reset by a turn that gets through. More than `MAX_PAUSES` (3) gives up. |
-| `run: { ms, since? }` | Run clock for the current piece of work. It counts only time in `running` with no approval card open. `ranMs(s, now)` reads it. |
+| `run: { ms, since? }` | Run clock for the current piece of work; see [The run clock](#the-run-clock). `ranMs(s, now)` reads it. |
 | `liveSince?` | When it last became live (awake time); shown as "for 3m" in `list_agents`. |
 | `stoppedByPerson` | The person stopped it while it was working; other agents may not wake it. Saved with the conversation. |
 | `archived?` | A team compaction archived this finished helper: it is out of the team and nothing but `Unarchive` changes it. Saved (as `AgentInfo.archived`, the time it was archived); `st()` sets it when it builds a state for an agent whose `info.archived` is set. See [Compact team](Compact-Team.md). |
@@ -85,7 +86,8 @@ This page explains the machine for someone reading the code for the first time. 
 | `ChildEnded { reported }` | A child ended. | Only `reported: false`, from `settle()`. A reported end needs no event: the report is delivered as `Input` and the child count is read fresh. |
 | `Background { active }` | The backend's count of background commands. | No: `apply()` reads `hasBackgroundWork` fresh (as 0 or 1). |
 | `BackgroundIdle` | Background work ended and no turn followed within the grace time. | Yes: `backgroundIdle()`. |
-| `Tick { maxRunMs, backgroundCapMs }` | The 30-second timer. | Yes: `tick()`. |
+| `Tick { maxRunMs, backgroundCapMs }` | The 30-second timer. `backgroundCapMs` 0 (the default since 0.3.0) never ends an agent for waiting on background work. | Yes: `tick()`, with `backgroundCapMs` from the setting `backgroundWaitMinutes` (`backgroundCapMs()`). |
+| `WaitStarted` / `WaitEnded` | The agent called `wait_for_news`, or its wait ended (0.3.0). | Yes: `wait()` and `endWait()`. |
 | `Stop { by, why }` | Stop this agent. | Yes: `stopAgent()`, `stopTree()`, `stop()`, `shutdown()`. |
 | `ApprovalOpened` / `ApprovalClosed` | An approval card opened or closed. | Yes: `askPermission()`. |
 | `Woken { by, parentCanReceive }` | A message is about to wake it. | Yes: `message()` (`by: 'agent'`) and `userSend()` (`by: 'person'`). |
@@ -124,7 +126,7 @@ This page explains the machine for someone reading the code for the first time. 
 2. **The event's case** (see the table of rows below).
 3. **The epilogue**, run after every event:
    - `liveSince` is set to `now` when the agent becomes live (or is live without one) and cleared when it is not live;
-   - the run clock runs while `phase === 'running'` and no approval is open: `run.since` is set when it starts, and when it stops the elapsed time is added to `run.ms`;
+   - the run clock starts or stops by [its rule](#the-run-clock): `run.since` is set when it starts, and when it stops the elapsed time is added to `run.ms`;
    - `backgroundSince` is set (if unset) whenever the agent is `waiting` on background work alone, and cleared otherwise, however it got there (a turn ended, a child ended, a hold was released);
    - a change of `stoppedByPerson` emits `save`.
 
@@ -136,12 +138,22 @@ Three helpers inside `step()` hold the common outcomes:
 
 The usage-limit `pause(limit)` helper: the pause lasts until `resetsAt`, or 15 minutes (`DEFAULT_PAUSE_MS`) when no reset time is known or it is already past. A repeat while already paused, and not woken by the person, is the same window: no new notice, no count. A new window counts one more in `limitStreak` and adds "Paused at the usage limit until HH:MM; Masthead resumes it then."; the fourth window in a row gives up instead (returns false; a paused lead gets `resumeRuntime(null)` so what was held goes out). A pause sets phase `waiting` and emits `releaseSlot` and `pauseRuntime`.
 
+## The run clock
+
+This is the one place that states the rule; other pages link here. The run clock times one piece of work for the run-time limit (`maxRunMinutes`, row 21). At the end of every `step()`:
+
+```ts
+const clockOn = s.phase === 'running' && s.holds.approvals === 0 && !s.holds.waits;
+```
+
+So the clock runs only while the agent is in a turn (`running`), with no approval card open and not inside the wait tool (`wait_for_news`). Time between turns (`waiting` on helpers, an answer, background work or a usage-limit pause), on an approval card or in `wait_for_news` does not count. So the clock never runs for a parked agent ([Parking](Slot-Scheduling.md#parking)): it is either between turns (phase `waiting`) or inside `wait_for_news` (phase `running`, but `holds.waits` stops the clock). Waking a finished agent (row 26) resets the clock to 0. The clock uses awake time ([Clocks](#clocks)).
+
 ## Derived helpers
 
 - `live(s)`: `queued`, `running` or `waiting`.
 - `holding(s)`: as above.
 - `backgroundOnly(s)`: a sub-agent that is `waiting` with background work and no children, answer or pause.
-- `waitReason(s)`: the one reason to show, by priority: `paused` (a pause, in any phase) > `approval` (running with a card open) > `answer` > `children` > `background` (the last three only while `waiting`). It is not called anywhere in `server/`, `shared/` or `web/src` yet; the page gets `waitingFor` and `pausedUntil` from `show()` instead.
+- `waitReason(s)`: the one reason to show, by priority: `paused` (a pause, in any phase) > `approval` (running with a card open) > `wait` (running inside `wait_for_news`, 0.3.0) > `answer` > `children` > `background` (the last three only while `waiting`). It is not called anywhere in `server/`, `shared/` or `web/src` yet; the page gets `waitingFor` and `pausedUntil` from `show()` instead.
 - `statusOf(s)`: the `AgentStatus`.
 - `ranMs(s, now)`: `run.ms` plus the running stretch in progress.
 
@@ -173,10 +185,12 @@ The rows are those of `docs/plans/0.2.0/core.md` §3.3. `test/machine.test.ts` h
 | 19 | `BackgroundIdle` | background 0, then `released()` | as 17 | |
 | 20 | `Tick`, pause over | pause cleared; not in a turn: `queued`; in a turn: `running` | `resumeRuntime(note)`, and, when not in a turn, the notice "The usage limit has reset; resumed." | The note is "The usage limit has reset. Carry on from where you stopped." plus " Background commands you had running were stopped." when so; `null` in a turn. |
 | 21 | `Tick`, sub-agent, `ranMs > maxRunMs` | `ended(stopped, by: 'limit')` | `stopChildren(why)`, `dropHeld`, notice, `end`, `report` if owed else `childEndedQuietly` | why = "Stopped after N minutes: the run-time limit set by the person." Not checked while paused. |
-| 22 | `Tick`, background alone ≥ cap | `ended(done)` | notice, then as row 7 with text + "A background command was still running when Masthead closed this agent." | Cap is 10 minutes (`BACKGROUND_WAIT_MS` in the shell). |
+| 22 | `Tick`, background alone ≥ cap, cap > 0 | `ended(done)` | notice, then as row 7 with text + "A background command was still running when Masthead closed this agent." | The cap is the setting `backgroundWaitMinutes`; 0, the default since 0.3.0, means never (core.md and 0.2.x: a fixed 10 minutes). The parent is told after 10 minutes instead (`tellBackgroundLong()` in the shell). |
 | 23 | `Stop { by: 'person' }`, live sub-agent | `ended(stopped, by: 'person')`, `stoppedByPerson = true` | `stopChildren(why)`, `dropHeld`, `end`, notice, `report(stopped)` if owed else `childEndedQuietly`; `save` | A sub-agent that is not live is not touched (not marked). |
 | 24 | `Stop { by: 'agent' }` | `ended(stopped, by: 'agent')` | as 23 but `childEndedQuietly`, never a report, not marked | `Stop { by: 'restart' }` emits neither. The lead: pause cleared, `dropHeld`, `released()`. |
 | 25 | `ApprovalOpened` / `Closed` | `approvals ± 1`; the epilogue stops/starts the run clock | — | |
+| W1 | `WaitStarted`, live | `waits + 1`; phase stays `running`; the epilogue stops the run clock | — | Not in core.md (0.3.0, the wait tool `wait_for_news`). |
+| W2 | `WaitEnded` | `waits - 1` (deleted at 0); the epilogue starts the run clock again | — | Not in core.md. |
 | 26 | `Woken`, ended sub-agent | `queued`, `end` cleared, run clock reset to 0, `owesReport` if `parentCanReceive`; by the person: mark cleared | — | The guards (`stoppedByPerson`, tier off) are checked by the shell in `message()` and `userSend()`, not by the machine. |
 | A1 | `Archive`, ended helper | `archived = true`, `owesReport = false`; phase stays `ended` | `save` | Not in core.md (Compact team). Ignored for the lead and for an agent that is not `ended`. |
 | A2 | `Unarchive`, archived | `archived = false`; phase stays `ended` | `save` | Not in core.md. Waking it afterwards follows row 26. |
@@ -190,6 +204,7 @@ The rows are those of `docs/plans/0.2.0/core.md` §3.3. `test/machine.test.ts` h
   - `waiting` / `idle`: taken as the phase;
   - `done` / `failed` / `stopped`: the lead goes `waiting` or `idle` (it never ends); a sub-agent in `queued` keeps its state (second "runtime wins" rule); otherwise it becomes `ended` with that kind, holds and report debt cleared.
 - **`Archive` / `Unarchive` and the `archived` flag** (rows A1–A3, Compact team, 0.2.0): `test/machine.test.ts` "archive: only a finished helper is archived; nothing but Unarchive changes it; never the lead". The flow that sends them is in [Compact team](Compact-Team.md).
+- **`WaitStarted` / `WaitEnded` and `holds.waits`** (rows W1–W2, 0.3.0): the wait tool (`wait_for_news`). The agent stays `running`; only the run clock stops. `waitReason()` gains `wait`.
 - **Review fixes** (two tests named "fix: …"): the background cap starts when a child ends and background work is left as the only hold (done by the epilogue); a pause that ends during a turn the person started leaves the agent `running` with its run clock on.
 
 ## Diagram
@@ -207,7 +222,7 @@ stateDiagram-v2
   running --> ended: Stop / run-time limit / ProcessLost [sub-agent]
   waiting --> running: Status running (a turn starts) / no answer
   waiting --> queued: pause over, not in a turn
-  waiting --> ended: last hold released [sub-agent] / Stop / background cap / 4th pause
+  waiting --> ended: last hold released [sub-agent] / Stop / background cap (if set) / 4th pause
   waiting --> idle: last hold released [lead]
   idle --> running: Status running [lead]
   ended --> queued: Woken
@@ -247,7 +262,7 @@ And the lead never ends: every path that would end a sub-agent leaves the lead `
 
 ## Clocks
 
-The machine gets two times. `now` is the shell's awake-time clock (`active()`): it follows the wall clock but advances by at most 60 seconds per reading, and a 15-second unref'd timer reads it, so a sleep counts as at most one capped step. It is used for the run clock, `liveSince` and the background cap. `wall` is plain `Date.now()`, used for a usage limit's reset time. When the clock sees a gap over 60 seconds, a working conversation's lead gets the notice "This computer was asleep from HH:MM to HH:MM; work carried on afterwards." (`Conversation.wokeFromSleep()`). Tests pass their own `Clock`.
+The machine gets two times. `now` is the shell's awake-time clock (`active()`): it follows the wall clock but advances by at most 60 seconds per reading, and a 15-second unref'd timer reads it, so a sleep counts as at most one capped step. It is used for the run clock, `liveSince`, the parent's background notice and the background cap. `wall` is plain `Date.now()`, used for a usage limit's reset time. When the clock sees a gap over 60 seconds, a working conversation's lead gets the notice "This computer was asleep from HH:MM to HH:MM; work carried on afterwards." (`Conversation.wokeFromSleep()`). Tests pass their own `Clock`.
 
 ## Invariants the tests check
 

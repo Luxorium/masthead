@@ -2,7 +2,7 @@
 
 **Role:** the local listener, the server's front door on `127.0.0.1`. It serves the built page as static files, three small HTTP endpoints (`/api/health`, `/api/proof` and `/api/shutdown`), the picture routes (`/blob`), and the WebSocket at `/ws` that carries the [protocol](Browser-Server-Protocol.md). It applies the local-only security checks. Why each check exists is on [Security model](Security-Model.md#the-local-listener); this page says what the code does. Two of its functions, `attach()` and `serveStatic()`, are also used by the remote listener in [server/transport/remote.ts](Source-Transport-Remote.md).
 
-> Checked against the 0.2.0 source on branch `next`. Behaviour described here is read from the code, not run. Where a test in `test/http.test.ts` covers a point, its name is given; the tests were not run for this page.
+> Checked against the 0.2.0 source on branch `next`; the `/api/health` `agents` field (0.3.0) is read from the 0.3.0 source. Behaviour described here is read from the code, not run. Where a test in `test/http.test.ts` covers a point, its name is given; the tests were not run for this page.
 
 ## Constants
 
@@ -19,7 +19,7 @@
 
 ## Types
 
-- `ServedApp`: `Pick<App, 'connect' | 'disconnect' | 'handle' | 'workingCount'>`. Only what the transport needs from [App](Source-App.md), so tests can pass a stand-in.
+- `ServedApp`: `Pick<App, 'connect' | 'disconnect' | 'handle' | 'workingCount'>`, plus `agentPrograms` as an optional member (0.3.0, `Partial<Pick<App, 'agentPrograms'>>`). Only what the transport needs from [App](Source-App.md), so tests can pass a stand-in.
 - `ServeOptions`:
   - `port`: the port; 0 picks a free one (the tests use this).
   - `webDir`: the built page (`dist/web`).
@@ -64,7 +64,7 @@ flowchart TD
   H -- yes --> U{"URL parses?"}
   U -- no --> F400u[400 Bad request]
   U -- yes --> P{path}
-  P -- "/api/health" --> HE["200 JSON {name, version, pid, busy}"]
+  P -- "/api/health" --> HE["200 JSON {name, version, pid, busy, agents}"]
   P -- "/api/proof" --> PM{GET and good nonce?}
   PM -- "not GET" --> F405b[405]
   PM -- "bad nonce" --> F400[400]
@@ -78,7 +78,7 @@ flowchart TD
   M -- yes --> ST[serveStatic]
 ```
 
-- **`/api/health`** answers any method, with no secret. The body is `{name: 'masthead', version, pid, busy}`. `version` is `VERSION` from `shared/protocol.ts`; `busy` is `app.workingCount()`, the number of conversations with an agent working. Covered by "http: health is open and reports the number of busy conversations".
+- **`/api/health`** answers any method, with no secret. The body is `{name: 'masthead', version, pid, busy, agents}`. `version` is `VERSION` from `shared/protocol.ts`; `busy` is `app.workingCount()`, the number of conversations with an agent working. `agents` (0.3.0) is `{ open, parked }` from `app.agentPrograms()` (`server/app/app.ts` line 298): the agents that have a process, and how many of them wait without a working place. A stand-in app without `agentPrograms` gives no `agents` field (JSON drops `undefined`). `server/main.ts` (line 60) reads it for [masthead doctor](Source-Doctor.md). Covered by "http: health is open and reports the number of busy conversations".
 - **`/api/proof`** lets the launcher check that this server knows its secret before sending it the secret. It needs no secret. Only `GET` is allowed (`405` otherwise). The `nonce` query parameter must match `NONCE_FORMAT` (64 lowercase hex characters) or the reply is `400 Bad request`. Otherwise the reply is `{name: 'masthead', proof}`, where `proof` is `proofOf(secret, boundPort, nonce)` from [auth.ts](Source-Transport-Auth.md#proofofsecret-port-nonce). `boundPort` is the port actually listened on. Covered by "http: proof answers a nonce with the HMAC for this port, never with the secret".
 - **`/api/shutdown`** needs method `POST`, header `x-masthead: 1`, and header `x-masthead-key` equal to the secret (`secretOk()`). As the code comment says, a page on another site cannot send a custom header without a CORS preflight, and this server never grants one. Every failure gets the same `403 Forbidden`, so the reply does not say which check failed. On success it replies `{ok: true}` first, then calls `onShutdown` 50 ms later so the reply gets out. Covered by "http: shutdown needs POST, the custom header and the secret".
 - **There is no `/api/whoami` on this listener.** The device endpoints (`/api/remote/whoami`, `/api/remote/request`) exist only on the [remote listener](Source-Transport-Remote.md#the-remote-endpoints). On this listener such a path is not an API: a `GET` gets `index.html` from `serveStatic()` (read from the code, not run).

@@ -73,7 +73,7 @@ What detection found. Never holds credentials.
 | `resume` | A session can be resumed by id. |
 | `images` | Messages may carry images. |
 | `interrupt` | A running turn can be interrupted. |
-| `background` | Reports background commands. |
+| `background` | Reports background commands. When `false` (Codex), the description of the wait tool (`wait_for_news`) leaves out its background clause, and no background command wakes a wait ([Team tools and long calls](#team-tools-and-long-calls-030)). |
 | `permissions` | `'callback'` (asks per tool call), `'mode-only'` (only a permission mode) or `'none'`. |
 | `approvalsAlways` | "Always allow" rules can be offered. |
 | `questions` | The agent can ask the person a question. |
@@ -143,6 +143,13 @@ New in 0.3.0. Neutral types for "a group outside Masthead's own" (in practice a 
 
 One team tool, bound to the agent whose session it is given to: `run(input)` closes over that agent and returns the result text. `input` is a JSON Schema object (`JSONSchema = Record<string, unknown>`).
 
+### Team tools and long calls (0.3.0)
+
+- `TEAM_TOOL_TIMEOUT_MS` (`server/backends/types.ts` line 79) is 20 minutes: "How long one team tool call may block (the wait tool, `wait_for_news`, holds up to 900 s)." The longest wait is `WAIT_MAX_SECONDS` = 900 s (`server/core/wait.ts` line 7), and a call that blocks for the whole of it must be allowed longer than that. A backend that bounds tool calls gets at least this value, so a limit the person set for their own tools cannot cut a wait short. Only the Claude Code backend uses it, on its in-process MCP server ([Claude Code backend](Source-Backend-Claude.md)). Codex sets no timeout on its dynamic tools.
+- `Conversation.waitMax()` returns `WAIT_MAX_SECONDS` for every backend, so the `wait_for_news` maximum is the same on all of them.
+- The description of `wait_for_news` (`server/core/tools.ts` line 69) names background commands ("or one of your background commands ends") only when the backend's `caps.background` is not `false`.
+- `Session.yieldTool?` (see the `Session` table) has no capability flag of its own: the runtime checks that the method exists.
+
 ### `Content`, `TextPart`, `ImagePart` (lines 134-145)
 
 `Content` is a string or an array of `TextPart` (`{ type: 'text', text }`) and `ImagePart` (`{ type: 'image', mediaType, data }`, with `data` base64 **without** the `data:` prefix). Images only if `caps.images`.
@@ -158,6 +165,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `setPermissionMode?(mode)` | A new permission mode (`SessionSpec.permissionMode`) for a running session, from now on or from the next turn. May return a promise; a throw or rejection means it did not take, and the runtime relaunches the session before its next turn (as it does when the method is absent). Claude Code: the SDK's `setPermissionMode` (`inherit`, and `bypassPermissions` for a session not launched with it, throw "needs a relaunch"); Codex: sent with every later `turn/start` (`inherit` throws); fake: stored. |
 | `close(how)` | `'graceful'`: end the input and let the backend finish. `'now'`: end the process at once. |
 | `contextUsage?()` | `{ used, max }`. |
+| `yieldTool?(toolId)` | Optional (0.3.0). Moves one running foreground tool call (by the `id` of its `toolStarted`) to the background: it keeps running, the call returns at once and the turn goes on. Resolves `true` when it did; `false`, or a rejection, when it cannot. Claude Code only (`ClaudeSession.yieldTool()`, [Claude Code backend](Source-Backend-Claude.md#long-tool-calls-and-backgrounding-030)). `Agent.personWrote()` (`server/runtime/agent.ts` line 1011) is its only caller. |
 | `compact?()` | Only if `caps.compact`: compacts the session's memory between turns; resolves when done, rejects on failure. Not a turn: no `turnStarted`, `turnEnded` or text. It may be called right after `open()` (the runtime does, to tidy a finished agent): a backend still opening its session waits for it. Claude Code: the `/compact` command sent as input; Codex: `thread/compact/start` once its thread is open (also reopened, if its app-server ended meanwhile), and `turnCounted()` for the turn Codex runs for it; fake: a short pause and `compacted()`. See [Compact team](Compact-Team.md). |
 | `ended` | Settles once the backend process behind the session has fully stopped (after close or exit). |
 

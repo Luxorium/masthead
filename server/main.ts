@@ -64,10 +64,10 @@ async function portFor(cmd: string): Promise<number> {
 
 const url = (p: number) => `http://127.0.0.1:${p}`;
 
-async function health(p: number): Promise<{ version: string; pid: number } | null> {
+async function health(p: number): Promise<{ version: string; pid: number; agents?: { open: number; parked: number } } | null> {
   try {
     const res = await fetch(`${url(p)}/api/health`, { signal: AbortSignal.timeout(1500) });
-    const body = (await res.json()) as { name?: string; version: string; pid: number };
+    const body = (await res.json()) as { name?: string; version: string; pid: number; agents?: { open: number; parked: number } };
     return body.name === 'masthead' ? body : null;
   } catch {
     return null;
@@ -180,6 +180,7 @@ async function doctorCommand(p: number): Promise<void> {
     ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo(), agentProcesses: () => agentProcessesInfo() } : {}),
     logFile: { path: LOG_FILE, size: fileSize(LOG_FILE) },
     totalMemory: totalmem(),
+    agentPrograms: async () => (await health(p))?.agents ?? null,
     // The teams as saved (read only: doctor never rewrites the settings) and the programs they use,
     // detected the way the server does at start.
     teams: () => {
