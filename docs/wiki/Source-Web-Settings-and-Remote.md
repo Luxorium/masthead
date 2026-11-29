@@ -14,7 +14,8 @@ Sections, in order:
 4. **Agents on this computer** (`BackendsSection`).
 5. **Remote access** (`RemoteSection`), only when `store.remote` is set, which is only on this computer's own page.
 6. **Appearance:** "Same as this device", Light or Dark (`ui.setTheme`, kept in this browser).
-7. **About:** the Masthead version and the Claude Code version and path, or why it was not found.
+7. **Keyboard shortcuts:** one button, "Show keyboard shortcuts", which sets `find.shortcutsOpen` and opens the shortcut list ([ShortcutsDialog](Source-Web-Components.md#shortcutsdialogsvelte)). It is here because phones have no ? key; the "Use single-key shortcuts" switch is inside that list, kept per device as `masthead.singleKeys`. Outside the disabled fieldsets, so it works on every device.
+8. **About:** the Masthead version and the Claude Code version and path, or why it was not found.
 
 The server settings (the General choices except "Show team controls", Teams, Agents, Remote access) sit in `<fieldset>`s disabled when `store.mayAct` is false, so a device with a lesser role sees them but cannot change them. "Show team controls" and Appearance are kept in this browser only, so they work on every device. On a device, This device also shows "To do more, change what this device may do on the computer, in Settings → Remote access." Every server setting goes through `store.updateSettings()`, which sends only what changed.
 

@@ -11,6 +11,7 @@
   import RemoteSection from './remote/RemoteSection.svelte';
   import BackendsSection from './settings/BackendsSection.svelte';
   import ProfilesSection from './settings/ProfilesSection.svelte';
+  import { find } from './find/find.svelte.ts';
   import { askPrograms } from './settings/logic.ts';
   import { readBackends } from './settings/types.ts';
 
@@ -168,6 +169,12 @@
             <option value="dark">{T.settings.themeDark}</option>
           </select>
         </label>
+      </section>
+
+      <section class="group" aria-labelledby="set-keys">
+        <!-- The keyboard shortcut list, also for devices without a "?" key (web/src/lib/find). -->
+        <h2 id="set-keys">{T.find.shortcuts}</h2>
+        <button class="btn" onclick={() => (find.shortcutsOpen = true)}>{T.find.showShortcuts}</button>
       </section>
 
       <section class="group" aria-labelledby="set-about">

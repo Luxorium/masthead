@@ -141,8 +141,8 @@ Full requests come with the subscribed chat: in the `conversation` snapshot (`pe
 
 For messages the store itself does not use:
 
-- `listen(t, fn)` calls `fn` for every server message of type `t`, after the store has handled it. It returns the function that stops listening. Used for `backends` (end of "Checking…"), `remote_audit` and `error` in the settings pieces, and by `progress.svelte.ts` for `conversation`, `agent`, `item`, `draft` and `items` ([below](#progress-without-asking-progressts-progresssveltets)).
-- `request(msg)` sends any message; when offline it shows `T.errors.notConnected` and returns false. Used for `check_backends`, `reset_profile`, `delete_profile`, `remote_settings`, `device_decision`, `device_role`, `device_revoke`, `remote_audit`, `forget_me`, and the store's own `compact_answer`, `compact_cancel`, `restore_agent` and `archive_items`.
+- `listen(t, fn)` calls `fn` for every server message of type `t`, after the store has handled it. It returns the function that stops listening. Used for `backends` (end of "Checking…"), `remote_audit` and `error` in the settings pieces, by `progress.svelte.ts` for `conversation`, `agent`, `item`, `draft` and `items` ([below](#progress-without-asking-progressts-progresssveltets)), and by `find.svelte.ts` for `search_results` ([find.svelte.ts](Source-Web-Components.md#findsveltets)).
+- `request(msg)` sends any message; when offline it shows `T.errors.notConnected` and returns false. Used for `check_backends`, `reset_profile`, `delete_profile`, `remote_settings`, `device_decision`, `device_role`, `device_revoke`, `remote_audit`, `forget_me`, the store's own `compact_answer`, `compact_cancel`, `restore_agent` and `archive_items`, and `search` from `find.svelte.ts`.
 
 ## Receiving (`receive()`)
 

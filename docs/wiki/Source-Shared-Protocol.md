@@ -131,6 +131,7 @@ See [Team rules](Team-Rules.md).
 | `{t:'archive_items', convId, agentId, before?, limit?}` | Paged transcript of an archived agent, like `items`. |
 | `{t:'restore_agent', convId, agentId}` | Bring an archived helper back into the team. |
 | `{t:'auto_compact', convId, on: boolean}` | Automatic tidying on or off for this conversation (`meta.autoCompact`). Local and full devices only. |
+| `{t:'search', query, ref?}` | 0.3.0: search the text of saved chats (`server/app/search.ts`); answered with `search_results`. Any role that reads. |
 | `{t:'check_backends'}` | Look for the agent programs again; answered with `backends`. |
 | `{t:'remote_settings', enabled?, port?, allowOtherTailnets?, allowTagged?}` | Change the remote access settings. |
 | `{t:'device_decision', requestId, decision: 'allow' \| 'deny', role?}` | Answer a device's request to connect; `role` is `full`, `approve` or `read`. |
@@ -161,6 +162,7 @@ Every version 1 `ClientMsg` is also accepted.
 | `{t:'compact', convId, compact: CompactState \| null, history?: CompactRun[]}` | The compaction state of a conversation, on every change; `null` when none. Since 0.3.0 the server also sends `history` (`meta.compactHistory`, `[]` when none). |
 | `{t:'archived', convId, agents: AgentInfo[]}` | The conversation's archived agents, sent after each `compact`. |
 | `{t:'archive_items', convId, agentId, items, cursor?, more?}` | Answer to `archive_items`. |
+| `{t:'search_results', ref?, hits, partial}` | 0.3.0: answer to `search`, to the asking tab only. Each hit is `{convId, agentId, itemId, snippet}`, at most one per chat; `partial` means a cap stopped the search. An older page never asks. |
 | `{t:'backends', backends}` | The agent programs found on this computer (version 2 tabs; after `check_backends`). |
 | `{t:'remote', remote}` | Remote access state, to local tabs only (shape: `RemoteState` in `server/remote/access.ts`). |
 | `{t:'remote_audit', entries}` | The remote access log: `ts`, `event`, and optional `nodeId`, `nodeName`, `user`, `address`, `detail`. |
