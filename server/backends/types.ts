@@ -135,10 +135,15 @@ export interface Session {
   readonly ended: Promise<void>;
 }
 
-/** `context` is the current size (absolute); `output` is tokens added since the last update; `costUsd` is this session's total so far. */
+/**
+ * `context` is the current size (absolute); `output` is tokens added since the last update. `outputTotal`
+ * (instead of `output`) and `costUsd` are the session's running totals as the program counts them, which a
+ * resumed session goes on from: the runtime adds only their growth (runtime/meter.ts).
+ */
 export interface UsageUpdate {
   context?: number;
   output?: number;
+  outputTotal?: number;
   costUsd?: number;
 }
 

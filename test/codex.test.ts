@@ -304,18 +304,19 @@ test('codex: text, deltas, reasoning and the final answer', async () => {
   assert.equal(r.turns[0]!.text, 'thought');
 });
 
-test('codex: usage is context (absolute) and output added since the last update; contextUsage', async () => {
+test("codex: usage is context (absolute) and the thread's running output total (counted once by the runtime); contextUsage", async () => {
   const { r, s } = await session();
   s.send('a', 'Reply with exactly the word ONE');
   await done(r);
-  const u = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { context: number; output?: number });
+  const u = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { context: number; output?: number; outputTotal?: number });
   assert.equal(u[0]!.context, 1500);
-  assert.ok(u[0]!.output! > 0);
+  assert.ok(u[0]!.outputTotal! > 0);
+  assert.equal(u[0]!.output, undefined, 'no delta beside the total');
   assert.deepEqual(await s.contextUsage!(), { used: 1500, max: 272000 });
   s.send('b', 'Reply with exactly the word TWO');
   await done(r, 2);
-  const u2 = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { output?: number });
-  assert.ok((u2[1]!.output ?? 0) < 1000, 'a delta, not the running total');
+  const u2 = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { outputTotal?: number });
+  assert.ok(u2[1]!.outputTotal! > u[0]!.outputTotal!, 'the running total, as Codex reports it');
 });
 
 test('codex: rate limits per window, resetsAt kept in seconds; a usage-limit turn is apiError rate_limit', async () => {

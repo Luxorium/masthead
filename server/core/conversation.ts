@@ -24,6 +24,7 @@ import {
   type TierSpec,
 } from '../../shared/protocol.js';
 import { Agent, clip, type AgentHost, type TurnOutcome } from '../runtime/agent.js';
+import { costFact, storedMeter } from '../runtime/meter.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
 import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
@@ -281,7 +282,7 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) }));
+      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null), meter: storedMeter(a.meter) }));
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
     for (const id of stopped) {
@@ -436,7 +437,7 @@ export class Conversation implements AgentHost, TeamActions {
   toStored(): StoredConversation {
     return {
       meta: { ...this.meta, busy: undefined },
-      agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}) })),
+      agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}), ...(a.meterStored ? { meter: a.meterStored } : {}) })),
       stoppedByPerson: [...this.states].filter(([id, st]) => st.stoppedByPerson && this.agents.has(id)).map(([id]) => id),
       agentMessages: this.agentMessages,
     };
@@ -1449,7 +1450,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (a.live && since !== undefined) facts.push(`for ${duration(awake - since)}`);
       else if (a.info.endedAt) facts.push(`ended ${duration(now - a.info.endedAt)} ago`);
       if (a.info.usage.context > 0) facts.push(`${Math.round(a.info.usage.context / 1000)}k ctx`);
-      if (a.info.usage.costUsd > 0) facts.push(`$${a.info.usage.costUsd.toFixed(2)}`);
+      if (a.info.usage.costUsd > 0) facts.push(costFact(a.info.usage));
       facts.push(`${a.info.effort} effort`);
       if (by) facts.push(`started by ${by}`);
       return `- ${a.name}${you}: ${this.label(a.tier)}, ${facts.join(', ')}${task}`;

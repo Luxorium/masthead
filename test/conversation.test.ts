@@ -341,6 +341,12 @@ test('list_agents: activity, time, context and cost in one line', async () => {
   assert.match(charlie, /stopped, ended \d+s ago, low effort/);
   assert.doesNotMatch(charlie, /ctx|\$/, 'zero context and cost are left out');
   assert.match(conv.list(bravo), /- bravo \(you\)/);
+  // A cut-off turn's cost never came; a figure saved before 0.3.0 may be too high (few words: agents read it often).
+  bravo.info.usage.costPartial = true;
+  assert.match(conv.list(conv.lead), /- bravo: [^\n]*, ≥\$0\.12, low effort/);
+  bravo.info.usage.costPartial = undefined;
+  bravo.info.usage.costOld = true;
+  assert.match(conv.list(conv.lead), /- bravo: [^\n]*, \$0\.12 \(may be too high\), low effort/);
 });
 
 test('wait: a question to the parent is not a report; the answer resumes the asker', () => {

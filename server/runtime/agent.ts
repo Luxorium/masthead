@@ -1,4 +1,5 @@
 import { scratchEnv } from '../service/scratch.js';
+import { markOldCost, UsageMeter, type Meter } from './meter.js';
 import { randomUUID } from 'node:crypto';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -133,7 +134,8 @@ export class Agent {
   private closing = false;
   /** Settles when the current process has fully exited; a resume waits for it. */
   private exited: Promise<void> | null = null;
-  private costBefore = 0;
+  /** The running totals its program last reported, so a resumed session's are counted once (meter.ts). */
+  private meter: UsageMeter;
   private openTools = new Map<string, Item & { kind: 'tool' }>();
   private draft: Draft | null = null;
   private draftTimer: NodeJS.Timeout | null = null;
@@ -200,12 +202,19 @@ export class Agent {
   constructor(
     readonly info: AgentInfo,
     private host: AgentHost,
-    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null } = {},
+    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null; meter?: Meter | null } = {},
   ) {
     this.sessionId = opts.sessionId ?? null;
     this.owesReport = opts.owesReport ?? false;
     this.seed = opts.seed ?? null;
-    this.costBefore = info.usage.costUsd;
+    // meter: undefined for a new agent; null for one saved before 0.3.0 (its figures were summed per process).
+    this.meter = new UsageMeter(opts.meter === undefined ? {} : opts.meter, this.sessionId);
+    if (opts.meter === null) markOldCost(info.usage);
+  }
+
+  /** The program's running totals to store with the agent (meter.ts); undefined while it holds a pre-0.3.0 figure. */
+  get meterStored(): Meter | undefined {
+    return this.meter.stored;
   }
 
   get id(): string {
@@ -525,6 +534,7 @@ export class Agent {
 
   private onSessionStarted(id: string): void {
     this.freshRetried = false;
+    this.meter.sessionStarted(id);
     if (this.sessionId !== id) {
       this.sessionId = id;
       this.seed = null;
@@ -557,8 +567,9 @@ export class Agent {
 
   private onUsage(u: UsageUpdate): void {
     if (typeof u.output === 'number') this.info.usage.output += u.output;
+    if (typeof u.outputTotal === 'number') this.meter.apply(this.info.usage, 'output', u.outputTotal);
     if (typeof u.context === 'number') this.info.usage.context = u.context;
-    if (typeof u.costUsd === 'number') this.info.usage.costUsd = this.costBefore + u.costUsd;
+    if (typeof u.costUsd === 'number') this.meter.apply(this.info.usage, 'cost', u.costUsd);
     this.host.agentChanged(this);
   }
 
@@ -572,7 +583,6 @@ export class Agent {
     }
     this.session = null;
     this.afterTurn = [];
-    this.costBefore = this.info.usage.costUsd;
     this.setDraft(null, true);
     this.closeOpenTools();
     this.inTurn = false;
