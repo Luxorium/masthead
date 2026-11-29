@@ -92,14 +92,19 @@ things work differently after going back:
 - **Teams that use both programs** still run in 0.2.x, each level on its own program. But 0.2.x's
   team editor will not save such a team until every level uses one program, and it lists the team
   as one that cannot start while any of its programs is not ready.
-- **A helper (or main assistant) whose level you moved to another program** after it started is
-  continued on the level's new program in 0.2.x. That program does not have its memory, so it starts
-  afresh, or fails if its model does not exist there.
+- **An agent whose level you moved to another program** after it started is continued on the
+  level's new program in 0.2.x. That program does not have its memory, so it starts afresh. A main
+  assistant then works (0.2.x gives it the level's model); a helper fails, because it keeps a model
+  the new program does not have.
 - **Chats of a Codex team you removed** run on Claude Code again in 0.2.x.
 - 0.2.x forgets that you answered the question about connected services once it saves your
   settings, so back in 0.3.0 the question can show once more (only if a team still leaves them out on
   its second level).
 - **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
   chat, so answer it by typing. Answers you gave on cards show there as plain messages.
+
+Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there, and helpers run on
+the program they started on. An agent whose saved memory belongs to the other program starts afresh
+once.
 
 Making a backup first (above) is still the safest way back.

@@ -182,7 +182,7 @@
     {/if}
     {#if store.rateLimit}
       <div class="banner" class:bad={store.rateLimit.status === 'rejected'}>
-        {(store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear)(planName(store.rateLimit.backend, store.backends.find((b) => b.id === store.rateLimit?.backend)?.label as string | undefined))}
+        {(store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear)(planName(store.rateLimit, (id) => store.backends.find((b) => b.id === id)?.label as string | undefined))}
         {#if store.rateLimit.resetsAt}{T.banner.resets(new Date(store.rateLimit.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}{/if}
         <button class="btn ghost" onclick={() => store.dismissLimit()}>{T.banner.dismiss}</button>
       </div>

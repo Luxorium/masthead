@@ -56,13 +56,13 @@ sequenceDiagram
 
 **Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`, and from 0.3.0 `agentGroups` when agents run in systemd scopes), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
 
-**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: both are optional, so version 1 and 2 pages that do not know them ignore them, and the server fills them for data saved before 0.3.0.
+**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: all three are optional, so version 1 and 2 pages that do not know them ignore them. The server fills the two `backend` fields for data saved before 0.3.0; `leanNoticeDone` is never filled (missing means not answered).
 
 | Field | Meaning | Filled for older data |
 |---|---|---|
 | `AgentInfo.backend?` (in `agent`, `conversation`, `archived`) | The agent's program, a backend id such as `claude-code` or `codex`, fixed when it was created | `Conversation.restore()` sets it on load (`programOfTier()`). |
 | `RateLimitNotice.backend?` (in `rate_limit`, `state.usage`) | The program that sent the notice; the runtime sets it from the agent's session | `loadUsage()` sets it from the window id for notices saved before 0.3.0. |
-| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice | Missing means not answered yet. |
+| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice, or the settings were made by 0.3.0 on a new install (`loadSettings()` with no file) | Not filled: missing means not answered yet. |
 
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 

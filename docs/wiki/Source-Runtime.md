@@ -31,7 +31,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `processesEnded?(agent)` | Optional, 0.3.0. The agent ended: what its programs left running goes too. | `host.agentProcessesEnded(convId, agentId)`: `App` → `AgentScopes.agentEnded()`. |
 | `storeImage?(agent, data, mediaType)` | Optional. Stores an image from a tool result; returns `{ ref }` or `{ error }`. | Stores it as a blob of the conversation, or `{ error: 'images are not stored here' }` when the app has no store. |
 | `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with `backendProblem()`'s reason, or a neutral not-found error (tests use `query`). | `host.backend(agent.tier, backendId(agent))`: the agent's own program (`info.backend`, fixed when it was created; since 0.3.0), else its tier's `backend`; the registry returns undefined for one that is not available. |
-| `backendProblem?(agent)` | Optional (0.3.0). Why this agent's program cannot be used now, as a sentence, for the failure it is given (`noBackend()`). | `host.backendProblem(backendId(agent))`: the registry's `unavailableReason()`, e.g. "Codex is not signed in. Run `codex login`." |
+| `backendProblem?(agent)` | Optional (0.3.0). Why this agent's program cannot be used now, as a sentence, for the failure it is given (`noBackend()`). | `Conversation.backendProblem(agent)`: "<Program> is not available on this computer.", without the registry's install or sign-in steps, since the failure also reaches the parent's report. |
 | `query?` | Optional test seam: a stand-in for the Agent SDK's `query()`. Only tests set it. | Not set. |
 
 ### `UsageLimit` (line 73)
