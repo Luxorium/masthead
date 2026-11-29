@@ -34,7 +34,7 @@ The per-file counts below come from those runs and add up to the totals. Other w
 - It makes one folder per run, `mh-XXXXXX` in the system temporary folder (short, so Unix socket paths under it fit macOS's 104-byte limit), and gives the child `TMPDIR`, `TEMP` and `TMP` pointing at it. Every `os.tmpdir()`/`mkdtemp` folder a test makes lands inside it.
 - `node scripts/run-tests.mjs` runs `node --import tsx --test test/*.test.ts` (Node expands the glob, no shell); with arguments, those test files instead; `node scripts/run-tests.mjs -- <command> [args]` runs any command (how `test:web` runs Vitest; on Windows non-node commands go through a shell for npm's `.cmd` shims). Nothing after `--`: exit 2.
 - It removes the folder when the child exits, passes or fails, and after SIGINT, SIGTERM or SIGHUP (SIGTERM and SIGHUP are passed on to the child; exit 130 after a signal), with retries for Windows file locks. A failed removal is only printed. `MASTHEAD_KEEP_TMP=1` keeps the folder and prints its path.
-- `test/backend-conformance.ts` also removes the session folders it makes (`masthead-conf-…`) when the test file ends, so live conformance runs outside the runner clean up too.
+- `test/backend-conformance.ts` also removes the session folders it makes (`masthead-conf-…`) when the test file ends (an `after` hook), so live conformance runs outside the runner clean up too. It removes them on process `exit` as well: `test/codex-app.live.ts`, a plain script that borrows `spec()` for its two sandbox-check sessions, ends with `process.exit()`, which skips `after` hooks and used to leave those two folders behind.
 
 ### Work folders of live and browser runs (`test/workdir.ts`)
 
