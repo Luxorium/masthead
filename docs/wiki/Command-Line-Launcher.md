@@ -1,6 +1,6 @@
 # Command-line launcher
 
-`masthead` is the command you run. It is the compiled [server/main.ts](Source-Main.md) (`dist/server/main.js`), with its argument parsing in [server/cli.ts](Source-Cli.md). `scripts/install.sh` installs a small shell script, `~/.local/bin/masthead`, that runs that file with the Node it found; a global npm install puts the same file on `PATH`. The same file is the **launcher** (it starts a server if needed and opens the browser), the **server** itself (`masthead serve`), the **service installer** (`masthead service`) and the **set-up check** (`masthead doctor`). Folders differ per platform ([server/paths.ts](Source-Paths.md)); what differs between Linux, macOS and Windows is summed up on [Platforms](Platforms.md).
+`masthead` is the command you run. It is the compiled [server/main.ts](Source-Main.md) (`dist/server/main.js`), with its argument parsing in [server/cli.ts](Source-Cli.md). `scripts/install.sh` installs a small shell script, `~/.local/bin/masthead`, that runs that file with the Node it found; a global npm install puts the same file on `PATH`. The same file is the **launcher** (it starts a server if needed and opens the requested interface), the **server** itself (`masthead serve`), the **service installer** (`masthead service`) and the **set-up check** (`masthead doctor`). Folders differ per platform ([server/paths.ts](Source-Paths.md)); what differs between Linux, macOS and Windows is summed up on [Platforms](Platforms.md).
 
 > Checked against the 0.2.0 source on branch `next` (2026-11-27); commands following the installed service's port (`commandPort()`) are part of 0.2.0. The behaviour described here is read from the code, not verified by running. The macOS and Windows paths are not verified on those systems. The doctor rows and `uninstall` note for 0.3.0-beta.1 (branch `work/agent-scopes`, 2026-11-28) were read from the code, not run.
 
@@ -8,7 +8,8 @@
 
 | Command | What it does | Exit code |
 |---|---|---|
-| `masthead` (same as `masthead open`) | Checks that the web page has been built, starts a server if none answers on the port, checks that the server proves it knows this data folder's secret, prints the address and opens the browser signed in (through a private sign-in file, see below). | 0; 1 if the page is not built, the server did not start, the secret cannot be read, or the server on the port did not prove it knows the secret |
+| `masthead` in a terminal, or `masthead chat` | Starts the server if needed, verifies its proof, and opens a keyboard-operated chat in the current folder. | 0 on exit, 1 on connection failure, 2 for explicit chat outside a terminal |
+| `masthead open` | Checks that the web page has been built, starts a server if none answers on the port, checks that the server proves it knows this data folder's secret, prints the address and opens the browser signed in (through a private sign-in file, see below). | 0; 1 if the page is not built, the server did not start, the secret cannot be read, or the server on the port did not prove it knows the secret |
 | `masthead serve` | Runs the server in this terminal until Ctrl+C. | 1 if the port is taken or it cannot start |
 | `masthead status` | Says whether a Masthead server answers on the port: `Masthead <version> is running at http://127.0.0.1:<port> (pid <pid>)` or `Masthead is not running.` | 0 running, 3 not running |
 | `masthead stop` | Stops the server on the port and checks that it stopped. Working agents are stopped too. | 0 (also when nothing was running); 1 if it is still running, did not prove it knows the secret, refused the secret, or there is no local secret file |
@@ -22,10 +23,12 @@
 | `masthead help`, `--help`, `-h` | Prints the usage. `--help` or `-h` anywhere wins over the command word. | 0 |
 | anything else | Prints the usage. | 2 |
 
+Bare Masthead also opens the browser when launched without a terminal, including older desktop shortcuts.
+
 Options can come before or after the command word.
 
 - **`--port N`**, **`--port=N`**, or the **`MASTHEAD_PORT`** variable, in that order (`requestedPort()` in `server/cli.ts`). The value must be digits only and from 1024 to 65535, and `--port` must be followed by a value that does not start with `-`. Otherwise the command prints the reason and exits 2, for every command. An empty `MASTHEAD_PORT` is ignored.
-- **When no port is asked for**, `open`, `status`, `stop`, `service` and `doctor` use the installed background service's port if a service is installed and reports one, so `masthead stop` finds a service installed with `--port 7727`; otherwise, or if the service manager cannot be asked, 7717 (`commandPort()` in `server/cli.ts`, `portFor()` in `server/main.ts`). `serve`, `remote`, `version` and `help` always use the asked-for port or 7717 (`parsePort()`).
+- **When no port is asked for**, `chat`, `open`, `status`, `stop`, `service` and `doctor` use the installed background service's port if a service is installed and reports one, so `masthead stop` finds a service installed with `--port 7727`; otherwise, or if the service manager cannot be asked, 7717 (`commandPort()` in `server/cli.ts`, `portFor()` in `server/main.ts`). `serve`, `remote`, `version` and `help` always use the asked-for port or 7717 (`parsePort()`).
 - **`--force`**: with `service install`, install even though agents are working (installing restarts Masthead, which stops them).
 - **`--json`**: with `doctor`, print the checks as a JSON array of `{ name, ok, warn?, detail, fix? }`.
 - **`--no-browser`**: with `open`, start the server and print the address but do not open a browser. When stdout is a terminal it also prints the sign-in address, key included, to paste into a browser by hand.
@@ -170,3 +173,10 @@ Exit 0 when no check failed (warnings allowed), else 1. `--json` prints the same
 ## Related pages
 
 [server/main.ts](Source-Main.md) · [server/cli.ts](Source-Cli.md) · [server/paths.ts](Source-Paths.md) · [server/doctor.ts](Source-Doctor.md) · [server/service](Source-Service.md) · [Platforms](Platforms.md) · [Remote access](Remote-Access.md) · [server/transport/http.ts](Source-Http.md) · [Security model](Security-Model.md) · [Configuration and settings](Configuration-and-Settings.md) · [Installing](Source-Install-Scripts.md)
+
+## Terminal connection
+
+After the local server proves it knows the key for the selected data folder and port, the launcher opens
+`/ws` on IPv4 loopback. It offers the same origin and Masthead subprotocol as the local browser.
+`server/terminal/connection.ts` buffers messages received before the client subscribes. Terminal exit
+closes this connection, leaving the service and its conversations available to other clients.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0-beta.2
+
+- Run `masthead` in a project folder to chat from the terminal. It connects to the same local service
+  as the browser, so conversations, agent activity and requests are shared between both interfaces.
+- Use `masthead open` or the desktop launcher for the redesigned web workspace. A new chat opens
+  on its composer, with history and team activity available alongside the conversation.
+- The terminal works with a keyboard on a text console or over an interactive SSH session.
+  Use `/help` to see its commands. On Windows PowerShell, use `masthead.cmd`.
+
 ## 0.3.0-beta.1
 
 A pre-release that includes the changes from 0.2.1-beta.1. The latest stable release is 0.2.0.

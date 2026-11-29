@@ -5,7 +5,7 @@
     "Install globally with --os=none --cpu=none (npm ignores --omit=optional for a global install): the Agent SDK's optional platform packages hold a private Claude Code binary that Masthead never uses (it always runs the person's own claude)."
   ],
   "name": "@luxorium/masthead",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0-beta.2",
   "description": "Run local teams of agents with the Claude Code and Codex programs installed on your computer.",
   "license": "MIT",
   "homepage": "https://github.com/Luxorium/masthead#readme",

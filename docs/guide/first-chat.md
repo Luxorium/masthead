@@ -2,7 +2,7 @@
 
 [Back to the guide](README.md)
 
-1. Run `masthead` (or use its entry in your app launcher). Your browser opens on Masthead.
+1. Run `masthead open` (or use its entry in your app launcher). Your browser opens on Masthead.
 2. A new chat shows **What are we working on?** If you are in another chat, choose **New chat** at
    the top of the chat list.
 3. Under the message box, press **Folder** and choose the folder to work in.

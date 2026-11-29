@@ -1,9 +1,9 @@
 # Masthead wiki
 
-This wiki describes 0.3.0-beta.1. The [release overview](../plans/0.3.0/README.md) links to the design notes.
+This wiki describes 0.3.0-beta.2. The [release overview](../plans/0.3.0/README.md) links to the design notes.
 For 0.2.0, see the [stable wiki](https://github.com/Luxorium/masthead/tree/v0.2.0/docs/wiki).
 
-Masthead is a local web app that runs a team of AI agents for you. It runs on your own computer (Linux, macOS 13 or newer, Windows 10 1809 or newer and 11; see [Platforms](Platforms.md)), serves a page at `http://127.0.0.1:7717` (`DEFAULT_PORT` in `server/paths.ts`) and drives the **agent programs already installed and signed in there**. Masthead never asks for, stores or handles a login: every agent uses whatever sign-in its program already has.
+Masthead runs a team of AI agents for you through a local browser or terminal client. It runs on your own computer (Linux, macOS 13 or newer, Windows 10 1809 or newer and 11; see [Platforms](Platforms.md)), serves a page at `http://127.0.0.1:7717` (`DEFAULT_PORT` in `server/paths.ts`) and drives the **agent programs already installed and signed in there**. Masthead never asks for, stores or handles a login: every agent uses whatever sign-in its program already has.
 
 The agent programs are called **backends** (`server/backends/registry.ts`, see [Backend interface](Backend-Interface.md)):
 
@@ -71,6 +71,7 @@ flowchart LR
   DISK[("config folder<br/>data folder")]
 
   LOCAL <-- "JSON over WebSocket" --> HTTP
+  TTY["Terminal chat"] <-- "JSON over WebSocket" --> HTTP
   PHONE --> TS --> REM
   REM -- "whois / device check" --> REMOTE
   REM --> HTTP

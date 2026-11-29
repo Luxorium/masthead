@@ -51,11 +51,9 @@ skipped.
 
 ### The browser did not open, or opened without signing in
 
-The page says "Open Masthead with the `masthead` command (`masthead.cmd` in Windows PowerShell) or
-its launcher entry to sign this browser in", or "Masthead did not accept this browser's key. Open it
-with the `masthead` command (`masthead.cmd` in Windows PowerShell) to sign in again".
+If the browser asks you to sign in or says its key was refused:
 
-1. Run `masthead` again.
+1. Run `masthead open` (in Windows PowerShell, `masthead.cmd open`).
 2. Still not signed in? Run `masthead --no-browser` in a terminal. It prints a **sign-in address**.
 3. Copy that address into your browser. Keep it private: anyone with it can use your Masthead.
 
@@ -66,7 +64,7 @@ sign-in file Masthead hands them.
 
 Another program, or another copy of Masthead, uses the port.
 
-1. Run `masthead status`. If Masthead is already running, just run `masthead` to open it.
+1. Run `masthead status`. If Masthead is already running, run `masthead open` to open the browser.
 2. If another program uses the port, stop it, or use another port: `masthead --port 7790`
    (use the same `--port` with `masthead status` and `masthead stop`). If you installed the service
    with `masthead service install --port 7790`, the other commands use its port by themselves.

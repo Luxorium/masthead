@@ -69,17 +69,17 @@ Edge cases:
 
 ## commandPort(cmd, args, env, installed)
 
-The port a command works on. An explicit `--port` or `MASTHEAD_PORT` (`requestedPort`) wins. Otherwise, for `open`, `status`, `stop`, `service` and `doctor` (`PORT_COMMANDS`), it asks `installed()` and uses the installed background service's port when there is one, so `masthead stop` finds a service installed with `--port 7727`. Any other command, no service, or `installed()` throwing gives `DEFAULT_PORT`. `main.ts` passes `serviceFor(process.platform)?.status()`. A bad `--port` still throws `UsageError`.
+The port a command works on. An explicit `--port` or `MASTHEAD_PORT` (`requestedPort`) wins. Otherwise, for `chat`, `open`, `status`, `stop`, `service` and `doctor` (`PORT_COMMANDS`), it asks `installed()` and uses the installed background service's port when there is one, so `masthead stop` finds a service installed with `--port 7727`. Any other command, no service, or `installed()` throwing gives `DEFAULT_PORT`. `main.ts` passes `serviceFor(process.platform)?.status()`. A bad `--port` still throws `UsageError`.
 
 ## parseCommand(args)
 
-The command is the first argument that does not start with `-` and is not the value right after `--port`. When there is none, the command is `open`.
+The command is the first argument that does not start with `-` and is not the value right after `--port`. When there is none, the command is `chat` if both standard input and output are terminals. With `--no-browser` or without a terminal, the command is `open`.
 
 | Arguments | Command |
 |---|---|
-| (none) | `open` |
+| (none) | `chat` in a terminal, otherwise `open` |
 | `--no-browser` | `open` |
-| `--port 7720` | `open` (7720 is the port, not a command) |
+| `--port 7720` | Same as no command, using port 7720 |
 | `serve --port 7720` or `--port 7720 serve` | `serve` |
 | `--port=7720 stop` | `stop` (`--port=7720` is one argument, so `stop` is not taken as its value) |
 | `frobnicate` | `frobnicate`, which `main.ts` answers with the usage text and exit 2 |

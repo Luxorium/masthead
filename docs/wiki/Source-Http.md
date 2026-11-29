@@ -43,7 +43,7 @@ Reads the `Sec-WebSocket-Protocol` header, splits it on commas and trims each en
 
 ## serve(app, opts): Promise\<Server\>
 
-The doc comment sums up the design. The server listens on `127.0.0.1` only. Because it can run commands as the person, it also refuses what a web page elsewhere could trick a browser into sending. The Host header must name this server (this defeats DNS rebinding). A socket must be opened by Masthead's own page (Origin). The socket, uploads and shutdown need the local secret, which other users on the machine cannot read. The page itself holds no secret and is served to anyone who passes the Host check. `masthead` opens the page with `#key=<secret>`; the fragment is never sent to the server.
+The doc comment sums up the design. The server listens on `127.0.0.1` only. Because it can run commands as the person, it also refuses what a web page elsewhere could trick a browser into sending. The Host header must name this server (this defeats DNS rebinding). A socket must be opened by Masthead's own page (Origin). The socket, uploads and shutdown need the local secret, which other users on the machine cannot read. The page itself holds no secret and is served to anyone who passes the Host check. `masthead open` opens the page with `#key=<secret>`; the fragment is never sent to the server.
 
 `serve()` creates one `BlobTokens` (from `server/transport/blobs.ts`) for this listener. Each socket gets a token from it in `attach()`, and the `/blob` GET route checks tokens against it.
 

@@ -15,7 +15,7 @@ implementation cost. The beta numbers are proposals. [Claude Code workflows](htt
 [Claude help](https://support.claude.com/en/) ·
 [ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)
 
-## OpenCode for beta 2
+## OpenCode backend candidate
 
 The separate backend candidate is OpenCode via its installed CLI's `opencode acp` interface.
 A Linux prototype opened an ACP session, streamed a turn and handled a permission request.

@@ -1,6 +1,6 @@
 # server/main.ts
 
-**Role:** the program's entry point and the `masthead` command. It is the `bin` in `package.json`, compiled to `dist/server/main.js`, and starts with a `#!/usr/bin/env node` line. The `~/.local/bin/masthead` script, the systemd unit written by `scripts/install.sh`, and the services written by `masthead service install` (systemd, launchd or Task Scheduler; see [server/service](Source-Service.md)) all run this file. The same file is the **launcher** (start a server if needed, open the browser, report status, stop), the **server** (`masthead serve`), the service installer (`masthead service`), the set-up check (`masthead doctor`, see [server/doctor.ts](Source-Doctor.md)) and `masthead remote off`. The parsing it relies on is in [server/cli.ts](Source-Cli.md). How to use the command is on [Command-line launcher](Command-Line-Launcher.md); this page walks through the code.
+**Role:** the program's entry point and the `masthead` command. It is the `bin` in `package.json`, compiled to `dist/server/main.js`, and starts with a `#!/usr/bin/env node` line. The `~/.local/bin/masthead` script, the systemd unit written by `scripts/install.sh`, and the services written by `masthead service install` (systemd, launchd or Task Scheduler; see [server/service](Source-Service.md)) all run this file. The same file is the **launcher** (start a server if needed, open terminal chat or the browser, report status, stop), the **server** (`masthead serve`), the service installer (`masthead service`), the set-up check (`masthead doctor`, see [server/doctor.ts](Source-Doctor.md)) and `masthead remote off`. The parsing it relies on is in [server/cli.ts](Source-Cli.md). How to use the command is on [Command-line launcher](Command-Line-Launcher.md); this page walks through the code.
 
 > Checked against the 0.2.0 source on branch `next` (2026-11-27). The behaviour described here is read from the code, not verified by running.
 >
@@ -82,7 +82,7 @@ Returns `loadSecret()` ([server/transport/auth.ts](Source-Transport-Auth.md)): t
 6. Starts remote access without waiting: `startRemote(app, remote, { webDir, blobs, convExists })` opens the private remote listener when remote access is on. A missing Tailscale is not an error; any other failure prints `Masthead: remote access did not start: <message>` and the server keeps running.
 7. Only after the server listens does it install handlers that call `shutdown()` for `SIGINT`, `SIGTERM` and `SIGHUP`, plus `SIGBREAK` on Windows (the code comment: Windows never sends SIGTERM; closing the console window gives SIGHUP, Ctrl+Break gives SIGBREAK). It also installs and an `unhandledRejection` handler that logs `Masthead: unhandled rejection: <stack>` and keeps the server running for the agents that are working. Errors during start-up (steps 1–5) still end the process. Uncaught exceptions keep Node's default, which exits (an installed service restarts it: systemd `Restart=on-failure`, launchd `KeepAlive` on a failed exit, Task Scheduler `RestartOnFailure`), because after one the state cannot be trusted. (Read from the code; not verified by running.)
 8. Prints `Masthead <version> is running at http://127.0.0.1:<p>`, then how to sign a browser in:
-   - normal: ``Open it with `masthead` to sign the browser in.`` (`masthead.cmd` on Windows, through `mastheadCommand()`; with `--port <p>` added when the port is not 7717);
+   - normal: ``Open it with `masthead open` to sign the browser in.`` (`masthead.cmd` on Windows, through `mastheadCommand()`; with `--port <p>` added when the port is not 7717);
    - development: `Development page (Vite, MASTHEAD_PORT=<p> MASTHEAD_DEV_WEB_PORT=<dev port> npm run dev:web):` and on the next line `http://localhost:<dev port>/#key=<secret>` (`signInUrl()`). So it names the command that starts a Vite page forwarding to this server. This prints the secret to the terminal (or the service's log, if run as a service with `MASTHEAD_DEV=1`). Since 0.3.0 it is written with `process.stdout.write`, not `console.log`, so it never reaches `masthead.log`.
 
 `POST /api/shutdown` reaches the same `shutdown()` through `onShutdown`.
@@ -104,6 +104,7 @@ Reads the command with `parseCommand()` and the port with `portFor(cmd)`, then:
 | Command | What happens | Exit |
 |---|---|---|
 | `serve` | `runServer()`. The process stays up. | 1 on a start error |
+| `chat` | Checks for an interactive terminal, starts or locates the service, verifies its proof and attaches the local terminal client. | 0 on normal exit, 1 on connection failure, 2 without a terminal |
 | `open` | See [Control flow of open](#control-flow-of-open). | 0, or 1 |
 | `status` | `health(p)`. Prints `Masthead <version> is running at <url> (pid <pid>)` or `Masthead is not running.` | 0 running, 3 not |
 | `stop` | See [Control flow of stop](#control-flow-of-stop). | 0, or 1 |
@@ -111,7 +112,7 @@ Reads the command with `parseCommand()` and the port with `portFor(cmd)`, then:
 | `doctor` | `doctorCommand(p)`. See [doctorCommand](#doctorcommandp). | 0 all ok (warnings too), 1 otherwise |
 | `remote off` | `removeRemoteServe()`, printing its lines, or `Masthead has no Tailscale entry to turn off.` Any other word after `remote` prints `Usage: masthead remote off   (switch remote access on in Settings → Remote access)`. Switching remote access on is done in the page. | 0; 2 for a wrong sub-command |
 | `version`, `--version` | Prints `VERSION`. | 0 |
-| anything else | Prints the usage text to stdout. It lists `masthead`, `serve`, `status`, `stop`, `service install\|uninstall\|status`, `doctor` (with `--json`), `remote off`, `--port N` ("use a port other than the installed service's or 7717 (or set MASTHEAD_PORT)") and `--no-browser`; it does not list `--force`. | 0 for `help` and `--help`; 2 otherwise |
+| anything else | Prints the usage text to stdout. It lists `masthead`, `chat`, `open`, `serve`, `status`, `stop`, `service install\|uninstall\|status`, `doctor` (with `--json`), `remote off`, `--port N` ("use a port other than the installed service's or 7717 (or set MASTHEAD_PORT)") and `--no-browser`; it does not list `--force`. | 0 for `help` and `--help`; 2 otherwise |
 
 The `--version` case in the switch cannot be reached in practice: `parseCommand()` skips words that start with `-`, and the bottom of the file catches `--version` first.
 

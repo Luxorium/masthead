@@ -1,6 +1,6 @@
 # Masthead
 
-Masthead is an app on your own computer that runs a team of AI helpers for you, in your web browser.
+Masthead is an app on your own computer that runs a team of AI helpers for you in your terminal or web browser.
 You talk to one main assistant. When the work calls for it, the assistant brings in helpers using
 the Claude Code or Codex you have already installed and signed in to.
 
@@ -38,7 +38,7 @@ select the version you want.
    (or `winget install Anthropic.ClaudeCode`).
 3. Sign in: run `claude` once and follow the steps, then close it.
 4. Follow the [PowerShell install steps](docs/guide/installing.md#download-and-install-on-windows).
-5. Run `masthead.cmd`. Your browser opens on Masthead. (In PowerShell use `masthead.cmd`: stock
+5. Run `masthead.cmd open` for the browser. In beta.2, run `masthead.cmd` for terminal chat. (In PowerShell use `masthead.cmd`: stock
    PowerShell refuses `masthead.ps1` because running scripts is disabled. Command Prompt takes plain
    `masthead`.)
 6. Optional: run `masthead.cmd service install` so Masthead starts when you log in.
@@ -50,7 +50,7 @@ select the version you want.
    (other ways: [Claude Code setup](https://code.claude.com/docs/en/setup)).
 3. Sign in: run `claude` once in Terminal and follow the steps, then close it.
 4. Follow the [macOS install steps](docs/guide/installing.md#download-and-install-on-macos).
-5. Run `masthead`. Your browser opens on Masthead.
+5. Run `masthead open` for the browser. In beta.2, run `masthead` for terminal chat.
 6. Optional: run `masthead service install` so Masthead starts when you log in.
 
 ### Linux
@@ -59,19 +59,25 @@ select the version you want.
 2. Install Claude Code ([setup](https://code.claude.com/docs/en/setup)).
 3. Sign in: run `claude` once in a terminal and follow the steps, then close it.
 4. Follow the [Linux install steps](docs/guide/installing.md#download-and-install-on-linux).
-5. Run `masthead`. Your browser opens on Masthead.
+5. Run `masthead open` for the browser. In beta.2, run `masthead` for terminal chat.
 6. Optional: run `masthead service install` so Masthead starts when you log in.
 
 To install from source instead (or with `scripts/install.sh` on Linux), see
 [Installing from source](docs/guide/installing.md#installing-from-source).
 
-If the browser opens but asks you to "Open Masthead with the `masthead` command", run
+If the browser asks you to sign in again, run
 `masthead --no-browser` in a terminal and open the address it prints. More in
 [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Your first chat
 
-1. Run `masthead`.
+For a keyboard-only chat in 0.3.0-beta.2, open a terminal in your project folder, run
+`masthead`, type your request, and press Enter. Type `/help` for available commands.
+The browser and terminal share the same team, conversations and settings.
+
+To use the browser:
+
+1. Run `masthead open` or launch Masthead from its desktop entry.
 2. Under the message box, choose the **Folder** to work in. Agents can read and change files in this folder.
 3. Type what you want in your own words in the box that says "Ask for anything", and press **Send** (or Enter).
 4. Watch the reply. When helpers join, **Team** at the top shows how many are working.
@@ -82,7 +88,13 @@ If the browser opens but asks you to "Open Masthead with the `masthead` command"
 Closing the browser tab stops nothing: the helpers carry on, and the page catches up when you come
 back. Step by step: [Your first chat](docs/guide/first-chat.md).
 
-## What’s new in 0.3.0-beta.1
+## What’s new in 0.3.0-beta.2
+
+Start a chat from the redesigned web workspace or directly in a terminal. The terminal opens
+in your current folder and works with a keyboard alone. Both interfaces connect to the same
+local service, so you can continue a conversation from either one. [Changelog](CHANGELOG.md#030-beta2)
+
+### Also in 0.3.0-beta.1
 
 Choose Claude Code or Codex for each level of a team, answer the main assistant from choices above
 the message box, and see file changes in tool details and approval cards. Search chat titles,

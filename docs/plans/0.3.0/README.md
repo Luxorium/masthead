@@ -1,7 +1,14 @@
 # Masthead 0.3.0
 
-This plan covers **0.3.0-beta.1**, a pre-release. The latest stable release is
+This plan covers the **0.3.0 pre-releases**. The latest stable release is
 [0.2.0](https://github.com/Luxorium/masthead/releases/latest).
+
+## Beta 2 scope
+
+The web and terminal clients share the server, team profiles, permission decisions and saved chats.
+The web workspace centers the composer in a new chat and keeps conversation navigation and team activity
+within reach during work. Running `masthead` in a terminal opens chat in the current folder.
+The graphical launcher and `masthead open` open the browser. [Install and launch](../../guide/installing.md#the-commands)
 
 ## Beta 1 scope
 
@@ -42,5 +49,5 @@ checks are in the [0.2.0 release checklist](../0.2.0/release-checklist.md). The
 ## Later betas
 
 See the [ranked gaps](ranked-gaps.md) from the product studies and the real-use review. OpenCode
-via ACP is the planned backend candidate for beta 2. The remaining items are candidates and
+via ACP is a candidate for a later release. The remaining items are candidates and
 their order reflects the evidence available during beta 1 development.

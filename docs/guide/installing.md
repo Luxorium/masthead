@@ -8,7 +8,7 @@ checksum matches. You can delete both files after installing.
 
 The examples use **0.2.0**, the latest stable release. To try a beta, choose a release marked
 **Pre-release** and replace the `version` value with its version number, without the leading
-`v` (for example, `0.2.1-beta.1`). Use a folder where you can save the two downloads.
+`v` (for example, `0.3.0-beta.2`). Use a folder where you can save the two downloads.
 [Latest stable release](https://github.com/Luxorium/masthead/releases/latest) ·
 [All releases](https://github.com/Luxorium/masthead/releases)
 
@@ -82,7 +82,7 @@ Paste the whole block into PowerShell.
 3. Run `claude` once and follow the steps to sign in. Then close it.
 4. Install Masthead: follow the [Windows download steps](#download-and-install-on-windows).
    They call `npm.cmd` rather than `npm` for the reason given in the next step.
-5. Run `masthead.cmd`. Your browser opens on Masthead, already signed in.
+5. Run `masthead.cmd open` to open the browser, already signed in. In beta.2, run `masthead.cmd` in a project folder for terminal chat.
    In PowerShell type `masthead.cmd`, not `masthead`: stock Windows PowerShell refuses npm's
    `masthead.ps1` with "running scripts is disabled on this system". In Command Prompt plain
    `masthead` works. To make plain `masthead` work in PowerShell for good, you may run
@@ -97,7 +97,7 @@ Paste the whole block into PowerShell.
    (other ways: [Claude Code setup](https://code.claude.com/docs/en/setup)).
 3. Open **Terminal**, run `claude` once and follow the steps to sign in. Then close it.
 4. Install Masthead: follow the [macOS download steps](#download-and-install-on-macos).
-5. Run `masthead`. Your browser opens on Masthead, already signed in.
+5. Run `masthead open` to open the browser, already signed in. In beta.2, run `masthead` in a project folder for terminal chat.
 6. Optional: to start Masthead each time you log in, run `masthead service install`.
    Remove it again with `masthead service uninstall`.
 
@@ -110,7 +110,7 @@ Paste the whole block into PowerShell.
    If npm says it has no permission, your Node.js is installed for the whole system; see
    [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally),
    or use the script under "Installing from source".
-5. Run `masthead`. Your browser opens on Masthead, already signed in.
+5. Run `masthead open` to open the browser, already signed in. In beta.2, run `masthead` in a project folder for terminal chat.
 6. Optional: to start Masthead each time you log in, run `masthead service install`.
    Remove it again with `masthead service uninstall`.
 
@@ -148,7 +148,9 @@ On Windows, in PowerShell, write `masthead.cmd` wherever this guide says `masthe
 
 | Command | What it does |
 |---|---|
-| `masthead` | Starts Masthead if needed and opens it in your browser, signed in |
+| `masthead` | In beta.2, opens keyboard-operated chat in your terminal. In earlier releases it opens the browser |
+| `masthead chat` | Opens terminal chat explicitly (beta.2) |
+| `masthead open` | Opens Masthead in your browser, signed in |
 | `masthead status` | Says whether it is running |
 | `masthead stop` | Stops it. Helpers that are working are stopped too |
 | `masthead service install` | Starts Masthead each time you log in (`uninstall`, `status` too) |
