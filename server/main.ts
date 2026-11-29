@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../shared/protocol.js';
 import { App } from './app/app.js';
 import { UsageError, commandPort, onPath, openSignedIn, parseCommand, parseDevWebPort, parsePort, serverProves, signInDir, signInUrl, unitPortFrom, type Opener } from './cli.js';
-import { DATA_DIR, DEFAULT_PORT, mastheadCommand, SECRET_FILE } from './paths.js';
+import { DATA_DIR, DEFAULT_PORT, LOG_FILE, mastheadCommand, SECRET_FILE } from './paths.js';
 import { isPrivate, loadSecret, readSecret } from './transport/auth.js';
 import { serve } from './transport/http.js';
 import { chooseTarget, startRemote } from './transport/remote.js';
@@ -18,6 +18,10 @@ import { serviceUsage, tmpInfo } from './service/usage.js';
 import { statusSummary } from './service/common.js';
 import { Awake, awakeCommand } from './service/awake.js';
 import { lastStopNotice, takeLastStop } from './service/laststop.js';
+import { LogFile, teeConsole } from './service/logfile.js';
+import { instanceId, lastScopeDecision, listScopes, realScopeDeps } from './service/scopes.js';
+import { unitEnvFrom } from './service/systemd.js';
+import { sanitizeSettings } from './settings/settings.js';
 import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, teamsFromSettings } from './doctor.js';
 import { findClaude } from './backends/claude/env.js';
 import { CONFIG_DIR, SETTINGS_FILE } from './paths.js';
@@ -170,7 +174,8 @@ async function doctorCommand(p: number): Promise<void> {
     service: serviceFor(process.platform),
     sdkBinary: () => sdkBinaryPackage(),
     isPrivate: (file) => isPrivate(file),
-    ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo() } : {}),
+    ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo(), agentProcesses: () => agentProcessesInfo() } : {}),
+    logFile: { path: LOG_FILE, size: fileSize(LOG_FILE) },
     totalMemory: totalmem(),
     // The teams as saved (read only: doctor never rewrites the settings) and the programs they use,
     // detected the way the server does at start.
@@ -190,6 +195,47 @@ async function doctorCommand(p: number): Promise<void> {
   if (process.argv.includes('--json')) console.log(JSON.stringify(checks, null, 2));
   else console.log(formatChecks(checks));
   process.exit(doctorExitCode(checks));
+}
+
+function fileSize(file: string): number | null {
+  try {
+    return statSync(file).size;
+  } catch {
+    return null;
+  }
+}
+
+/** For the doctor: how agents' programs are grouped here (Linux), read without starting anything. */
+function agentProcessesInfo() {
+  const run = systemDeps().run;
+  const show = run('systemctl', ['--user', 'show', '--timestamp=unix', '-p', 'Environment', '-p', 'ActiveEnterTimestamp', 'masthead.service']);
+  const userManager = run('systemctl', ['--user', 'show-environment']).status === 0;
+  const since = /^ActiveEnterTimestamp=@(\d+)$/m.exec(show.stdout)?.[1];
+  // Read without the side effects of loadSettings (it may write backups): the doctor only looks.
+  let settings = sanitizeSettings(null);
+  try {
+    settings = sanitizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')));
+  } catch {
+    // no settings yet: the defaults
+  }
+  return {
+    userManager,
+    cgroupV2: existsSync('/sys/fs/cgroup/cgroup.controllers'),
+    systemdRun: onPath('systemd-run', process.env, process.platform, existsSync),
+    disabled: process.env.MASTHEAD_AGENT_SCOPES === 'off' || unitEnvFrom(show.stdout).MASTHEAD_AGENT_SCOPES === 'off',
+    scopes: userManager ? listScopes(realScopeDeps, instanceId(DATA_DIR)) : [],
+    serviceSince: since ? Number(since) * 1000 : null,
+    serverSays: (() => {
+      try {
+        return lastScopeDecision(readFileSync(LOG_FILE, 'utf8').slice(-64 * 1024));
+      } catch {
+        return null;
+      }
+    })(),
+    keep: settings.keepAgentProcesses,
+    limitMb: settings.agentMemoryLimitMb,
+    now: Date.now(),
+  };
 }
 
 /** The real opener (xdg-open, gio, open or explorer.exe), looked up on PATH without a shell. */
@@ -222,6 +268,8 @@ function secretOrExit(): string {
 }
 
 async function runServer(): Promise<void> {
+  // Masthead's own lines also go to a small capped file in the data folder (the journal can lose them).
+  teeConsole(new LogFile(LOG_FILE));
   const p = port();
   // Remote access over Tailscale: off by default; Masthead adds and removes only its own serve entry.
   const remote = new RemoteAccess({ dir: join(DATA_DIR, 'remote'), tailscale: tailscaleFor(process.env), target: chooseTarget(process.env, DATA_DIR) });
@@ -270,7 +318,8 @@ async function runServer(): Promise<void> {
   if (dev) {
     // The dev page keeps the key in its own storage and forwards the socket here. Printed to this
     // terminal only; start Vite with MASTHEAD_PORT=${p} so it forwards to this server.
-    console.log(`Development page (Vite, MASTHEAD_PORT=${p} MASTHEAD_DEV_WEB_PORT=${devWeb} npm run dev:web):\n  ${signInUrl(`http://localhost:${devWeb}`, secret)}`);
+    // Straight to the terminal, not through console.log: the sign-in address must not reach the log file.
+    process.stdout.write(`Development page (Vite, MASTHEAD_PORT=${p} MASTHEAD_DEV_WEB_PORT=${devWeb} npm run dev:web):\n  ${signInUrl(`http://localhost:${devWeb}`, secret)}\n`);
   } else {
     console.log(`Open it with \`${mastheadCommand()}${p === DEFAULT_PORT ? '' : ` --port ${p}`}\` to sign the browser in.`);
   }

@@ -124,7 +124,7 @@ on 2026-11-27. The fix is on that device: turn on **Use Tailscale DNS** in the T
 
 | | Local page | Remote `full` | `approve` | `read` |
 |---|---|---|---|---|
-| Read conversations | ✓ | ✓ | ✓ | ✓ |
+| Read conversations, search the text of saved chats | ✓ | ✓ | ✓ | ✓ |
 | Read archived helpers' chats | ✓ | ✓ | ✓ | ✓ |
 | Answer approvals and the main assistant's questions (including a typed answer), stop work, answer or cancel tidying the team | ✓ | ✓ | ✓ | |
 | Send messages (including `/compact`), start conversations, change settings, attach pictures, restore an archived helper, switch automatic tidying | ✓ | ✓ | | |

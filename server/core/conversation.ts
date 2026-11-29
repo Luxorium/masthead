@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Backend, PermissionAnswer, PermissionAsk, ToolDef } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope, ToolDef } from '../backends/types.js';
 import {
   CLAUDE_PROFILE,
   EFFORTS,
@@ -63,6 +63,11 @@ export interface ConversationHost {
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
   scratchDir?(convId: string): string | undefined;
+  /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
+  processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
+  agentProcessesEnded?(convId: string, agentId: string): void;
+  conversationStopped?(convId: string): void;
+  restartLine?(convId: string, agentId: string, cutOff: boolean): string | null;
   /** Tests replace the clock; the app uses the real one. */
   clock?: Clock;
   /** An agent's transcript from storage (for read_archive). */
@@ -205,12 +210,13 @@ export function programOfTier(s: Settings, team: readonly TierSpec[] | undefined
  * A stored program that cannot be right after a return from 0.2.x, which keeps `backend` (it copies
  * `info` whole) but runs a lead on its tier's program with its tier's model. A lead whose model is its
  * tier's while its program is not the tier's ran there under 0.2.x (in 0.3.0 a lead whose tier moved keeps
- * its old program's model), so it moves to the tier's program. Its saved session is kept: one 0.2.x made
- * there resumes; one from the old program is not found, and the agent starts fresh once. Helpers keep
- * their model in 0.2.x too, so their stored program still matches it.
+ * its old program's model), so it moves to the tier's program. The tier is the settings', else the one in
+ * the conversation's copy of its team (0.2.x kept that copy in step until the team was deleted). Its saved
+ * session is kept: one 0.2.x made there resumes; one from the old program is not found, and the agent
+ * starts fresh once. Helpers keep their model in 0.2.x too, so their stored program still matches it.
  */
-export function storedProgram(s: Settings, info: AgentInfo): string | undefined {
-  const t = info.parentId === null ? findTier(s, info.tier) : undefined;
+export function storedProgram(s: Settings, team: readonly TierSpec[] | undefined, info: AgentInfo): string | undefined {
+  const t = info.parentId === null ? (findTier(s, info.tier) ?? team?.find((x) => x.id === info.tier)) : undefined;
   return t && t.backend !== info.backend && t.model === info.model ? t.backend : info.backend;
 }
 
@@ -301,7 +307,7 @@ export class Conversation implements AgentHost, TeamActions {
       const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
       // Before 0.3.0 an agent's program was not stored: it ran on what its tier named at each launch.
       if (typeof info.backend !== 'string' || !info.backend) info.backend = programOfTier(host.settings(), stored.meta.team, info.tier);
-      else info.backend = storedProgram(host.settings(), info);
+      else info.backend = storedProgram(host.settings(), stored.meta.team, info);
       // A lead saved mid-turn: the server died under it (a clean stop records it in meta.leadCut instead).
       if (info.parentId === null && (info.status === 'running' || info.status === 'queued')) conv.meta.leadCut = true;
       if (info.status === 'queued' || info.status === 'running' || info.status === 'waiting') {
@@ -310,7 +316,11 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) }));
+      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
+      // What the restart did to the programs it had left running, told with its next message: a helper the
+      // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
+      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId !== null && info.error === CLOSED_WHILE_WORKING) ?? null;
+      conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
     for (const id of stopped) {
@@ -378,6 +388,8 @@ export class Conversation implements AgentHost, TeamActions {
       const pictures = Array.isArray(unanswered.images) && unanswered.images.length ? ' It had pictures, which are not sent again; ask the person for them if you need them.' : '';
       parts.push(`[Masthead was restarted before you answered the person's message below, so it is sent again. You may have started on it already: check before repeating work.${pictures}]\n\n${unanswered.text}`);
     }
+    // The restart turn also says what became of the programs the lead had left running.
+    this.lead.restartLine ??= this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null;
     this.deliverTo(this.lead, parts.join('\n\n'), 'masthead');
     this.touch();
     // The marks are on disk before anything else can happen: a crash loop must not send it all again.
@@ -624,6 +636,8 @@ export class Conversation implements AgentHost, TeamActions {
       void agent.interrupt();
       // The lead keeps its session; its pause ends, and if it was only waiting on those agents it goes idle.
       this.apply(agent, { type: 'Stop', by: 'person', why });
+      // Programs agents left running on their own (and any kept from before a restart) go too.
+      this.host.conversationStopped?.(this.meta.id);
       return;
     }
     for (const c of this.children(agent)) this.stopTree(c, why, 'person');
@@ -697,9 +711,11 @@ export class Conversation implements AgentHost, TeamActions {
   backend(agent: Agent): Backend | undefined {
     return this.host.backend?.(agent.tier, this.backendId(agent));
   }
-  /** Why the agent's program cannot be used now (for its launch failure); undefined when it can. */
-  backendProblem(agent: Agent): string | undefined {
-    return this.programMissing(this.backendId(agent));
+  /** Why the agent's program cannot be used now, for the person (with what to do) and for agents; undefined when it can. */
+  backendProblem(agent: Agent): { person: string; agents: string } | undefined {
+    const id = this.backendId(agent);
+    const person = this.host.backendProblem?.(id);
+    return person ? { person, agents: this.programMissing(id) ?? person } : undefined;
   }
   /** Said to agents, so without the person's install or sign-in steps; undefined when the program can be used. */
   private programMissing(backendId: string): string | undefined {
@@ -725,6 +741,12 @@ export class Conversation implements AgentHost, TeamActions {
   }
   scratchDir(_agent: Agent): string | undefined {
     return this.host.scratchDir?.(this.meta.id);
+  }
+  processScope(agent: Agent): ProcessScope | undefined {
+    return this.host.processScope?.(this.meta.id, agent.id, agent.name);
+  }
+  processesEnded(agent: Agent): void {
+    this.host.agentProcessesEnded?.(this.meta.id, agent.id);
   }
   /** The lead's program works with a window whose 70 % is the compactTokens setting, while tidying is automatic (tidy.ts). */
   memoryWindow(agent: Agent): number | undefined {
@@ -805,11 +827,13 @@ export class Conversation implements AgentHost, TeamActions {
     this.lead.addItem({ kind: 'notice', level: 'info', text: `${agent.name}${agent.info.title ? ` (${agent.info.title})` : ''}: ${text}` });
   }
 
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean, brief?: string): void {
+    // A helper out of memory: the person sees it in the main chat too, not only in the helper's row.
+    if (outOfMemory && !this.isLead(agent)) this.lead.addItem({ kind: 'notice', level: 'error', text: `${agent.name}: ${message}` });
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
-    this.apply(agent, { type: 'ProcessLost', error: message, usageLimit });
+    this.apply(agent, { type: 'ProcessLost', error: message, usageLimit, ...(brief ? { brief } : {}) });
   }
 
   /** Background commands ended and no new turn followed: move the agent on if nothing else holds it. */
@@ -1314,6 +1338,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (this.archivedAgent(a) && a.info.archived === undefined) {
         a.info.archived = now;
         this.host.agentChanged(this, a);
+        this.host.agentProcessesEnded?.(this.meta.id, a.id);
       }
     }
     this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });
@@ -1665,7 +1690,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.archivedAgent(target)) return `Error: "${target.name}" is archived and cannot be woken. Read its chat with read_archive.`;
     if (!target.live && this.st(target).stoppedByPerson) return `Error: the person stopped "${target.name}"; only they can wake it.`;
     if (this.tierOff(target)) return `Error: ${this.label(target.tier)} agents are switched off in the settings, so "${target.name}" cannot be woken.`;
-    const problem = !target.live ? this.backendProblem(target) : undefined;
+    const problem = !target.live ? this.backendProblem(target)?.agents : undefined;
     if (problem) return `Error: "${target.name}" cannot be woken: ${problem} Do this work yourself or ask another agent.`;
     if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
     this.agentMessages++;

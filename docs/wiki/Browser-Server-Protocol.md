@@ -55,7 +55,7 @@ sequenceDiagram
 
 **Capabilities.** `Capability` is `'drafts-delta' | 'items-paging' | 'blobs' | 'resync'`, and the page sends all four. The `Hub` stores them (`Session.caps`) for later use; nothing reads them yet, so every version 2 tab gets deltas, paging, blob refs and resync whatever it listed.
 
-**Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
+**Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`, and from 0.3.0 `agentGroups` when agents run in systemd scopes), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
 
 **Fields added in 0.3.0** (mixed teams). The protocol stays version 2: all three are optional, so version 1 and 2 pages that do not know them ignore them. The server fills the two `backend` fields for data saved before 0.3.0; `leanNoticeDone` is never filled (missing means not answered).
 
@@ -162,14 +162,17 @@ Messages handled by `App.remoteMessage()`:
 | `reset_profile` | Local browser, `full` devices | `{id}`: puts a built-in team profile back to how Masthead ships it; an unknown or non-built-in id is `not_found` ("Only a built-in team can be reset."). |
 | `check_backends` | Local browser, `full` and `approve` devices | Runs backend detection again; then a `backends` event to every tab. |
 | `forget_me` | Remote devices only | The device removes itself. |
+| `search` | Every tab and device, `read` included | `{query, ref?}` (0.3.0): finds saved chats whose messages contain `query` (plain text, any case; under 2 characters finds nothing), read from disk with nothing written or logged; capped at 20 chats, 300 transcripts, the newest 400 items of each, 250 ms and a 200-character term ([search.ts](Source-App.md#searching-saved-chats-searchts)). Replies to this tab only with `search_results`. |
 
-The role table is `allowedMessage()` in `server/remote/authorise.ts`: `read` may send `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`; `approve` adds `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel`; `full` may send everything except the local-only messages. So for team compaction: any device may read archived chats; an `approve` device may answer the card or cancel; only the local browser and `full` devices may `restore_agent`, switch `auto_compact`, or start a compaction (typing `/compact` is a `send`).
+The role table is `allowedMessage()` in `server/remote/authorise.ts`: `read` may send `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`, `search`; `approve` adds `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel`; `full` may send everything except the local-only messages. So for team compaction: any device may read archived chats; an `approve` device may answer the card or cancel; only the local browser and `full` devices may `restore_agent`, switch `auto_compact`, or start a compaction (typing `/compact` is a `send`).
 
 A version 2 tab must also be subscribed to the conversation before sending `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent` or `auto_compact` (`Hub.admit()`; otherwise `refused`, "Subscribe to that conversation first."). Golf's [Security model](Security-Model.md) explains the roles.
 
 Messages handled by `App.composerMessage()` (0.3.0; the gate lets them through from the local browser and `full` devices only, like `send`): `commands` and `files`, see [The message box's menus](#the-message-boxs-menus-030).
 
 Any other `t` gets "Unknown request." (code `invalid`).
+
+**`search` and `search_results` (0.3.0)** are additive: the protocol stays 2, with no new capability. The page sends `search` only on a protocol 2 connection, while connected, 250 ms after typing stops, with a `ref` of its own (`find-<n>`), and shows only the answer to its latest `ref`. A 0.2.x page never sends it, and an unknown server message is ignored by its store, so an older page is unaffected. It is not tied to a conversation, so it needs no subscription; the server answers it on any connection `Hub.admit()` lets through (a remote device after its protocol 2 hello). Covered by `test/search.test.ts` and `web/test/find-components.test.ts`.
 
 ## Server → page
 
@@ -198,6 +201,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `compact` | `convId`, `compact: CompactState \| null`, `history?: CompactRun[]` | Every tab (list-level, no `seq`): the team-compaction flow of a conversation changed (`App.compactChanged()`). `null` when the conversation has none. `history`, when present, is the conversation's whole tidying history after the change (as in `conv.compactHistory`); the page replaces its copy with it, and keeps its copy when it is missing. |
 | `archived` | `convId`, `agents: AgentInfo[]` | Every tab, right after each `compact`: the conversation's archived agents (those with `archived` set). Restoring sends `agent` instead. |
 | `archive_items` | `convId`, `agentId`, `items`, `cursor?`, `more?` | Reply to `archive_items`. |
+| `search_results` | `ref?`, `hits` (each `convId`, `agentId`, `itemId`, `snippet`), `partial` | Reply to `search`, to the asking tab only. At most one hit per chat, newest chat first; `partial` is true when a cap stopped the search. |
 | `dirs` | `path`, `parent`, `entries`, `error?` | Reply to `dirs`. |
 | `commands` | `convId`, `agentId`, `commands: AgentCommand[]`, `ref?` | Reply to `commands`, to that tab only (0.3.0). |
 | `files` | `convId`, `query`, `files`, `more?`, `error?`, `ref?` | Reply to `files`, to that tab only (0.3.0). |

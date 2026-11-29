@@ -1,11 +1,12 @@
-// The out-of-memory restart notice, the per-conversation scratch folders and the doctor's memory and /tmp
-// checks. Nothing here runs systemctl; files go to a fresh temporary folder.
+// The out-of-memory restart notice, the per-conversation scratch folders and the doctor's memory, /tmp,
+// agent processes and log file checks. Nothing here runs systemctl; files go to a fresh temporary folder.
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { doctor, type DoctorDeps } from '../server/doctor.ts';
+import { doctor, type AgentProcessesInfo, type DoctorDeps } from '../server/doctor.ts';
+import type { ServiceManager } from '../server/service/types.ts';
 import { LAST_STOP_FILE, lastStopNotice, parseLastStop, takeLastStop } from '../server/service/laststop.ts';
 import { WALK_MAX_DEPTH, WALK_MAX_ENTRIES, ensureScratch, newestChange, removeScratch, scratchDir, scratchEnv, scratchRoot, sweepScratch } from '../server/service/scratch.ts';
 import { mountType, parseUsageShow, serviceUsage } from '../server/service/usage.ts';
@@ -31,7 +32,12 @@ test('last stop: the marker is read once, and only under systemd', () => {
     writeFileSync(join(dir, LAST_STOP_FILE), 'oom-kill killed TERM 2\n');
     assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir }), null, 'not a systemd service: left alone');
     assert.ok(existsSync(join(dir, LAST_STOP_FILE)));
-    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' })?.result, 'oom-kill');
+    // A Masthead started from a shell inside the service inherits INVOCATION_ID; it is not the unit's main process.
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x', SYSTEMD_EXEC_PID: '41' }, 42), null, 'not the main process: left alone');
+    assert.ok(existsSync(join(dir, LAST_STOP_FILE)));
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x', SYSTEMD_EXEC_PID: '42' }, 42)?.result, 'oom-kill');
+    writeFileSync(join(dir, LAST_STOP_FILE), 'oom-kill killed TERM 2\n');
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' })?.result, 'oom-kill', 'an older systemd without SYSTEMD_EXEC_PID');
     assert.ok(!existsSync(join(dir, LAST_STOP_FILE)), 'removed after reading');
     assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' }), null);
   } finally {
@@ -157,8 +163,19 @@ test('usage: systemctl show and the cgroup give memory and child processes', () 
   assert.deepEqual(parseUsageShow('ActiveState=active\nMemoryCurrent=[not set]\nControlGroup=\n'), { memoryBytes: null, cgroup: null });
   const run = () => ({ status: 0, stdout: 'ActiveState=active\nMemoryCurrent=3971000000\nControlGroup=/user.slice/m.service\n', stderr: '' });
   const files: Record<string, string> = { '/sys/fs/cgroup/user.slice/m.service/cgroup.procs': '10\n11\n12\n' };
-  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), { memoryBytes: 3971000000, children: 2 });
-  assert.deepEqual(serviceUsage(run, () => { throw new Error('ENOENT'); }), { memoryBytes: 3971000000, children: null });
+  // Without memory.stat: MemoryCurrent as before.
+  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), { memoryBytes: 3971000000, children: 2, largest: [] });
+  assert.deepEqual(serviceUsage(run, () => { throw new Error('ENOENT'); }), { memoryBytes: 3971000000, children: null, largest: [] });
+  // With it: programs' own memory (anon), not page cache; the largest programs by RssAnon, summed by name.
+  files['/sys/fs/cgroup/user.slice/m.service/memory.stat'] = 'anon 1500000000\nfile 2400000000\n';
+  files['/proc/10/status'] = 'Name:\tnode\nRssAnon:\t  200000 kB\n';
+  files['/proc/11/status'] = 'Name:\tchromium\nRssAnon:\t  500000 kB\n';
+  files['/proc/12/status'] = 'Name:\tchromium\nRssAnon:\t  300000 kB\n';
+  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), {
+    memoryBytes: 1500000000,
+    children: 2,
+    largest: [{ name: 'chromium', bytes: 800000 * 1024 }, { name: 'node', bytes: 200000 * 1024 }],
+  });
   assert.equal(serviceUsage(() => ({ status: 1, stdout: '', stderr: 'no bus' })), null);
 });
 
@@ -188,10 +205,10 @@ const find = async (d: DoctorDeps, name: string) => (await doctor(d)).find((c) =
 
 test('doctor: service memory is a warning from half the RAM, with the child processes', async () => {
   const low = await find(deps({ totalMemory: 8 * GB, serviceUsage: () => ({ memoryBytes: 2 * GB, children: 130 }) }), 'Service memory');
-  assert.deepEqual([low?.ok, low?.warn, low?.detail], [true, undefined, "2.0 GB of 8.0 GB RAM, 130 child processes (agents' tools and browsers)"]);
-  const high = await find(deps({ totalMemory: 7.7 * GB, serviceUsage: () => ({ memoryBytes: 3.9 * GB, children: 130 }) }), 'Service memory');
+  assert.deepEqual([low?.ok, low?.warn, low?.detail], [true, undefined, '2.0 GB of 8.0 GB RAM in use by programs, 130 other processes']);
+  const high = await find(deps({ totalMemory: 7.7 * GB, serviceUsage: () => ({ memoryBytes: 3.9 * GB, children: 130, largest: [{ name: 'cc1plus', bytes: 2 * GB }, { name: 'node', bytes: 0.5 * GB }] }) }), 'Service memory');
   assert.equal(high?.warn, true);
-  assert.match(high?.detail ?? '', /^3\.9 GB of 7\.7 GB RAM, 130 child processes .*: high/);
+  assert.match(high?.detail ?? '', /^3\.9 GB of 7\.7 GB RAM in use by programs, 130 other processes; largest: cc1plus 2\.0 GB, node 512 MB: high/);
   assert.equal(await find(deps({ totalMemory: 8 * GB, serviceUsage: () => null }), 'Service memory'), undefined, 'not running: no line');
   assert.equal(await find(deps({ totalMemory: 8 * GB }), 'Service memory'), undefined);
 });
@@ -202,4 +219,99 @@ test('doctor: a small or nearly full tmpfs /tmp is a warning; a disk /tmp says n
   assert.match((await find(tmp('tmpfs', 16 * GB, 1 * GB), 'Temporary folder'))?.detail ?? '', /nearly full/);
   assert.match((await find(tmp('tmpfs', 1 * GB, 0.9 * GB), 'Temporary folder'))?.detail ?? '', /: small$/);
   assert.equal(await find(tmp('ext4', 1 * GB, 0), 'Temporary folder'), undefined);
+});
+
+// ---- agents' processes and the log file ----
+
+const MB = 1024 ** 2;
+const NOW = Date.UTC(2026, 10, 28, 12, 0, 0);
+function agents(extra: Partial<AgentProcessesInfo> = {}): AgentProcessesInfo {
+  return { userManager: true, cgroupV2: true, systemdRun: true, disabled: false, scopes: [], serviceSince: null, keep: false, limitMb: 0, now: NOW, ...extra };
+}
+function serviceRunning(running: boolean | null): ServiceManager {
+  return {
+    kind: 'systemd',
+    install: async () => [],
+    uninstall: async () => [],
+    status: async () => ({ installed: true, running, port: 7717, detail: running ? 'running' : 'stopped' }),
+    serves: () => true,
+  };
+}
+const inside = "agents' programs run inside Masthead's own process group, as before";
+
+test('doctor: agent processes on Windows and macOS: process trees, no memory groups', async () => {
+  const win = await find(deps({ platform: 'win32', agentProcesses: () => agents() }), 'Agent processes');
+  assert.deepEqual([win?.ok, win?.warn], [true, undefined]);
+  assert.match(win?.detail ?? '', /process tree \(taskkill \/T\); no memory groups per agent on Windows/);
+  const mac = await find(deps({ platform: 'darwin' }), 'Agent processes');
+  assert.equal(mac?.detail, "each agent's programs are stopped together as a process group; no memory groups per agent on this system");
+});
+
+test('doctor: agent processes on Linux without scopes: why, in words', async () => {
+  const line = async (a: Partial<AgentProcessesInfo>, service: ServiceManager | null = null) => find(deps({ agentProcesses: () => agents(a), service }), 'Agent processes');
+  assert.equal(await find(deps({}), 'Agent processes'), undefined, 'nothing to tell from: no line');
+  assert.equal(await find(deps({ agentProcesses: () => null }), 'Agent processes'), undefined);
+  assert.equal(await find(deps({ agentProcesses: () => { throw new Error('x'); } }), 'Agent processes'), undefined);
+  assert.equal((await line({ disabled: true }))?.detail, `switched off with MASTHEAD_AGENT_SCOPES=off: ${inside}`);
+  assert.equal((await line({ userManager: false }))?.detail, `no systemd user manager: ${inside}`);
+  assert.equal((await line({ cgroupV2: false }))?.detail, `the system does not use cgroup v2 only: ${inside}`);
+  const noRun = await line({ systemdRun: false });
+  assert.deepEqual([noRun?.ok, noRun?.warn, noRun?.detail], [true, true, `systemd-run was not found: ${inside}`]);
+  assert.match(noRun?.fix ?? '', /systemd-run/);
+  const notRunning = await line({}, serviceRunning(false));
+  assert.equal(notRunning?.detail, `Masthead is not running as the systemd user service: ${inside}; as the service (masthead service install) each agent gets its own`);
+  assert.equal(notRunning?.warn, undefined);
+  assert.equal((await line({}))?.detail, notRunning?.detail, 'no service at all: the same');
+});
+
+test('doctor: agent processes with scopes: largest first, kept ones from before the restart, limit and keeping', async () => {
+  const scopes = [
+    { name: 'Bravo', memoryBytes: 1.1 * GB, since: NOW - 30 * 60_000 },
+    { name: 'Alpha', memoryBytes: 310 * MB, since: NOW - 3 * 3_600_000 - 5 * 60_000 },
+    { name: 'Codex', memoryBytes: null, since: null },
+  ];
+  const keep = await find(deps({ service: serviceRunning(true), totalMemory: 16 * GB, agentProcesses: () => agents({ scopes, serviceSince: NOW - 3_600_000, keep: true, limitMb: 2048 }) }), 'Agent processes');
+  assert.deepEqual([keep?.ok, keep?.warn], [true, undefined]);
+  assert.equal(
+    keep?.detail,
+    'each agent in its own systemd scope outside masthead.service: 3 running, 1.4 GB in use by their programs (Bravo 1.1 GB, Alpha 310 MB, Codex ?); ' +
+      'kept from before the last restart: Alpha (3 h 5 min, 310 MB); memory limit per agent 2.0 GB; programs kept through a restart: yes',
+  );
+  const plain = await find(deps({ service: serviceRunning(true), agentProcesses: () => agents({ scopes: scopes.slice(0, 1) }) }), 'Agent processes');
+  assert.equal(plain?.detail, 'each agent in its own systemd scope outside masthead.service: 1 running, 1.1 GB in use by their programs (Bravo 1.1 GB); no memory limit per agent; programs kept through a restart: no');
+  const none = await find(deps({ service: serviceRunning(true), agentProcesses: () => agents() }), 'Agent processes');
+  assert.equal(none?.detail, 'each agent in its own systemd scope outside masthead.service: 0 running; no memory limit per agent; programs kept through a restart: no');
+  // The running service said in its log that it could not use scopes: that, not a guess.
+  const said = (scopes: boolean, at: number) => agents({ serviceSince: NOW - 3_600_000, serverSays: { scopes, why: scopes ? null : 'systemd-run cannot make a scope here: no bus', at } });
+  const refused = await find(deps({ service: serviceRunning(true), agentProcesses: () => said(false, NOW - 3_590_000) }), 'Agent processes');
+  assert.deepEqual([refused?.warn, refused?.detail], [true, "the running service keeps agents' programs inside Masthead's own process group, as before (systemd-run cannot make a scope here: no bus)"]);
+  const stale = await find(deps({ service: serviceRunning(true), agentProcesses: () => said(false, NOW - 2 * 3_600_000) }), 'Agent processes');
+  assert.equal(stale?.detail, none?.detail, 'a line from an earlier run of the service is not believed');
+  assert.equal((await find(deps({ service: serviceRunning(true), agentProcesses: () => said(true, NOW - 3_590_000) }), 'Agent processes'))?.detail, none?.detail);
+  // The service stopped while kept scopes live on: still listed.
+  const kept = await find(deps({ service: serviceRunning(false), agentProcesses: () => agents({ scopes: [{ name: 'Alpha', memoryBytes: 20 * MB, since: NOW - 10 * 60_000 }], keep: true }) }), 'Agent processes');
+  assert.match(kept?.detail ?? '', /^each agent in its own systemd scope outside masthead\.service: 1 running, 20 MB in use by their programs \(Alpha 20 MB\)/);
+  // At most four named.
+  const five = ['A', 'B', 'C', 'D', 'E'].map((name, i) => ({ name, memoryBytes: (50 - i) * MB, since: null }));
+  const many = await find(deps({ service: serviceRunning(true), agentProcesses: () => agents({ scopes: five }) }), 'Agent processes');
+  assert.match(many?.detail ?? '', /5 running, 240 MB in use by their programs \(A 50 MB, B 49 MB, C 48 MB, D 47 MB\);/);
+});
+
+test('doctor: agent processes is a warning from half the RAM', async () => {
+  const at = (bytes: number) => find(deps({ service: serviceRunning(true), totalMemory: 8 * GB, agentProcesses: () => agents({ scopes: [{ name: 'Bravo', memoryBytes: bytes, since: null }] }) }), 'Agent processes');
+  const below = await at(4 * GB - 1);
+  assert.equal(below?.warn, undefined);
+  const high = await at(4 * GB);
+  assert.deepEqual([high?.ok, high?.warn], [true, true]);
+  assert.match(high?.detail ?? '', /: high$/);
+  assert.match(high?.fix ?? '', /memory limit per agent in Settings/);
+});
+
+test('doctor: the log file line, before and after it exists', async () => {
+  assert.equal(await find(deps({}), 'Log file'), undefined);
+  const missing = await find(deps({ logFile: { path: '/d/masthead.log', size: null } }), 'Log file');
+  assert.deepEqual([missing?.ok, missing?.warn, missing?.detail], [true, undefined, '/d/masthead.log (made on the next start)']);
+  assert.equal((await find(deps({ logFile: { path: '/d/masthead.log', size: 2048 } }), 'Log file'))?.detail, "/d/masthead.log (2 KB; Masthead's own lines, the newest at the end)");
+  assert.equal((await find(deps({ logFile: { path: '/d/masthead.log', size: 1500 } }), 'Log file'))?.detail, "/d/masthead.log (2 KB; Masthead's own lines, the newest at the end)", 'rounded up');
+  assert.equal((await find(deps({ logFile: { path: '/d/masthead.log', size: 2 * MB } }), 'Log file'))?.detail, "/d/masthead.log (2 MB; Masthead's own lines, the newest at the end)");
 });

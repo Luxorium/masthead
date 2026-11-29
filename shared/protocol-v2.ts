@@ -78,6 +78,8 @@ export type ClientMsgV2 =
   | { t: 'restore_agent'; convId: string; agentId: string }
   /** This conversation's automatic tidying on or off (meta.autoCompact). Local and full devices only. */
   | { t: 'auto_compact'; convId: string; on: boolean }
+  /** 0.3.0: search the text of saved chats (server/app/search.ts); answered with `search_results`. Any role that reads. */
+  | { t: 'search'; query: string; ref?: string }
   | ClientMsg;
 
 /** A per-conversation event as sent to a subscriber: version 1's event plus its sequence number. */
@@ -116,5 +118,7 @@ export type ServerMsgV2 =
   | { t: 'backends'; backends: BackendStatusV2[] }
   /** Remote access state, to local tabs only (shape: server/remote/access.ts RemoteState). */
   | { t: 'remote'; remote: Record<string, unknown> }
+  /** 0.3.0: the answer to `search`, to the asking tab only; at most one hit per chat. An older page never asks. */
+  | { t: 'search_results'; ref?: string; hits: Array<{ convId: string; agentId: string; itemId: string; snippet: string }>; partial: boolean }
   | { t: 'remote_audit'; entries: Array<{ ts: number; event: string; nodeId?: string; nodeName?: string; user?: string; address?: string; detail?: string }> }
   | ServerMsg;

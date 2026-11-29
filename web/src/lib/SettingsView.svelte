@@ -11,12 +11,16 @@
   import RemoteSection from './remote/RemoteSection.svelte';
   import BackendsSection from './settings/BackendsSection.svelte';
   import ProfilesSection from './settings/ProfilesSection.svelte';
+  import { find } from './find/find.svelte.ts';
   import { askPrograms } from './settings/logic.ts';
   import { readBackends } from './settings/types.ts';
 
   /** Choices for the longest a helper may work, in minutes; 0 is no limit. */
   const RUN_LIMITS = [0, 15, 30, 60, 120, 240];
   const runLabel = (m: number) => (m === 0 ? T.settings.noLimit : T.settings.minutes(m));
+  /** Choices for the memory limit per agent, in MB; 0 is off. */
+  const MEMORY_LIMITS = [0, 1024, 2048, 4096, 8192, 16384];
+  const memoryLabel = (mb: number) => (mb === 0 ? T.settings.memoryOff : T.settings.memorySize(mb));
   /** Choices for the memory size at which an assistant is tidied (Settings.compactTokens). */
   const COMPACT_TOKENS = [100_000, 150_000, 200_000, 300_000, 500_000];
   /** The server's default (DEFAULT_COMPACT_TOKENS in server/core/tidy.ts). */
@@ -110,6 +114,22 @@
             <span><b>{T.settings.keepAwake}</b><small>{T.settings.keepAwakeHelp}</small></span>
           </label>
         {/if}
+        <!-- Only where each agent's programs run in a group of their own (Linux, as a service). -->
+        {#if store.agentGroups && 'keepAgentProcesses' in s}
+          <label class="check">
+            <input type="checkbox" checked={s.keepAgentProcesses} onchange={(e) => store.updateSettings((n) => (n.keepAgentProcesses = e.currentTarget.checked))} />
+            <span><b>{T.settings.keepAgentProcesses}</b><small>{T.settings.keepAgentProcessesHelp}</small></span>
+          </label>
+        {/if}
+        {#if store.agentGroups && 'agentMemoryLimitMb' in s}
+          <label class="mode">
+            <span>{T.settings.memoryLimit}</span>
+            <select value={s.agentMemoryLimitMb ?? 0} onchange={(e) => store.updateSettings((n) => (n.agentMemoryLimitMb = Number(e.currentTarget.value)))}>
+              {#each MEMORY_LIMITS.includes(s.agentMemoryLimitMb ?? 0) ? MEMORY_LIMITS : [...MEMORY_LIMITS, s.agentMemoryLimitMb].sort((a, b) => a - b) as mb (mb)}<option value={mb}>{memoryLabel(mb)}</option>{/each}
+            </select>
+            <small>{T.settings.memoryLimitHelp}</small>
+          </label>
+        {/if}
         </fieldset>
         <label class="check">
           <input type="checkbox" checked={ui.advanced} onchange={(e) => ui.setAdvanced(e.currentTarget.checked)} />
@@ -149,6 +169,12 @@
             <option value="dark">{T.settings.themeDark}</option>
           </select>
         </label>
+      </section>
+
+      <section class="group" aria-labelledby="set-keys">
+        <!-- The keyboard shortcut list, also for devices without a "?" key (web/src/lib/find). -->
+        <h2 id="set-keys">{T.find.shortcuts}</h2>
+        <button class="btn" onclick={() => (find.shortcutsOpen = true)}>{T.find.showShortcuts}</button>
       </section>
 
       <section class="group" aria-labelledby="set-about">

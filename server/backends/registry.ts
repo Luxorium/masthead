@@ -8,6 +8,7 @@ import { PALETTE, type Effort, type TeamProfile, type TierSpec } from '../../sha
 import type { ClaudeInfo } from './claude/env.js';
 import { ClaudeBackend } from './claude/session.js';
 import { CodexBackend, type CodexOptions } from './codex/index.js';
+import { endReasonOf } from './codex/cli.js';
 import { codexTeamModels } from './codex/families.js';
 import { FakeBackend, fakeBackendSelected, secondFake } from './fake/index.js';
 import type { Backend, BackendInfo, ModelInfo } from './types.js';
@@ -62,7 +63,8 @@ export class BackendRegistry {
       ...(claude.error ? { error: claude.error } : {}),
       models: [],
     });
-    if (opts.codex !== false) this.backends.set('codex', new CodexBackend(opts.codex ?? {}));
+    // Why the app-server ended, for Codex's restart notice: the process's own exitReason() (codex/cli.ts).
+    if (opts.codex !== false) this.backends.set('codex', new CodexBackend({ endReason: (x) => endReasonOf(x.proc), ...(opts.codex ?? {}) }));
     for (const b of opts.extra ?? []) this.backends.set(b.id, b);
   }
 

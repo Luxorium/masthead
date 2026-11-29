@@ -40,6 +40,7 @@ Public `$state` fields:
 | `composer` | Unsent `ComposerDraft` per `composerKey`. |
 | `approvals` | Version 2: approval summaries for every conversation (`{id, convId, agentName, kind}`), for the badges in the chat list. |
 | `blobToken` | Version 2: the per-socket token for image URLs. |
+| `agentGroups` | 0.3.0: `state.agentGroups === true`, read from every `state`; false when the server leaves it out (elsewhere, and older servers). `SettingsView` shows `keepAgentProcesses` and `agentMemoryLimitMb` only when it is true (`web/test/agent-groups.test.ts`; added on branch `work/agent-scopes` for 0.3.0-beta.1, 2026-11-28). |
 | `clipped` | Ids of items that arrived clipped (`truncated`). |
 | `pages` | Per agent: `{ cursor, more, loading }` for paged transcripts. |
 | `remote` | `state.remote` and its `{t:'remote'}` updates. Only the local page gets it; `null` on a device or an older server. |
@@ -140,8 +141,8 @@ Full requests come with the subscribed chat: in the `conversation` snapshot (`pe
 
 For messages the store itself does not use:
 
-- `listen(t, fn)` calls `fn` for every server message of type `t`, after the store has handled it. It returns the function that stops listening. Used for `backends` (end of "Checking…"), `remote_audit` and `error` in the settings pieces, and by `progress.svelte.ts` for `conversation`, `agent`, `item`, `draft` and `items` ([below](#progress-without-asking-progressts-progresssveltets)).
-- `request(msg)` sends any message; when offline it shows `T.errors.notConnected` and returns false. Used for `check_backends`, `reset_profile`, `delete_profile`, `remote_settings`, `device_decision`, `device_role`, `device_revoke`, `remote_audit`, `forget_me`, and the store's own `compact_answer`, `compact_cancel`, `restore_agent` and `archive_items`.
+- `listen(t, fn)` calls `fn` for every server message of type `t`, after the store has handled it. It returns the function that stops listening. Used for `backends` (end of "Checking…"), `remote_audit` and `error` in the settings pieces, by `progress.svelte.ts` for `conversation`, `agent`, `item`, `draft` and `items` ([below](#progress-without-asking-progressts-progresssveltets)), and by `find.svelte.ts` for `search_results` ([find.svelte.ts](Source-Web-Components.md#findsveltets)).
+- `request(msg)` sends any message; when offline it shows `T.errors.notConnected` and returns false. Used for `check_backends`, `reset_profile`, `delete_profile`, `remote_settings`, `device_decision`, `device_role`, `device_revoke`, `remote_audit`, `forget_me`, the store's own `compact_answer`, `compact_cancel`, `restore_agent` and `archive_items`, and `search` from `find.svelte.ts`.
 
 ## Receiving (`receive()`)
 

@@ -1,6 +1,6 @@
 # Web components
 
-The Svelte components in `web/src/lib/`, `web/src/lib/transcript/`, `web/src/lib/team/` and `web/src/lib/composer/`, as of Masthead 0.2.0. Each reads from the shared `store` ([Web store](Source-Web-Store.md)) and sends its actions through it; none opens a socket itself. Image components are on [Images](Source-Web-Images.md), and the settings view with its team and remote-access parts on [Settings and remote access](Source-Web-Settings-and-Remote.md). The layout that places them is on [Web front end](Source-Web-Front-End.md#layout-appsvelte).
+The Svelte components in `web/src/lib/`, `web/src/lib/transcript/`, `web/src/lib/team/`, `web/src/lib/composer/` and `web/src/lib/find/`, as of Masthead 0.2.0 (the `composer/` and `find/` folders came later: [Finding, copying and shortcuts](#finding-copying-and-shortcuts-find)). Each reads from the shared `store` ([Web store](Source-Web-Store.md)) and sends its actions through it; none opens a socket itself. Image components are on [Images](Source-Web-Images.md), and the settings view with its team and remote-access parts on [Settings and remote access](Source-Web-Settings-and-Remote.md). The layout that places them is on [Web front end](Source-Web-Front-End.md#layout-appsvelte).
 
 All visible words come from `T` in `text.ts` ([Text and words](Source-Web-Text.md)), with a few exceptions named below. Agent names are always shown through `displayName()` from `shared/protocol.ts`: "bravo" is shown as "Bravo", "alpha-ii" as "Alpha II". Model names go through `modelLabel()`.
 
@@ -9,12 +9,14 @@ All visible words come from `T` in `text.ts` ([Text and words](Source-Web-Text.m
 ```
 App
 ├─ RemoteSignIn                      (remote device, not yet approved)
-├─ Sidebar ─ UsageMeter, SettingsMenu
+├─ FindLayer ─ ShortcutsDialog       (keys, shortcut list, announcer)
+├─ Sidebar ─ ChatSearch, UsageMeter, SettingsMenu
 ├─ main
+│  ├─ header ─ ChatMenu              (a chat is open)
 │  ├─ LeanNotice                     (one-time question, in every view)
 │  ├─ SettingsView                   (settings open)
 │  ├─ FirstRun                       (no backend can run)
-│  ├─ Transcript ─ UserItem, TextItem, ThinkingItem, ToolItem, QuestionItem,
+│  ├─ Transcript ─ UserItem, TextItem ─ CopyAnswer, ThinkingItem, ToolItem, QuestionItem,
 │  │               InboundItem, NoticeItem, DraftView, StatusLine ─ AgentSpan, Expander;
 │  │               Thumbs ─ ImageViewer
 │  └─ dock: DeviceRequestCard, PermissionCard, CompactCard, CompactProgress,
@@ -30,9 +32,11 @@ The chat list, the left column (or drawer). Props: `onhide` (the ⟨ button hide
 
 - "Masthead" and the hide button at the top.
 - "+ New chat" (`store.newConversation()`), only when `store.mayAct`.
-- The chats from `store.conversations`, in the order the server sends them. Each row: a pulsing dot when `c.busy`, the title, and a count badge "Needs your answer" from `store.waitingIn(id)` (approval summaries in version 2). The open chat is highlighted.
+- Once there is at least one chat, [ChatSearch](#chatsearchsvelte): the search box and the "Needs you" and "Working" filters.
+- The chats from `find.shown` ([find.svelte.ts](#findsveltets)): `store.conversations`, in the order the server sends them, narrowed by the search and the filter. Each row: a pulsing dot when `c.busy`, the title, and a count badge "Needs your answer" from `store.waitingIn(id)` (approval summaries in version 2). The open chat is highlighted.
 - Delete (×), only with `mayAct`: the first press turns it into "Delete?" for 3 s; a second press sends `{t:'delete'}`.
-- Empty list: "Your chats appear here."
+- Empty list: "Your chats appear here." When there are chats but none matches the search or filter: "No chats match." and a "Show all chats" button (`find.clear()`). Since the search in messages (0.3.0) these show only when no chat was found in the messages either and no message search is pending (`find.textHits` empty, `find.searching` false).
+- While the search box holds 2 characters or more, [MessageHits](#messagehitssvelte) below the list: chats found by the text of their messages.
 - `UsageMeter`, only once some usage has been reported.
 - The foot: a red dot and "Not connected" only while disconnected, then the ⚙ button.
 
@@ -54,7 +58,7 @@ The open agent's chat: `store.viewItems`, `store.viewDraft` and `store.viewAgent
 The `web/src/lib/transcript/` components. Each takes one `item` prop of its kind (except `DraftView` and `StatusLine`).
 
 - **`UserItem.svelte`:** the person's message in a bubble. 0.2.0 items carry the pictures (`BlobRef[]`), shown with `Thumbs`; 0.1.x items stored only a count, shown as "2 pictures attached". An item with `answers` (0.3.0, the answer to the main assistant's question card) shows "Your answer" and a list of each question with its answer (`<dl>`) in place of the text.
-- **`TextItem.svelte`:** the assistant's text, `renderMarkdown` into a `.md` block.
+- **`TextItem.svelte`:** the assistant's text, `renderMarkdown` into a `.md` block, followed by [CopyAnswer](#copyanswersvelte) with the Markdown source.
 - **`ThinkingItem.svelte`:** a closed `<details>` "Thought" with the thinking as Markdown.
 - **`ToolItem.svelte`:** one line from `toolLine()` (verb and target), a running dot while not done, "failed" on errors, and a chevron. A file change ([`fileChanges()`](#diffts-and-diffviewsvelte)) adds its counts to the line: "Edited /w/a.ts (+14 −1)", "Wrote /w/b.md (38 lines)", with "14 lines added, 1 removed" for screen readers. Clicking opens the input and result ("(empty)" if blank). The input is a [`DiffView`](#diffts-and-diffviewsvelte) for a file change, the command text (with what it is for, and "In <folder>" when given) for `Bash` and Codex's `shell`, and pretty JSON for anything else. If the item arrived clipped, opening it calls `store.fetchFull()`; a clipped input is `{clipped}`, so it shows as JSON until the whole item arrives. Tool images show as thumbnails even when the line is closed, because a screenshot is usually the point of the call.
 - **`QuestionItem.svelte`** (0.3.0): an `ask_person` call, drawn by `Transcript` in place of `ToolItem` when `askQuestions(item)` (`web/src/lib/tools.ts`) reads its questions: null for any other tool, or for input that is missing or arrived clipped, which then shows as an ordinary tool line. Props `item` and `questions`. A `role="group"` box headed "? Alpha asked you" (`T.card.asked`), each question with "(choose any)" for multi-select, and its options as read-only chips (an option's description as the chip's title). A failed call gets the error border. The live card is in the dock; the answer follows as the person's message.
@@ -233,6 +237,170 @@ The usage line in the sidebar foot: "Usage" and the window closest to its limit 
 ## AnswerMarker.svelte
 
 `web/src/lib/transcript/AnswerMarker.svelte` (0.2.1), mounted by the `Composer` above the box in an existing chat. A button "? Waiting for your answer" (tooltip "Alpha asked you a question. Show it") when the main assistant's chat is on screen, no question card is open in it (0.3.0: the card already points at what is asked), and `openQuestion()` finds a question in it that more items came after and the person has not answered ([progress.ts](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets)). A click calls `progress.showItem(id)`, and `Transcript` scrolls to the question, highlights it and focuses it. It goes as soon as the person writes. Not shown while a helper's chat is open. 44 px tall on touch screens.
+
+## Finding, copying and shortcuts (`find/`)
+
+`web/src/lib/find/` holds the chat list's search and filters, Copy under an answer, Export as Markdown from the chat's ⋯ menu, the tab title's count and the keyboard shortcuts. It began all in the page. The search in messages' text (0.3.0) added the only server part: the `search` and `search_results` messages, additive in protocol 2 ([Browser/server protocol](Browser-Server-Protocol.md#page--server)), answered by `server/app/search.ts` ([Searching saved chats](Source-App.md#searching-saved-chats-searchts)). No on-disk format changed. The logic is in four pure files (`filter.ts`, `keys.ts`, `exportChat.ts`, `clipboard.ts`), the state in one object (`find.svelte.ts`), and the words in `T.find` ([Text and words](Source-Web-Text.md#textts)). What a person sees is on the guide page [Finding chats, copying, exporting and keyboard shortcuts](../guide/finding-copying-and-shortcuts.md).
+
+**Shortcut rules** (`keys.ts`, applied by `FindLayer`): nothing fires while the person types in a field, except ↑ in an empty message box; nothing fires with Ctrl, Alt or Cmd held (those belong to the browser and screen readers); nothing fires inside a widget with keys of its own (menus, list boxes, the team tree, tab lists, radio groups, sliders, dialogs, and the question, approval, device-request and tidy-up cards, which are `role="alertdialog"`); key repeats are ignored; Esc never stops work, it only leaves the message box or closes things; and no key stops, deletes or approves anything. The single keys can be turned off per device (WCAG 2.1.4, character key shortcuts).
+
+### filter.ts
+
+`web/src/lib/find/filter.ts`: pure functions, no DOM and no store. The sidebar, the next/previous keys and the tab title use them.
+
+- `fold(s)`: lower case with accents removed (NFKD, then combining marks dropped), so "Cafe" finds "Café".
+- `queryWords(query)`: the folded query split on white space.
+- `matches(c, words)`: every word appears somewhere in the folded title and folder (`cwd`), in any order; no words matches every chat. The folded text is cached per title and folder in a `Map`, cleared once it holds over 4,000 entries, because typing re-filters on every key.
+- `filterChats(chats, query, filter, waiting)`: the chats to show, in the list's order. `ChatFilter` is `'all'`, `'needs'` (only chats with `waiting(id) > 0`) or `'working'` (only `busy` chats). With no words and `'all'` it returns the same array.
+- `stepChat(ids, current, step)`: the id one step (+1 or −1) from `current`. With none open, or the open chat not in the list, it gives the first id. Past either end it gives `null`: no wrap-around.
+- `tabTitle(chatTitle, waiting, app)`: "Title · Masthead" (or "Masthead" with no chat), with "(N) " in front while `waiting > 0`; above 99 it shows "(99+)".
+
+### keys.ts
+
+`web/src/lib/find/keys.ts`: `shortcutFor(press, ctx)` decides which shortcut a key press is, as a pure function. `KeyPress` is the part of a `KeyboardEvent` it reads (so tests pass plain objects); `KeyContext` is `{ singleKeys, messageEmpty }`. It returns a `Shortcut` (`'help'`, `'search'`, `'next'`, `'prev'`, `'message'`, `'recall'`, `'escape'`) or `null`, checking in this order:
+
+1. A press another handler already used (`defaultPrevented`), or an input method composing (`isComposing`, `keyCode` 229): `null`.
+2. Escape: `'escape'`, unless Ctrl, Alt or Meta is held.
+3. ↑ without modifiers or Shift: `'recall'` only when the target is the message box (`#message`) and it is empty.
+4. Ctrl, Alt or Meta held, a repeat, or `singleKeys` off: `null`.
+5. `isTyping(target)` or inside a widget with keys of its own (`OWN_KEYS`: `role` menu, menubar, listbox, tree, grid, tablist, radiogroup, slider, alertdialog or dialog, or a `<dialog>`): `null`. `isTyping()` is true for `input`, `textarea`, `select`, editable content, and anything inside `role` textbox, searchbox, combobox or spinbutton.
+6. `?` gives `'help'` and `/` gives `'search'`, with Shift allowed (many layouts need it for these). Otherwise Shift gives `null`. `j`, `k` and `m` give `'next'`, `'prev'` and `'message'`. On a keyboard that types another script, a letter whose `code` is `KeyJ`, `KeyK` or `KeyM` is matched by that position.
+
+So ↑ and Esc keep working with single keys turned off.
+
+### find.svelte.ts
+
+`web/src/lib/find/find.svelte.ts` exports one object, `find`, `focusChat()` and the `TextHit` type. Only the search in messages' text talks to the server.
+
+| Field | Meaning |
+|---|---|
+| `query` | What is typed in the search box. |
+| `filter` | `'all'`, `'needs'` or `'working'`. |
+| `shortcutsOpen` | The shortcut list is open. |
+| `singleKeys` | The single keys (? / j k m) are on. Kept per device in `localStorage` as `masthead.singleKeys`: `'0'` is off, anything else or nothing is on (the default). `setSingleKeys(on)` writes `'1'` or `'0'`; if storage is refused (private mode) the choice lasts for the page load. |
+| `announce` | The polite announcement. `say(words)` empties it and sets it 60 ms later, so the same words are read again. |
+| `exporting` | An export is gathering the older messages. |
+| `shown` (derived) | `filterChats(store.conversations, query, filter, store.waitingIn)`: what the sidebar lists. |
+| `active` (derived) | A search or a filter is on. |
+| `waitingTotal` (derived) | `store.waitingIn()` summed over every chat: the tab title's count, the same counts as the list's badges. |
+| `needsCount`, `workingCount` (derived) | The numbers on the two filter buttons. |
+| `hits` | What the server found for `hitsQuery` (`TextHit[]`: `convId`, `agentId`, `itemId`, `snippet`). |
+| `hitsQuery` | The search term the hits are for. Hits for any other term are not shown. |
+| `partial` | The server said a cap stopped its search: there may be more. |
+| `searching` | A message search is waiting to be sent or answered. |
+| `textHits` (derived) | `{conv, hit}` pairs for "In messages": empty under 2 characters or when `hitsQuery` is not the trimmed `query`; leaves out chats no longer in `store.conversations` and chats already in `shown`; "Needs you" and "Working" apply as in `shown`. |
+
+Methods:
+
+- `setFilter(f)` turns a filter on, or off when it is already on; `clear()` empties the search and the filter.
+- `focusSearch()` opens the chat list if it is hidden and draws it at once (`flushSync()`), then focuses and selects `#chat-search`, all within the key press.
+- `step(dir)` opens the next or previous chat (`stepChat`). It walks `shown` while the list is open and a search or filter is on, otherwise every chat. Opening a chat moves focus to the message box, so it draws the chat at once (`flushSync()`) and puts focus back on the chat's row in the list (`aside.left .row.active .open`), or on the chat itself (`focusChat()`) when the list is hidden, within the same key press: the next j, k or ? is never typed into the box. Then it announces "Opened <title>".
+- `focusMessage()` closes the chat-list drawer on a narrow screen and the team drawer when the screen is not wide, draws at once (`flushSync()`) if it closed one, then focuses `#message`. `focusSearch()`, `step()` and `focusMessage()` are synchronous: none waits for a tick or a timer.
+- `recall()` finds the last `user` item with text and no `answers` in `store.viewItems` (the chat on screen): an answer to a question card is not a typed message, so it is skipped and, only if the composer's text is empty, puts it there with the caret at the end. It does not send. Returns whether it did.
+- `exportChat()` exports the agent on screen (`store.viewAgent`: the main chat, or the helper's chat being viewed). `loadAll()` first loads every older page: every 40 ms it calls `store.loadEarlier()` when a page is not already loading (protocol version 2 `items` requests with a `before` cursor, `Store.PAGE` = 100 items), until `store.pages[id].more` is false. It gives up when 20 seconds have passed or the socket is not connected; the file is then built from what is loaded, with `incomplete` set. When another chat or another agent's chat is on screen (checked by `loadAll()` on every pass and again by `exportChat()` after it), the export is cancelled: no file, no download, no announcement, because `store.open()` has already emptied the old chat's items. The Markdown from `chatMarkdown()` is downloaded as a `text/markdown;charset=utf-8` Blob through a hidden `<a download>`, named by `safeFileName()` (with the helper's display name added for a helper's chat). The object URL is revoked after 60 s. It announces "Saved <file name>".
+
+Search in messages' text (0.3.0):
+
+- `queueTextSearch(query)`, called by `ChatSearch`'s `$effect` whenever `find.query` changes: clears the pending timer. Under 2 characters (trimmed), without protocol 2 (`store.v2`) or while not connected it sets `searching` to false and sends nothing. Otherwise it sets `searching` and, 250 ms later, sends `{t:'search', query, ref: 'find-<n>'}` through `store.request()`, with a new `n` each time; if the socket is gone by then, `searching` goes back to false.
+- `textResults(msg)`, called for every `search_results` (the module registers it with `store.listen()` when it loads): ignored unless `ref` is the latest one sent, so a late answer to an older term is dropped. It sets `hits`, `partial` and `hitsQuery` (the term that was sent) and clears `searching`.
+- `openHit(hit)`: opens the chat with `store.open(convId, agentId)`, or with no agent when the hit is in the main agent's chat. Then every 50 ms, for up to 3 s and only while that chat is still on screen, it waits for the agent's items; once they are there, and if the hit's item is among them, it calls `progress.showItem(itemId)` and [Transcript](#transcriptsvelte) scrolls to the message and highlights it. The first page loaded holds the newest 100 items (`Store.PAGE`) and the server searches 400, so an older hit opens the chat at its newest messages.
+
+`focusChat()` gives the chat's scrolling area (`main .scroll`) `tabindex="-1"` and focus, without scrolling.
+
+### exportChat.ts
+
+`web/src/lib/find/exportChat.ts`: a chat as Markdown, built from the items the page already holds. Pure: no DOM, no store.
+
+`chatMarkdown(input)` takes `ExportInput`: `title`, `cwd`, `createdAt`, `exportedAt`, `agentName`, `helper` (set for a helper's chat, with its task `title`), `items`, `incomplete` and an optional `date` formatter (by default the person's locale, medium date and short time). The file:
+
+```markdown
+# Fix the tests
+
+- Folder: `/work/site`
+- Started: …
+- Exported: …
+- Helper's chat: Bravo · Run the tests
+- Earlier messages could not be loaded, so this file starts later in the chat.
+
+---
+
+## You
+
+…the person's message, as written…
+
+## Alpha
+
+…the answer, as written…
+
+- Read `src/app.ts`
+- Ran `npm test` (failed)
+```
+
+The "Helper's chat" line is there only for a helper's chat, and the "Earlier messages" line only when `incomplete` is set.
+
+- A `## You` or `## <Agent name>` heading each time the speaker changes; tool lines and picture lines sit under the agent that made them.
+- Tool calls: one line from `toolLine(name, input, false)` (the finished verb) and the target as a code span, with "(failed)" when `isError`.
+- A question card an agent asked (0.3.0: a `tool` item that `askQuestions()` in `tools.ts` reads as an `ask_person` call with well-formed questions) is not a tool line: "**Alpha asked you**" (`T.card.asked`), then one `- <question> (<choice>, <choice>)` line per question, without the brackets when it has no choices, each escaped with `inline()`.
+- Tasks, reports and messages from other agents: `## Asked by Alpha`, `## Bravo finished`, `## Bravo says` (the transcript's own words), each with its own heading.
+- Notices: quoted lines (`> `); an error notice starts with "**Problem:**".
+- Thinking items are left out. Pictures, the person's (`BlobRef[]`, or a 0.1.x count) or a tool's, become one line such as "_(2 pictures, not included)_".
+- The person's answer to a question card (a `user` item with `answers`) becomes "**Your answer**" and one `- <question>: <answer>` line per question, both escaped with `inline()`, instead of the item's text.
+- Messages are kept as written, blank lines inside them (code blocks included) too: nothing squeezes the whole file. Only CRLF is made LF, blank lines at the start and white space at the end of a message are trimmed, and `closeFences()` closes a code fence left open at the end of a message, so the rest of the file is not swallowed into it.
+
+Helpers, also exported for tests: `inline(s)` makes one line of plain text (white space collapsed, ``\ ` * _ [ ] < > # | ~`` escaped) for titles, names and verbs; `codeSpan(s)` wraps any text, backticks included, in a run of backticks one longer than the longest inside it (with a space of padding when it starts or ends with one); `closeFences(text)` closes an open ```` ``` ```` or `~~~` fence (a fence closes only with the same character, at least as long, and nothing after it but spaces; a backtick fence whose info string holds a backtick is not a fence).
+
+`safeFileName(title, extra?)` makes a name every system accepts: `"<title> - <extra>"` when `extra` is given (a helper's name, "Fix the tests - Bravo.md"), NFC, every character forbidden on Windows, macOS or Linux (`< > : " / \ | ? *`), control characters and text-direction marks (U+200E–F, U+202A–E, U+2066–9) replaced by spaces, spaces collapsed, no leading dot or space (a hidden file), at most 60 characters (well under 255 bytes in UTF-8), no trailing dot or space (Windows), "chat" when nothing is left, an `_` in front of a Windows device name (CON, PRN, AUX, NUL, COM0–9, LPT0–9, also with an extension), then ".md".
+
+### clipboard.ts
+
+`web/src/lib/find/clipboard.ts`: `copyText(text, doc?, clip?)` returns whether the text was copied. It tries `navigator.clipboard.writeText()`. If that is missing or refused (a page over plain http on another device, a denied permission, an older phone browser), it puts the text in a hidden read-only `textarea` (fixed, 1 px, transparent, `aria-hidden`, 16 px text so a phone does not zoom), selects it and calls `document.execCommand('copy')`, then gives focus back to what had it. `false` when both fail. `CopyAnswer` and the code-block Copy in [markdown.ts](Source-Web-Front-End.md#rendering-markdown-safely-markdownts) use it.
+
+### FindLayer.svelte
+
+`web/src/lib/find/FindLayer.svelte`, mounted once by `App` in the signed-in layout. It listens to `keydown` on the window, asks `shortcutFor()` (with `find.singleKeys` and whether `#message` is empty), and acts:
+
+- `'escape'`: only when the press is in the message box and no dialog is open, it moves focus to the chat (`focusChat()`) and calls `preventDefault()`; it never stops or clears anything. Other Escapes are left to their own handlers (menus, dialogs, the search box, the drawers in `App`).
+- `'recall'`: `find.recall()`, with `preventDefault()` only when it filled the box.
+- The other shortcuts do nothing while a dialog is open (the shortcut list, the settings view, any `role="dialog"`, an `aria-modal` alertdialog or an open `<dialog>`). Otherwise `preventDefault()` and: `'help'` opens the list, `'search'` → `focusSearch()`, `'next'`/`'prev'` → `step(±1)`, `'message'` → `focusMessage()`.
+
+It renders `ShortcutsDialog` while `find.shortcutsOpen`, and a polite `.sr-only` live region holding `find.announce` ("Copied", "Opened …", "Saved …").
+
+### ShortcutsDialog.svelte
+
+`web/src/lib/find/ShortcutsDialog.svelte`: the shortcut list, a modal `<dialog>` opened with `showModal()` (the `open` attribute where that is missing), labelled by its heading "Keyboard shortcuts". It opens from ? or from Settings' "Show keyboard shortcuts" button, because phones have no ? key. It focuses its × ("Close keyboard shortcuts"). A table lists `T.find.keys`; ↑ carries a spoken name, "Up arrow", for screen readers. Its last row, "1–9 On a question card: choose that answer", describes the question card's own number keys ([PermissionCard](#permissioncardsvelte)); `keys.ts` never handles digits and stays out of the card (`role="alertdialog"`), so the two cannot clash, and the single-key switch does not turn the card's keys off. Under it, "Single keys work when you are not typing. Esc never stops work." and a checkbox "Use single-key shortcuts" with "Turn this off if the keys get in the way, for example of a screen reader.", which calls `find.setSingleKeys()`. Esc (its `keydown` and the dialog's `cancel` event), × or a click on the backdrop closes it, and focus goes back to the element that had it when it opened, if that is still on the page. The × and the checkbox row are 44 px on touch screens.
+
+### ChatMenu.svelte
+
+`web/src/lib/find/ChatMenu.svelte`, in the header beside the chat title whenever a chat is open. Prop `onrename` (App's `startRename`, the same as clicking the title). The "⋯" button has `aria-haspopup="menu"`, `aria-expanded`, `aria-controls` and the label and tooltip "Chat options". The `role="menu"` holds:
+
+- **Rename**, only with `store.mayAct`.
+- **Export as Markdown**, on every device that can read the chat (also a `read` device). While `find.exporting` it reads "Preparing…" and is disabled with `aria-busy`; when the export ends the menu closes and focus returns to ⋯.
+
+Opening focuses the first item. ↓ and ↑ move (wrapping), Home and End go to the ends, Esc closes and puts focus back on ⋯, Tab closes and lets focus move on, and a press anywhere else closes it. The button and items are 44 px on touch screens. Being a `role="menu"`, single-key shortcuts stay out of it.
+
+### ChatSearch.svelte
+
+`web/src/lib/find/ChatSearch.svelte`, shown by `Sidebar` above "Chats" once there is at least one chat, inside `role="search"`:
+
+- `<input type="search" id="chat-search">` bound to `find.query`, with placeholder and `aria-label` "Search chats", no autocomplete or spell check. Filtering happens as the person types. Esc with text in the box clears it and calls `preventDefault()`, so `App` does not also close the drawer; a second Esc does.
+- × "Clear search" while there is text; it clears and puts focus back in the box.
+- A group "Show only" with two `aria-pressed` buttons, "Needs you" and "Working", each with its count when above 0 (`find.needsCount`, `find.workingCount`). Pressing one again turns it off; only one is on at a time.
+- An `$effect` that calls `find.queueTextSearch(find.query)` whenever the box changes, so the messages are searched too ([find.svelte.ts](#findsveltets)).
+- A polite `.sr-only` live region (`spoken`) while a search or filter is on: "3 chats shown" for the chats listed and, once the message search has answered with any, "1 more found in messages" (`T.find.alsoInMessages`), joined by a comma ("2 chats shown, 1 more found in messages"). "No chats match." only when neither found any and no message search is pending; empty while one is pending with nothing listed.
+
+On touch screens the box and buttons are 44 px and the box uses 16 px text, so a phone does not zoom.
+
+### MessageHits.svelte
+
+`web/src/lib/find/MessageHits.svelte` (0.3.0), placed by [Sidebar](#sidebarsvelte) under the chat list while the search box holds 2 characters or more. Prop `onpick` (the sidebar's, so `App` closes the drawer on a narrow screen). The server does the reading ([search.ts](Source-App.md#searching-saved-chats-searchts)).
+
+- With `find.textHits`: the label "In messages" (`#msg-hits-label`) and a list it labels, one button per chat (keyed by `convId`) holding the chat's title and the snippet, each on one line and cut with an ellipsis by CSS. A click calls `find.openHit(hit)` and `onpick()`. Under the list, while `find.partial`: "There may be more. Add a word to narrow the search."
+- With no text hits, while `find.searching` and no chat matched by title: "Searching messages…".
+- Otherwise nothing. The buttons are 44 px tall on touch screens.
+
+### CopyAnswer.svelte
+
+`web/src/lib/find/CopyAnswer.svelte`, under every agent answer (`TextItem`). Prop `text`: the answer's Markdown source, which is what is copied. The button says "Copy" (`aria-label` "Copy this answer"); after `copyText()` it says "Copied" for 1.6 s, or "Couldn't copy" for 5 s with the tooltip "Couldn't copy. Select the text and copy it instead.", and `find.say()` announces the same to screen readers. It is hidden with `opacity: 0`, not `visibility`, so the keyboard still reaches it, and shows when the item is hovered, when it has focus and while it shows a result. On touch screens it is always shown, 44 px tall, with negative margins so it adds little height.
 
 ## statusWords() and STATUS_LABEL
 

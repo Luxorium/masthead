@@ -41,10 +41,13 @@ export function lastStopNotice(s: LastStop | null): string | null {
 
 /**
  * Reads and removes the marker, so it is reported once. Only under systemd (INVOCATION_ID is set for a
- * unit's processes) and when XDG_RUNTIME_DIR is known; null otherwise or when there is no marker.
+ * unit's processes), as the unit's main process (SYSTEMD_EXEC_PID, when systemd sets it) and when
+ * XDG_RUNTIME_DIR is known; null otherwise or when there is no marker.
  */
-export function takeLastStop(env: Record<string, string | undefined> = process.env): LastStop | null {
+export function takeLastStop(env: Record<string, string | undefined> = process.env, pid: number = process.pid): LastStop | null {
   if (!env.INVOCATION_ID || !env.XDG_RUNTIME_DIR) return null;
+  // Started from a shell inside the service (it inherits INVOCATION_ID), not as it: not ours to read.
+  if (env.SYSTEMD_EXEC_PID && Number(env.SYSTEMD_EXEC_PID) !== pid) return null;
   const file = join(env.XDG_RUNTIME_DIR, LAST_STOP_FILE);
   let text: string;
   try {

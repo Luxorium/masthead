@@ -64,7 +64,7 @@ A union on `type`:
 | `Input` | `from: 'agent' \| 'person' \| 'masthead'` | yes |
 | `TurnStarted` | | no (arrives as `Status`) |
 | `TurnEnded` | `text`, `error?`, `interrupted`, `usageLimit?` | yes |
-| `ProcessLost` | `error`, `usageLimit?` | yes |
+| `ProcessLost` | `error`, `usageLimit?`, `brief?` (what the parent's report says instead of `error`) | yes |
 | `Asked` | `from` (recipient id) | yes |
 | `AnswerArrived` | | yes |
 | `RecipientTurnEnded` | `recipientIsLead`, `interrupted` | yes |

@@ -1,6 +1,8 @@
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import { Marked, type Tokens } from 'marked';
+import { copyText } from './find/clipboard.ts';
+import { T } from './text.ts';
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -130,8 +132,9 @@ export function handleCopyClick(ev: MouseEvent): void {
   const btn = (ev.target as HTMLElement | null)?.closest?.('[data-copy]') as HTMLElement | null;
   if (!btn) return;
   const code = btn.parentElement?.querySelector('code')?.textContent ?? '';
-  void navigator.clipboard.writeText(code).then(() => {
-    btn.textContent = 'Copied';
-    setTimeout(() => (btn.textContent = 'Copy'), 1200);
+  // The same two ways as copying a whole answer (find/clipboard.ts); says so when neither works.
+  void copyText(code).then((ok) => {
+    btn.textContent = ok ? T.find.copied : T.find.copyFailedShort;
+    setTimeout(() => (btn.textContent = T.find.copy), ok ? 1200 : 3000);
   });
 }
