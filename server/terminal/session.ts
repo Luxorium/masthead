@@ -73,8 +73,8 @@ export class TerminalSession {
     this.load(id);
   }
 
-  newConversation(): void {
-    if (this.creating) { this.fail('Finish or cancel the pending new conversation first.'); return; }
+  newConversation(): boolean {
+    if (this.creating) { this.fail('Finish or cancel the pending new conversation first.'); return false; }
     if (this.state.convId) this.send({ t: 'unsubscribe', convId: this.state.convId });
     this.state.convId = null;
     this.sendRefs.clear();
@@ -82,7 +82,9 @@ export class TerminalSession {
     this.state.agents = [];
     this.requests = [];
     this.resetTranscript();
+    this.state.error = null;
     this.refresh();
+    return true;
   }
 
   sendMessage(text: string, options: SendOptions = {}): string | null {

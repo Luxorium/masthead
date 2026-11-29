@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AgentInfo, ConversationMeta, PermissionRequest } from '../shared/protocol.ts';
-import { renderDraft, renderPending, renderTerminalScreen, renderTranscriptItem } from '../server/terminal/render.ts';
+import { renderDraft, renderPending, renderTerminalScreen, renderTranscriptItem, wrapTerminalRow } from '../server/terminal/render.ts';
 import { terminalTextWidth } from '../server/terminal/text.ts';
 
 const request: PermissionRequest = {
@@ -60,4 +60,39 @@ test('screen presents history, team status, paging and pending without terminal 
   assert.match(team, /without a working place/);
   const chat = renderTerminalScreen({ width: 80, mode: 'chat', conversation, agents: [agent], selectedAgentId: 'a', more: true, pending: [{ kind: 'permission', request }], status: 'Working', queue: '2 messages' }).join('\n');
   for (const expected of ['Status: Working', 'Queue: 2 messages', '/older', '/pending']) assert.ok(chat.includes(expected));
+});
+
+
+test('prose wraps at word boundaries and preserves safe content', () => {
+  assert.deepEqual(wrapTerminalRow('one two three', 7), ['one ', 'two ', 'three']);
+  assert.deepEqual(wrapTerminalRow('abcdefgh', 3), ['abc', 'def', 'gh']);
+  const rows = wrapTerminalRow('safe\x1b]52;data\x07 and 😀', 8, true);
+  safeRows(rows, 8);
+  assert.equal(rows.join(''), 'safe\\x1B]52;data\\x07 and 😀');
+  assert.deepEqual(wrapTerminalRow('a\nb', 8, true), ['a', 'b']);
+});
+
+test('tool calls default to a single safe status summary and can show full details', () => {
+  const tool = { id: 'tool', ts: 0, kind: 'tool' as const, name: 'Bash', input: { command: 'echo \x1b]52;secret\x07 && more' }, result: 'complete result', done: false };
+  const summary = renderTranscriptItem(tool, 40);
+  assert.equal(summary.length, 1);
+  safeRows(summary, 40);
+  assert.match(summary[0]!, /Tool \(running\): Running/);
+  assert.doesNotMatch(summary[0]!, /complete result/);
+  assert.match(renderTranscriptItem({ ...tool, done: true, isError: true }, 80)[0]!, /Tool \(error\)/);
+  assert.match(renderTranscriptItem({ ...tool, done: true }, 80)[0]!, /Tool \(done\)/);
+  const details = renderTranscriptItem(tool, 12, { toolDetails: true });
+  safeRows(details, 12);
+  assert.ok(details.join('').includes(JSON.stringify(tool.input.command).slice(1, -1)));
+  assert.ok(details.join('').includes('complete result'));
+});
+
+test('heading can be omitted and large narrow content does not overflow call arguments', () => {
+  assert.equal(renderTerminalScreen({ width: 80, mode: 'chat', heading: false }).includes('Masthead'), false);
+  assert.equal(renderTerminalScreen({ width: 80, mode: 'chat' })[0], 'Masthead');
+  const body = 'x'.repeat(150_000);
+  const rows = renderTerminalScreen({ width: 1, mode: 'chat', items: [{ id: 'large', ts: 0, kind: 'text', text: body }] });
+  assert.ok(rows.join('').includes(body));
+  const pending = renderPending([{ kind: 'permission', request: { ...request, input: body } }], 1);
+  assert.ok(pending.join('').includes(body));
 });

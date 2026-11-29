@@ -1,16 +1,17 @@
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { clearScreenDown, createInterface, cursorTo, emitKeypressEvents, moveCursor } from 'node:readline';
 import type { Key } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type { ReadStream, WriteStream } from 'node:tty';
 import type { Item, Question } from '../../shared/protocol.js';
+import { VERSION } from '../../shared/protocol.js';
 import type { ClientMsgV2, ServerMsgV2 } from '../../shared/protocol-v2.js';
 import { TerminalEditor } from './editor.js';
-import { renderDraft, renderPending, renderTerminalScreen, renderTranscriptItem } from './render.js';
+import { renderDraft, renderPending, renderTerminalScreen, renderTranscriptItem, wrapTerminalRow } from './render.js';
 import { TerminalSession } from './session.js';
 import type { TerminalPending } from './session.js';
-import { sanitizeTerminalText } from './text.js';
+import { sanitizeTerminalText, terminalTextWidth } from './text.js';
 
 export interface TerminalConnection {
   send(message: ClientMsgV2): void;
@@ -29,9 +30,16 @@ const HELP = [
   'Chats: /new [folder], /history, /resume N, /transcript, /older',
   'Teams: /profiles, /profile N, /team, /agent NAME or N, /lead',
   'Requests: /pending, /review N, /allow N, /deny N, /answer N, /trust N, /cancel N',
-  'Work: /stop stops the whole chat. /send TEXT sends literal text or an agent command.',
-  'Enter sends. Up and Down recall input. Ctrl+C clears input. Ctrl+D on empty input or /quit detaches.',
+  'Work: /stop stops the chat. /details N shows a tool call. /send TEXT sends an agent command.',
+  'Enter sends. Tab completes /commands. Up and Down recall input. Ctrl+C clears input or leaves a form.',
+  'Ctrl+D on empty input or /quit detaches. Work can continue.',
 ];
+const COMMANDS = [
+  '/agent', '/allow', '/answer', '/cancel', '/compact', '/deny', '/details', '/help', '/history', '/lead',
+  '/new', '/older', '/pending', '/profile', '/profiles', '/quit', '/resume', '/review', '/send', '/stop',
+  '/transcript', '/trust',
+] as const;
+const TONES = { brand: 36, you: 32, reply: 37, request: 33, error: 31, tool: 34 };
 
 type QuestionForm = { id: string; questions: Question[]; answers: Map<string, string>; index: number };
 const number = (value: string): number => /^[1-9]\d*$/.test(value) ? Number(value) : 0;
@@ -45,6 +53,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   const term = options.term ?? process.env.TERM;
   const interactive = term !== 'dumb' && input.isTTY && output.isTTY && !!input.setRawMode;
   const bracketedPaste = interactive && term !== 'linux';
+  const color = interactive && !Object.hasOwn(process.env, 'NO_COLOR');
   const wasRaw = input.isRaw === true;
   const editor = new TerminalEditor();
   const session = new TerminalSession(message => connection.send(message));
@@ -58,6 +67,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   let pager: { rows: string[]; offset: number } | null = null;
   let pendingCount = 0;
   const pendingNumbers = new Map<string, number>();
+  const tools = new Map<string, number>();
   const shownItems = new Map<string, Item>();
   let shownPending = new Set<string>();
   let view: { conv: string | null; agent: string | null } | undefined;
@@ -68,6 +78,9 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   let draftRows = 0;
   let promptVisible = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let dirty = true;
+  let completions: string[] = [];
+  let preview: { draft: typeof state.draft; width: number; rows: string[] } | undefined;
   let commandRows: string[] = [];
   let olderRequested = false;
   let done = false;
@@ -78,6 +91,8 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
 
   const width = (): number => Math.max(1, output.columns ?? 80);
   const pageSize = (): number => Math.max(1, (output.rows ?? 24) - 4);
+  const wrap = (text: string): string[] => wrapTerminalRow(text, width());
+  const styled = (text: string, tone: keyof typeof TONES): string => color ? '\u001b[1;' + TONES[tone] + 'm' + text + '\u001b[0m' : text;
   const currentChat = () => state.conversations.find(chat => chat.id === state.convId);
   const currentAgent = () => state.agents.find(agent => agent.id === state.agentId);
   const numbered = (entry: TerminalPending) => {
@@ -135,17 +150,42 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     }
   }
 
+  function location(path: string): string {
+    const prefix = relative(homedir(), path);
+    const local = !prefix || prefix !== '..' && !prefix.startsWith('..' + sep) && !isAbsolute(prefix);
+    const shown = local ? (prefix ? '~' + sep + prefix : '~') : path;
+    return terminalTextWidth(shown) > width() - 8 ? '…' + sep + basename(path) : shown;
+  }
+
+  function renderItem(item: Item): string[] {
+    const rows = renderTranscriptItem(item, width());
+    if (item.kind === 'tool') {
+      let n = tools.get(item.id);
+      if (!n) { n = tools.size + 1; tools.set(item.id, n); }
+      return wrap('[' + n + '] ' + (rows[0] ?? 'Tool')).map(row => styled(row, 'tool'));
+    }
+    const first = rows[0];
+    if (first !== undefined) {
+      const tone = item.kind === 'user' ? 'you' : item.kind === 'text' ? 'reply'
+        : item.kind === 'notice' && item.level === 'error' ? 'error' : undefined;
+      const colon = first.indexOf(':');
+      if (tone && colon >= 0) rows[0] = styled(first.slice(0, colon), tone) + first.slice(colon);
+    }
+    return rows;
+  }
+
   function showChat(items = false): void {
     const chat = currentChat();
     const wantProfile = profile ?? state.defaultProfile;
     const selected = state.profiles.find(entry => entry.id === (chat?.profileId ?? wantProfile));
     const rows = renderTerminalScreen({
-      width: width(), mode: 'chat', conversation: chat, agents: state.agents,
-      selectedAgentId: state.agentId, items: items ? state.items : [], more: state.page.more,
+      width: width(), heading: false, mode: 'chat', conversation: chat ? { ...chat, cwd: location(chat.cwd) } : null,
+      agents: state.agents, selectedAgentId: state.agentId, more: state.page.more,
     });
-    if (!chat) rows.push('New chat', 'Folder: ' + sanitizeTerminalText(folder));
-    if (selected) rows.push('Team profile: ' + sanitizeTerminalText(selected.label));
-    if (!chat) rows.push('Type a message to start, or use /history to open a saved chat. /help lists the keys.');
+    if (!chat) rows.push('New chat', ...wrap('Folder: ' + location(folder)));
+    if (selected) rows.push(...wrap('Team profile: ' + selected.label));
+    if (!chat) rows.push('', ...wrap('Enter to send  /history to resume  /help for keys'), ...wrap(interactive ? 'Tab completes commands. Up and Down recall input.' : 'Enter /quit to detach.'));
+    if (items) for (const item of state.items) for (const row of renderItem(item)) rows.push(row);
     if (items) show(rows);
     else commandRows.push(...rows);
   }
@@ -160,7 +200,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       if (option.description) rows.push('     ' + sanitizeTerminalText(option.description));
     });
     rows.push('/text VALUE enters a literal answer. /back leaves the question open.');
-    show(rows);
+    show(rows.flatMap(wrap));
   }
 
   function answer(text: string): void {
@@ -222,10 +262,10 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
 
   function handle(line: string): void {
     const text = line.trim();
+    if (text === '/quit' || text === '/exit') { finish(0, 'Detached from Masthead.'); return; }
     if (pager) {
       if (!text) nextPage();
       else if (text === 'q' || text === '/back') pager = null;
-      else if (text === '/quit' || text === '/exit') finish(0, 'Detached from Masthead.');
       else commandRows.push('Enter for more, or q to return.');
       return;
     }
@@ -238,22 +278,21 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     const command = match && match[1]?.toLowerCase();
     const argument = match && match[2] || '';
     if (command === 'quit' || command === 'exit') { finish(0, 'Detached from Masthead.'); return; }
-    if (command === 'help') { show(HELP); return; }
+    if (command === 'help') { show(HELP.flatMap(wrap)); return; }
     if (!state.ready) { commandRows.push('Connecting to Masthead. Try again shortly.'); return; }
     switch (command) {
       case 'new':
-        session.newConversation();
-        if (!state.convId && !state.error) {
+        if (session.newConversation()) {
           const path = argument === '~' ? homedir() : argument.startsWith('~/') || argument.startsWith('~\\')
             ? resolve(homedir(), argument.slice(2)) : resolve(cwd, argument);
           folder = path;
           profile = null;
-          showChat();
+          if (view?.conv === null) showChat();
         }
         break;
       case 'history':
         historyIds = state.conversations.map(chat => chat.id);
-        show(renderTerminalScreen({ width: width(), mode: 'history', conversations: state.conversations }));
+        show(renderTerminalScreen({ width: width(), heading: false, mode: 'history', conversations: state.conversations }));
         break;
       case 'resume': {
         const id = historyIds[number(argument) - 1] ?? state.conversations.find(chat => chat.id === argument)?.id;
@@ -263,7 +302,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       }
       case 'team':
         teamIds = state.agents.map(agent => agent.id);
-        show(renderTerminalScreen({ width: width(), mode: 'team', agents: state.agents, selectedAgentId: state.agentId }));
+        show(renderTerminalScreen({ width: width(), heading: false, mode: 'team', agents: state.agents, selectedAgentId: state.agentId }));
         break;
       case 'agent': {
         const id = teamIds[number(argument) - 1] ?? state.agents.find(agent => agent.name.toLowerCase() === argument.toLowerCase())?.id;
@@ -285,7 +324,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
             ((profile ?? state.defaultProfile) === entry.id ? ' (selected)' : '') +
             (backend && !backend.available ? ' (lead program unavailable)' : '') +
             ' — ' + entry.tiers.map(tier => tier.label).join(' → '));
-        }), 'Use /profile N for the next chat.']);
+        }), 'Use /profile N for the next chat.'].flatMap(wrap));
         break;
       case 'profile': {
         if (state.convId) { commandRows.push('Use /new before choosing a profile for a new chat.'); break; }
@@ -299,6 +338,13 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       case 'transcript':
         showChat(true);
         break;
+      case 'details': {
+        const n = number(argument);
+        const tool = state.items.find(item => item.kind === 'tool' && tools.get(item.id) === n);
+        if (!tool) commandRows.push('Use a tool number from the transcript.');
+        else show(renderTranscriptItem(tool, width(), { toolDetails: true }));
+        break;
+      }
       case 'older':
         if (!state.page.more) commandRows.push('No earlier messages are loaded or available.');
         else if (!state.page.loading) { olderRequested = true; session.older(); }
@@ -325,25 +371,29 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     }
   }
 
-  function paint(): void {
-    timer = undefined;
-    if (done) return;
+  function collectRows(): string[] {
     const agent = currentAgent();
     const oldView = view;
-    if (state.ready && (!oldView || oldView.conv !== state.convId || oldView.agent !== state.agentId)) {
+    const changedView = !oldView || oldView.conv !== state.convId || oldView.agent !== state.agentId;
+    if (state.ready && changedView) {
       view = { conv: state.convId, agent: state.agentId };
       shownItems.clear();
-      shownPending.clear();
-      teamIds = [];
+      tools.clear();
+      if (oldView?.conv !== state.convId) teamIds = [];
       shownAgent = '';
       canPageBack = false;
       olderRequested = false;
+      if (!oldView) {
+        commandRows.push(...wrap('MASTHEAD  /  ' + VERSION).map(row => styled(row, 'brand')), '');
+      }
       if (!state.convId || agent) showChat();
     }
     const rows = commandRows;
     commandRows = [];
     if (state.status && state.status !== shownStatus) rows.push(sanitizeTerminalText(state.status) + '.');
-    if (state.error && state.error !== shownError) rows.push('Error: ' + sanitizeTerminalText(state.error));
+    if (state.error && state.error !== shownError) {
+      for (const row of wrap('Error: ' + state.error)) rows.push(styled(row, 'error'));
+    }
     shownStatus = state.status;
     shownError = state.error;
     if (agent) {
@@ -356,13 +406,13 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     for (const item of state.items) {
       if (shownItems.get(item.id) === item) continue;
       shownItems.set(item.id, item);
-      for (const row of renderTranscriptItem(item, width())) itemRows.push(row);
+      for (const row of renderItem(item)) itemRows.push(row);
     }
     if (itemRows.length && olderRequested && !state.page.loading) {
       olderRequested = false;
       show(['Earlier transcript', ...itemRows]);
-    } else if (itemRows.length > pageSize() && !oldView?.agent) {
-      rows.push('Recent transcript. Use /transcript to page through all loaded messages.');
+    } else if (interactive && itemRows.length > pageSize()) {
+      rows.push(...wrap('Recent transcript. Use /transcript to page through loaded messages.'));
       rows.push(...itemRows.slice(-Math.max(1, pageSize() - 2)));
     } else {
       for (const row of itemRows) rows.push(row);
@@ -380,25 +430,41 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     for (const entry of added) {
       const n = numbered(entry);
       const details = renderPending([entry], width(), [n]);
-      if (details.length <= pageSize() && !pager) rows.push(...details);
-      else rows.push('Request [' + n + '] — /review ' + n + ' to read the details.');
+      if (details.length <= pageSize() && !pager) rows.push(styled(details[0]!, 'request'), ...details.slice(1));
+      else rows.push(...wrap('Request [' + n + '] — /review ' + n + ' to read the details.').map(row => styled(row, 'request')));
     }
     if (commandRows.length) { for (const row of commandRows) rows.push(row); commandRows = []; }
+    return rows;
+  }
 
+  function paint(): void {
+    timer = undefined;
+    if (done) return;
+    const rows = dirty ? collectRows() : [];
+    dirty = false;
+    const agent = currentAgent();
     const prompt = pager ? 'page> ' : question ? 'answer> ' : sanitizeTerminalText(agent?.name ?? 'masthead') + '> ';
     if (interactive) {
       erase();
       print(rows);
       const draft = state.draft;
       const maxDraftRows = Math.max(0, Math.min(4, (output.rows ?? 24) - 2));
-      if (draft && maxDraftRows && !pager && !question) {
-        const preview = renderDraft({ ...draft, text: draft.text.slice(-Math.max(32, width() * 8)) }, Math.max(1, width() - 1));
-        const tail = preview.slice(-maxDraftRows);
+      const columns = Math.max(1, width() - 1);
+      if (maxDraftRows && completions.length) {
+        const suggestions = wrapTerminalRow(completions.join('  '), columns).slice(0, maxDraftRows);
+        print(suggestions);
+        draftRows = suggestions.length;
+      } else if (draft && maxDraftRows && !pager && !question) {
+        if (preview?.draft !== draft || preview.width !== columns) {
+          const lastText = draft.text.slice(-Math.max(32, columns * 8));
+          preview = { draft, width: columns, rows: renderDraft({ ...draft, text: lastText }, columns) };
+        }
+        const tail = preview.rows.slice(-maxDraftRows);
         print(tail);
         draftRows = tail.length;
       }
       const display = editor.display(prompt, width());
-      output.write(display.text);
+      output.write(styled(display.label, 'you') + display.text);
       cursorTo(output, display.cursor);
       promptVisible = true;
     } else if (rows.length || !promptVisible) {
@@ -409,9 +475,11 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     }
   }
 
-  function schedule(): void {
+  function schedule(refresh = true): void {
+    if (refresh) dirty = true;
     if (!done && !timer) timer = setTimeout(paint, 30);
   }
+  const onResize = () => schedule();
 
   function submit(line: string): void {
     if (done) return;
@@ -422,8 +490,18 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
 
   function onKey(text: string | undefined, key: Key): void {
     if (done) return;
+    if (key.name === 'tab' && !editor.inPaste && !question && !pager) {
+      completions = editor.empty ? ['Type / and press Tab to see matching commands.'] : editor.complete(COMMANDS);
+      schedule(false);
+      return;
+    }
+    completions = [];
     const action = editor.key(text, key);
-    if (action === 'submit') submit(editor.take(!question && !pager));
+    if (action === 'submit' && editor.overflow) {
+      editor.clear();
+      commandRows.push('Input was too long. Nothing was sent. Enter a shorter message.');
+      schedule();
+    } else if (action === 'submit') submit(editor.take(!question && !pager));
     else if (action === 'exit') finish(0, 'Detached from Masthead.');
     else if (action === 'cancel') {
       if (!editor.empty) editor.clear();
@@ -431,7 +509,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       else if (question) question = null;
       else finish(0, 'Detached from Masthead.');
     }
-    if (action) schedule();
+    if (action) schedule(false);
   }
 
   const onEnd = () => finish(0, 'Detached from Masthead.');
@@ -452,7 +530,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       lines.on('line', submit);
       lines.on('close', onEnd);
     }
-    output.on('resize', schedule);
+    output.on('resize', onResize);
     input.on('error', onError);
     output.on('error', onError);
     if (input === process.stdin) {
@@ -473,7 +551,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     input.off('keypress', onKey);
     input.off('end', onEnd);
     input.off('error', onError);
-    output.off('resize', schedule);
+    output.off('resize', onResize);
     output.off('error', onError);
     process.off('SIGINT', onInt);
     process.off('SIGTERM', onTerm);

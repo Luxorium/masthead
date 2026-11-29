@@ -1,10 +1,12 @@
 import type { AgentInfo, ConversationMeta, Draft, Item } from '../../shared/protocol.js';
 import type { TerminalPending } from './session.js';
+import { toolLine } from '../../shared/toolline.js';
 export type { TerminalPending } from './session.js';
-import { sanitizeTerminalText, terminalGraphemes, terminalTextWidth } from './text.js';
+import { sanitizeTerminalText, terminalGraphemes, terminalTextWidth, truncateTerminalText } from './text.js';
 
 export interface TerminalRenderInput {
   width: number;
+  heading?: boolean;
   mode: 'chat' | 'history' | 'team' | 'pending';
   conversations?: readonly ConversationMeta[];
   conversation?: ConversationMeta | null;
@@ -25,7 +27,7 @@ function columns(width: number): number {
 }
 
 /** Wrap after sanitizing. Every returned row is free of control characters, including tabs. */
-function wrap(text: string, width: number, content = false): string[] {
+function wrap(text: string, width: number, content = false, exact = false): string[] {
   const limit = columns(width);
   const safe = sanitizeTerminalText(text, { content });
   const rows: string[] = [];
@@ -38,7 +40,18 @@ function wrap(text: string, width: number, content = false): string[] {
       for (const c of Array.from(g)) for (const part of `\\u{${c.codePointAt(0)!.toString(16)}}`) add(part);
       return;
     }
-    if (used + size > limit && row) { rows.push(row); row = ''; used = 0; }
+    if (used + size > limit && row) {
+      // Preserve every character, but prefer a boundary after whitespace for prose.
+      const space = exact ? -1 : row.lastIndexOf(' ');
+      if (space > 0 && space < row.length - 1) {
+        rows.push(row.slice(0, space + 1));
+        row = row.slice(space + 1);
+        used = terminalTextWidth(row);
+      } else {
+        rows.push(row); row = ''; used = 0;
+      }
+      if (used + size > limit && row) { rows.push(row); row = ''; used = 0; }
+    }
     row += g;
     used += size;
   };
@@ -51,20 +64,25 @@ function wrap(text: string, width: number, content = false): string[] {
   return rows;
 }
 
+/** Wrap safe text by terminal cells, preferring word boundaries for prose. */
+export function wrapTerminalRow(text: string, width: number, content = false): string[] {
+  return wrap(text, width, content);
+}
+
 function data(value: unknown): string {
   if (typeof value === 'string') return value;
   try { return JSON.stringify(value, null, 2) ?? String(value); }
   catch { return String(value); }
 }
 
-function line(rows: string[], width: number, label: string, value?: string, content = false): void {
+function line(rows: string[], width: number, label: string, value?: string, content = false, exact = false): void {
   const safeLabel = sanitizeTerminalText(label);
   const safeValue = value === undefined ? undefined : sanitizeTerminalText(value, { content });
-  rows.push(...wrap(safeValue === undefined ? safeLabel : `${safeLabel}: ${safeValue}`, width, true));
+  for (const row of wrap(safeValue === undefined ? safeLabel : `${safeLabel}: ${safeValue}`, width, true, exact)) rows.push(row);
 }
 
 /** A finalized item, independent of any terminal or output stream. */
-export function renderTranscriptItem(item: Item, width: number): string[] {
+export function renderTranscriptItem(item: Item, width: number, options: { toolDetails?: boolean } = {}): string[] {
   const rows: string[] = [];
   switch (item.kind) {
     case 'user':
@@ -75,12 +93,20 @@ export function renderTranscriptItem(item: Item, width: number): string[] {
     case 'thinking': line(rows, width, 'Thinking', item.text, true); break;
     case 'inbound': line(rows, width, `${item.via} from ${sanitizeTerminalText(item.from)}${item.status ? ` (${sanitizeTerminalText(item.status)})` : ''}`, item.text, true); break;
     case 'notice': line(rows, width, `Notice (${sanitizeTerminalText(item.level)})`, item.text, true); break;
-    case 'tool':
+    case 'tool': {
+      if (!options.toolDetails) {
+        const summary = toolLine(item.name, item.input, !item.done);
+        const status = item.done ? item.isError ? 'error' : 'done' : 'running';
+        const text = sanitizeTerminalText(`Tool (${status}): ${summary.verb}${summary.target ? ` ${summary.target}` : ''}`);
+        rows.push(truncateTerminalText(text, columns(width)));
+        break;
+      }
       line(rows, width, `Tool ${sanitizeTerminalText(item.name)} (${item.done ? item.isError ? 'error' : 'done' : 'running'})`);
       if (item.input !== undefined) line(rows, width, 'Input', data(item.input), true);
       if (item.result !== undefined) line(rows, width, 'Result', item.result, true);
       if (item.images?.length) line(rows, width, 'Images', String(item.images.length));
       break;
+    }
   }
   return rows;
 }
@@ -90,9 +116,14 @@ export function renderDraft(draft: Draft, width: number): string[] {
   return wrap(`${draft.kind === 'thinking' ? 'Thinking' : 'Reply'} (streaming): ${draft.text}`, width, true);
 }
 
+function pendingLine(rows: string[], width: number, label: string, value?: string, content = false): void {
+  line(rows, width, label, value, content, true);
+}
+
 /** Display all details without truncation. Provided numbers must correspond to the requests by index. */
 export function renderPending(pending: readonly TerminalPending[], width: number, numbers?: readonly number[]): string[] {
   const rows: string[] = [];
+  const line = pendingLine;
   if (!pending.length) return wrap('No pending requests.', width);
   pending.forEach((entry, index) => {
     const n = numbers?.[index] ?? index + 1;
@@ -140,7 +171,7 @@ export function renderPending(pending: readonly TerminalPending[], width: number
 export function renderTerminalScreen(input: TerminalRenderInput): string[] {
   const { width } = input;
   const rows: string[] = [];
-  line(rows, width, 'Masthead');
+  if (input.heading !== false) line(rows, width, 'Masthead');
   if (input.status) line(rows, width, 'Status', input.status);
   if (input.error) line(rows, width, 'Error', input.error);
   if (input.queue) line(rows, width, 'Queue', input.queue);
@@ -149,7 +180,7 @@ export function renderTerminalScreen(input: TerminalRenderInput): string[] {
     if (!input.conversations?.length) line(rows, width, 'No chats');
     input.conversations?.forEach((c, i) => {
       line(rows, width, `[${i + 1}] ${sanitizeTerminalText(c.title)}${c.busy ? ' (working)' : ''}`);
-      line(rows, width, 'Folder', c.cwd);
+      line(rows, width, 'Folder', c.cwd, false, true);
     });
     if (input.conversations?.length) line(rows, width, 'Open a chat', '/resume N');
   } else if (input.mode === 'team') {
@@ -167,11 +198,11 @@ export function renderTerminalScreen(input: TerminalRenderInput): string[] {
     });
     if (input.agents?.length) line(rows, width, 'Open an agent', '/agent NAME or /agent N');
   } else if (input.mode === 'pending') {
-    rows.push(...renderPending(input.pending ?? [], width, input.pendingNumbers));
+    for (const row of renderPending(input.pending ?? [], width, input.pendingNumbers)) rows.push(row);
   } else {
     if (input.conversation) {
       line(rows, width, 'Chat', input.conversation.title);
-      line(rows, width, 'Folder', input.conversation.cwd);
+      line(rows, width, 'Folder', input.conversation.cwd, false, true);
     }
     const agent = input.agents?.find((a) => a.id === input.selectedAgentId);
     if (agent) {
@@ -181,8 +212,8 @@ export function renderTerminalScreen(input: TerminalRenderInput): string[] {
     }
     if (input.agents?.some((a) => a.status === 'running' || a.status === 'queued' || a.status === 'waiting')) line(rows, width, 'Stop', '/stop');
     if (input.more) line(rows, width, 'Earlier messages', '/older');
-    for (const item of input.items ?? []) rows.push(...renderTranscriptItem(item, width));
-    if (input.draft) rows.push(...renderDraft(input.draft, width));
+    for (const item of input.items ?? []) for (const row of renderTranscriptItem(item, width)) rows.push(row);
+    if (input.draft) for (const row of renderDraft(input.draft, width)) rows.push(row);
     if (input.pending?.length) line(rows, width, 'Pending', `${input.pending.length} (use /pending)`);
   }
   return rows;

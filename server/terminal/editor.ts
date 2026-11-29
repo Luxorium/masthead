@@ -10,16 +10,23 @@ export class TerminalEditor {
   private line = '';
   private cursor = 0;
   private pasting = false;
+  private pasteParts: string[] = [];
+  private pasteSize = 0;
+  private pasteReturn = false;
+  private tooLong = false;
   private history: string[] = [];
   private index = 0;
   private saved = '';
 
   get empty(): boolean { return !this.line; }
+  get inPaste(): boolean { return this.pasting; }
+  get overflow(): boolean { return this.tooLong; }
 
   clear(): void {
     this.set('');
     this.index = this.history.length;
     this.saved = '';
+    this.tooLong = false;
   }
 
   take(remember: boolean): string {
@@ -33,14 +40,26 @@ export class TerminalEditor {
   }
 
   key(text: string | undefined, key: Key): 'submit' | 'cancel' | 'exit' | 'edit' | undefined {
-    if (key.name === 'paste-start' || key.name === 'paste-end') {
-      this.pasting = key.name === 'paste-start';
-      return;
+    if (key.name === 'paste-start') { this.pasting = true; return; }
+    if (key.name === 'paste-end') {
+      this.pasting = false;
+      const pasted = this.pasteParts.join('');
+      this.pasteParts = [];
+      this.pasteSize = 0;
+      this.pasteReturn = false;
+      if (this.tooLong) return 'edit';
+      return this.insert(pasted);
     }
     if (this.pasting) {
-      if (key.name === 'return' || key.name === 'enter') return this.insert('\n');
-      if (key.name === 'tab') return this.insert('\t');
-      if (text && !key.ctrl && !key.meta) return this.insert(text);
+      const crlf = key.name === 'enter' && this.pasteReturn;
+      this.pasteReturn = key.name === 'return';
+      const part = crlf ? '' : key.name === 'return' || key.name === 'enter' ? '\n'
+        : key.name === 'tab' ? '\t' : text && !key.ctrl && !key.meta ? text : '';
+      if (part && !this.tooLong) {
+        this.pasteSize += part.length;
+        if (this.line.length + this.pasteSize > LIMIT) this.tooLong = true;
+        else this.pasteParts.push(part);
+      }
       return;
     }
     const name = key.name;
@@ -73,7 +92,24 @@ export class TerminalEditor {
     return 'edit';
   }
 
-  display(prompt: string, columns: number): { text: string; cursor: number } {
+  complete(commands: readonly string[]): string[] {
+    if (!this.line) return [];
+    if (this.cursor !== this.line.length || !/^\/[a-z-]*$/i.test(this.line)) return [];
+    const prefix = this.line.toLowerCase();
+    const matches = commands.filter(command => command.startsWith(prefix));
+    const first = matches[0];
+    if (!first) return [];
+    if (matches.length === 1 || matches.includes(prefix)) {
+      this.set((matches.length === 1 ? first : prefix) + ' ');
+      return [];
+    }
+    let common = first;
+    for (const match of matches.slice(1)) while (!match.startsWith(common)) common = common.slice(0, -1);
+    if (common.length > prefix.length) this.set(common);
+    return matches;
+  }
+
+  display(prompt: string, columns: number): { label: string; text: string; cursor: number } {
     // Keep one column free so writing a full row never enters a terminal's wrap state.
     const width = Math.max(0, columns - 1);
     const label = truncateTerminalText(prompt, Math.max(0, width - 3), '');
@@ -97,11 +133,11 @@ export class TerminalEditor {
     const cursor = labelWidth + terminalTextWidth(left + before);
     // Slice a bounded preview; the buffer itself keeps all of the user's unsent text.
     const after = truncateTerminalText(sanitizeTerminalText(this.line.slice(this.cursor, this.cursor + available * 8)), width - cursor, '');
-    return { text: label + left + before + after, cursor };
+    return { label, text: left + before + after, cursor };
   }
 
   private insert(text: string): 'edit' | undefined {
-    if (this.line.length + text.length > LIMIT) return;
+    if (this.line.length + text.length > LIMIT) { this.tooLong = true; return 'edit'; }
     this.line = this.line.slice(0, this.cursor) + text + this.line.slice(this.cursor);
     this.cursor += text.length;
     return 'edit';
