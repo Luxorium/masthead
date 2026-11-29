@@ -7,6 +7,7 @@
 | Claude Code | `npm run test:live` | `test/live.e2e.ts`: eight scenarios through a real `App` | Real Claude usage; every tier on `claude-haiku-5-5` |
 | Codex | `node --import tsx --test test/codex.live.ts` | The backend conformance suite on the real Codex CLI | Real, small Codex usage; `gpt-6-luna` at low effort |
 | Claude Code | `node --import tsx test/compact.live.ts` | `Agent.compact()` on a finished agent, through a minimal host | Two short Haiku turns plus one compaction |
+| Claude Code | `node --import tsx test/tidy.live.ts` | Tidying in 0.3.0: a lead in one long turn compacted by its own program; a repeatedly woken helper compacting before its next piece of work | One long Haiku turn reading five files, four short helper turns, two compactions |
 | Claude Code | `node --import tsx test/settings.live.ts` | A permission mode change reaching a running session, and the scratch folder as `$TMPDIR`, through a minimal host | Four short Haiku turns |
 | Claude Code | `node --import tsx test/restart.live.ts [1] [2] [3]` | Restart handling: a clean stop with a helper mid-command, an unanswered person message, a hard kill | A few short Haiku turns per case |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
@@ -95,6 +96,15 @@ Afterwards it shuts the app down, disposes the registry, deletes every Codex thr
 ## Claude Code: `test/compact.live.ts`
 
 `node --import tsx test/compact.live.ts`. `Agent.compact()` on the real Claude Code through a minimal host (no `App`): a Haiku agent remembers a word and finishes; `compact()` resumes its session quietly, Claude Code runs `/compact`, the process closes again. Checks: compaction ok, no turn counted, the status stayed done, the "summarized" notice appeared, the slot was given back, and the agent still knew the word afterwards. Temp folder; two short Haiku turns plus one compaction. Passed on 2026-11-27.
+
+## Claude Code: `test/tidy.live.ts`
+
+`node --import tsx test/tidy.live.ts`. Tidying on the real Claude Code through `Conversation` and a minimal host (no `App`, no port), every tier Haiku at low effort, permissions bypassed, `compactTokens` set to 25,000 (so the lead's program window is cut to the 100,000 minimum and Claude Code compacts it near 67,000). Six files of varied words (about 15k tokens each) are written to a fresh temp folder.
+
+1. **A lead in one long turn:** the lead reads five files one after another in one turn. Checks: the "summarized" notice comes while that turn is still running (Claude Code's own compaction, set off by the window Masthead launched it with); the same turn goes on to its last word (FINISHED); one turn in all; the lead's `contextMax` reads 100,000.
+2. **A helper woken again and again:** a helper reads `helper.txt` and finishes past the threshold (about 52k). Woken with new work, it shows `queued` (never `done`), compacts first (a `helper-memory` run naming it in `meta.compactHistory`), its memory is under the threshold afterwards, and it does the new work; its statuses run `queued running done`. Two more wakes ask which file its task named (`helper.txt`) and who started it (`alpha`); one report per piece of work (4).
+
+Exit 1 on failure; the temp folder is kept then. 13 checks; passed on 2026-11-28 (about 80–100 s).
 
 ## Claude Code: `test/settings.live.ts`
 

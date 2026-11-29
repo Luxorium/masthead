@@ -85,20 +85,20 @@ Public. If the conversation is `busy()` (any agent live), the lead's transcript 
 
 Makes sure `meta.team` holds the conversation's tiers: a fresh copy of the profile's tiers while the profile (`meta.profileId`, default `claude`) exists; the stored copy once the profile is gone; and, for older 0.2.0 data with neither, the built-in Claude team's tiers renamed to this conversation's ids (`<profile>:<i>`). Only that last case returns a notice: "The team "<id>" no longer exists, so this chat now runs on the built-in Claude team." Every path ends with `rememberTeam(meta.team)`. Called by `restore()` and `settingsChanged()`.
 
-### `afterRestart()` (private, line 335)
+### `afterRestart()` (private, line 323)
 
-Deals with what a restart left undone; each item is acted on once. It reads three things: `restartNote()` (cut-off helpers); `unansweredPersonMessage()` (line 406: walking the lead's last 50 items back, a `text`, `thinking` or `tool` item means answered; the first `user` item counts unless it is empty, starts with `/compact`, or is `meta.restartResent`); and `meta.leadCut`, which counts only when there is no unanswered message. First, `host.restartReason()`, if known, is added as an info notice when the conversation's last activity was within `RESUME_WINDOW_MS` (6 hours) or any of the three is there; so after an out-of-memory restart every recently active chat says so once, even one the restart cut nothing off. With none of the three, `leadCut` is then cleared and nothing else happens. Otherwise:
+Deals with what a restart left undone; each item is acted on once. It reads three things: `restartNote()` (cut-off helpers); `unansweredPersonMessage()` (line 394: walking the lead's last 50 items back, a `text`, `thinking` or `tool` item means answered; the first `user` item counts unless it is empty, starts with `/compact`, or is `meta.restartResent`); and `meta.leadCut`, which counts only when there is no unanswered message. First, `host.restartReason()`, if known, is added as an info notice when the conversation's last activity was within `RESUME_WINDOW_MS` (6 hours) or any of the three is there; so after an out-of-memory restart every recently active chat says so once, even one the restart cut nothing off. With none of the three, `leadCut` is then cleared and nothing else happens. Otherwise:
 
 - if `now() - meta.updatedAt` is at most `RESUME_WINDOW_MS` (6 hours), one message goes to the lead through `deliverTo(lead, …, 'masthead')`, joining "[You were cut off mid-turn by a restart; check where you were and carry on.]" (for `leadCut`), `[note.lead]` (the helpers are marked `CLOSED_LEAD_TOLD` by `markTold()`), and a bracketed "sent again" note plus the person's message text (pictures are not resent; the note says so); `markResent()` sets `meta.restartResent` to the item id. Each part adds an info notice for the page;
 - if older, the lead is not woken: the page gets notices only ("… The lead is told with your next message.", "… Send it again if you still need an answer.", "… Send a message to have it carry on."), and `restartResent` is still set so the message is never resent later.
 
 Both paths clear `leadCut` (`clearLeadCut()`) and call `host.saveNow()`. See [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart).
 
-### `restartNote()` (private, line 444)
+### `restartNote()` (private, line 432)
 
 Finds agents that are `stopped` with the error exactly `CLOSED_WHILE_WORKING` and are not archived. Because it reads the stored error, it survives saves and further restarts until the lead is told. Returns `null` or `{ lead, page, agents }`. Each agent is named with its title and parent, e.g. `bravo (Audit, started by alpha)`, joined with `; `. `lead` tells the lead they were stopped before they finished, that their work is kept in their session, to resume the ones still needed with `send_message` (or tell their parent), and that they are not finished work; `page` is "Masthead was restarted while a helper was working, so it was stopped: …" (plural forms for several). `afterRestart()` uses it, and `userSend()` for a note left from a restart outside the 6-hour window.
 
-`cutOffByRestart(a)` (module-private, line 184) is true for a `stopped` agent whose error is `CLOSED_WHILE_WORKING` or `CLOSED_LEAD_TOLD`. `list()` shows such an agent as "stopped by a restart before it finished", and `compactTeam()` always keeps it.
+`cutOffByRestart(a)` (module-private, line 172) is true for a `stopped` agent whose error is `CLOSED_WHILE_WORKING` or `CLOSED_LEAD_TOLD`. `list()` shows such an agent as "stopped by a restart before it finished", and `compactTeam()` always keeps it.
 
 ### Small private helpers
 
@@ -115,11 +115,11 @@ Finds agents that are `stopped` with the error exactly `CLOSED_WHILE_WORKING` an
 
 | Method | Called for | What it does |
 |---|---|---|
-| `userSend(text, images, agentId?, refs?, answers?)` | sending a message; answering the lead's question card | The target is the agent with `agentId`, or the lead. A lead message sets the title from the text while it is still "New conversation" (`titleFrom`). A message to the lead closes its open question (`personWroteToLead()`). Adds a `user` item (with `refs` or the image count, and `answers` when given). If the target is archived, adds the error notice ""x" is archived. Restore it from the archived helpers to message it." and stops. If `tierOff(target)`, adds the error notice "<label> agents are switched off in the settings. Turn them on to wake "<name>"." and stops. Otherwise applies `Woken` (by the person, `parentCanReceive: false`: this clears the stop mark, wakes an ended sub-agent, and does **not** make it owe a report), then `AnswerArrived` if the target was waiting for an answer (the person answering ends the wait). If the target is `busy`, has a process and still has an earlier message from the person unanswered (`personPending`, cleared by `turnEnded()` and `processLost()`), `SENT_WHILE_ANSWERING` is put before the text, so two quick messages do not get two answers saying the same thing; a busy turn for a helper's report does not count. For the lead, a `compactHint()` is put in brackets before the text. For the lead with a `restartNote()` still pending (a restart outside the 6-hour window), `[note.lead]` and a blank line go before that, and those agents' error becomes `CLOSED_LEAD_TOLD`. If the target is paused, what agents sent it meanwhile is delivered first, in order. Then `Input` from the person (urgent) and `target.deliver()` of the text with images. |
+| `userSend(text, images, agentId?, refs?, answers?)` | sending a message; answering the lead's question card | The target is the agent with `agentId`, or the lead. A lead message sets the title from the text while it is still "New conversation" (`titleFrom`). A message to the lead closes its open question (`personWroteToLead()`). Adds a `user` item (with `refs` or the image count, and `answers` when given). If the target is archived, adds the error notice ""x" is archived. Restore it from the archived helpers to message it." and stops. If `tierOff(target)`, adds the error notice "<label> agents are switched off in the settings. Turn them on to wake "<name>"." and stops. Otherwise applies `Woken` (by the person, `parentCanReceive: false`: this clears the stop mark, wakes an ended sub-agent, and does **not** make it owe a report), then `AnswerArrived` if the target was waiting for an answer (the person answering ends the wait). If the target is `busy`, has a process and still has an earlier message from the person unanswered (`personPending`, cleared by `turnEnded()` and `processLost()`), `SENT_WHILE_ANSWERING` is put before the text, so two quick messages do not get two answers saying the same thing; a busy turn for a helper's report does not count. For the lead, a `compactHint()` is put in brackets before the text. For the lead with a `restartNote()` still pending (a restart outside the 6-hour window), `[note.lead]` and a blank line go before that, and those agents' error becomes `CLOSED_LEAD_TOLD`. If the target is paused, what agents sent it meanwhile is delivered first, in order. A finished helper (not live) gets `helperMemoryCheck(target, 'wake')` first, so a full memory is compacted before the message goes out (it waits in the agent's backlog meanwhile). Then `Input` from the person (urgent) and `target.deliver()` of the text with images. |
 | `interruptLead()` | Stop button on the lead | `lead.interrupt()`. Children keep working. |
 | `stopAgent(agentId, why)` | stopping an agent | Only the person calls it. **Lead:** `stopTree(child, why, 'person')` for each child, `interrupt()` the lead, then `Stop` by the person on the lead, which ends its pause, drops what was held and, if nothing else holds it, makes it `idle`. **Other agent:** stops its children the same way, cancels its approval cards, applies `Stop` by the person (stop mark, report if owed). If that produced neither `report` nor `childEndedQuietly` (the agent was not live), `settle(parent)` so a parent waiting only on it moves on. |
 | `stopAll()` | stop everything, delete | `stopAgent(lead, 'Stopped by the person.')` then `settle(lead)`. |
-| `shutdown()` | app shutdown, delete | Removes the sleep watcher and stops the shared timer. Each live sub-agent gets `Stop` with `by: 'restart'` and `why` = `CLOSED_WHILE_WORKING`, with the `SHUTDOWN` effects dropped (nothing is told or shown; the state is saved as it ends). Every other agent is `dispose()`d (process ended, status kept). A lead that was `running` or `queued` gets `meta.leadCut = true` (line 663), so the next start gives it a turn to carry on; the lead is then set to `idle`. |
+| `shutdown()` | app shutdown, delete | Sets `closed` (no tidying check or helper compaction result is acted on afterwards), removes the sleep watcher and stops the shared timer. Each live sub-agent gets `Stop` with `by: 'restart'` and `why` = `CLOSED_WHILE_WORKING`, with the `SHUTDOWN` effects dropped (nothing is told or shown; the state is saved as it ends). Every other agent is `dispose()`d (process ended, status kept). A lead that was `running` or `queued` gets `meta.leadCut = true` (line 653), so the next start gives it a turn to carry on; the lead is then set to `idle`. |
 | `settingsChanged()` | settings saved | Runs `adoptTeam()` and calls `metaChanged` if `meta.team` changed (the copy follows the profile while it exists). Calls `applySettings(settings)` on every agent that has it, so running agents take what they can at once, then `ensureTimer()` so a new run-time limit applies from the next tick. |
 
 ### `stopTree(agent, why, by)` (private)
@@ -139,6 +139,7 @@ Most members forward to the host with the conversation attached:
 - `storeImage(agent, data, mediaType)`: `host.storeImage` with this conversation's id, or `{ error: 'images are not stored here' }`.
 - `parentName(agent)`: the parent's name for the system prompt (`null` for the lead).
 - `tools(agent)`: `teamToolDefs(agent, this)`, see [server/core/tools.ts](Source-Core-Tools.md).
+- `memoryWindow(agent)` (0.3.0): for the lead while automatic tidying is on, `programWindow(compactTokens(settings))` from `server/core/tidy.ts` (285,714 tokens for the default); otherwise undefined. The runtime passes it to the backend at launch ([Compact team](Compact-Team.md#the-leads-program-window)).
 
 The ones that feed the machine:
 
@@ -146,7 +147,7 @@ The ones that feed the machine:
 |---|---|
 | `agentChanged(agent)` | The runtime changes the status itself when it starts a process or a turn, or ends. If the machine's `statusOf()` differs from `agent.status`, applies `Status` with the runtime's status. Drops held messages of an agent that is no longer live. Then forwards to the host. |
 | `askPermission(agent, ask)` | `ApprovalOpened`, then `ApprovalClosed` when the host's promise settles either way: time waiting for an approval does not count toward the run-time limit. |
-| `turnEnded(agent, outcome)` | `touch()`, removes the agent from `personPending`, then `TurnEnded` with the outcome's text, error, interruption and `usageLimit`. If the agent is now paused, stops there. The lead refreshes its context size. `tellReportWaits()`: a helper that owes a report and is held only by background commands (`backgroundOnly(st)`) makes its parent's transcript show, once per piece of work (`toldWaiting`, cleared on `Woken`, `Input` and `end`), ""x" has finished its turn but is waiting on a background command; its report comes when that ends (at most 10 minutes)." If the agent did not end, `checkWaitsOn(agent, interrupted)`: agents waiting for its answer are reminded or told there is none. For the lead after a turn without interruption or error, `leadTurnEndedForCompact()`. |
+| `turnEnded(agent, outcome)` | `touch()`, removes the agent from `personPending`, then `TurnEnded` with the outcome's text, error, interruption and `usageLimit`. If the agent is now paused, stops there. The lead refreshes its context size. `tellReportWaits()`: a helper that owes a report and is held only by background commands (`backgroundOnly(st)`) makes its parent's transcript show, once per piece of work (`toldWaiting`, cleared on `Woken`, `Input` and `end`), ""x" has finished its turn but is waiting on a background command; its report comes when that ends (at most 10 minutes)." If the agent did not end, `checkWaitsOn(agent, interrupted)`: agents waiting for its answer are reminded or told there is none. For the lead after a turn without interruption or error, `leadTurnEndedForCompact()`; after an interrupted or failed one, `runCompact()` if a tidy is in `compacting` (the lead is between turns all the same). For a helper the machine keeps `waiting`, `helperMemoryCheck(agent, 'waiting')` just after (`setImmediate`), once the backend has closed the turn. |
 | `processLost(agent, message, usageLimit?)` | Removes the agent from `personPending`, cancels its approval cards, then `ProcessLost`. At a usage limit the agent pauses instead of failing. |
 | `backgroundIdle(agent)` | `BackgroundIdle`: background commands ended and no new turn followed. |
 | `helperNotice(agent, text)` | A helper's backend notice (Codex was started again under it) also goes to the lead's transcript as an info notice, named: `<name> (<title>): <text>`. No turn, no message to the lead. |
@@ -184,7 +185,7 @@ What the page sees. Sets `info.waitingFor` (the name of the agent it waits on) a
 
 ### `exec(agent, effect, st)`
 
-Carries out one effect; the table is on [server/core/machine.ts](Source-Core-Machine.md#effect). Notable cases: `end` calls `agent.end()` then `releaseWaitsOn()`; `resumeRuntime` delivers `held` then the note; `stopChildren` uses `stopTree(…, 'agent')`; `noAnswer` adds "No answer from "X"." and delivers "No answer from "X"; carry on with your best judgment or report what you have."; `send`, `pauseRuntime` and `remind` do nothing here.
+Carries out one effect; the table is on [server/core/machine.ts](Source-Core-Machine.md#effect). Notable cases: `end` calls `agent.end()` then `releaseWaitsOn()`, and for a helper `tidySoon('finished')`; `resumeRuntime` delivers `held` then the note; `stopChildren` uses `stopTree(…, 'agent')`; `noAnswer` adds "No answer from "X"." and delivers "No answer from "X"; carry on with your best judgment or report what you have."; `send`, `pauseRuntime` and `remind` do nothing here.
 
 ### `deliverTo(agent, content, from)`
 
@@ -196,7 +197,7 @@ Applies `ChildEnded` with `reported: false`: a sub-agent under `agent` ended wit
 
 ### `report(parent, child, status, text)`
 
-Acts only if the parent is the lead or live. Adds an `inbound` `report` item (text "(no report text)" if empty) and `deliverTo()`s `reportEnvelope(child.name, child.tier, status, text)` (see [server/core/prompts.ts](Source-Core-Prompts.md)).
+Acts only if the parent is the lead or live. Adds an `inbound` `report` item (text "(no report text)" if empty) and `deliverTo()`s `reportEnvelope(child.name, child.tier, status, text)` (see [server/core/prompts.ts](Source-Core-Prompts.md)). A report to the lead then calls `tidySoon('report')`.
 
 `hasBackgroundWork(agent)` (private) reads the runtime's `hasBackgroundWork` flag.
 
@@ -204,12 +205,12 @@ Acts only if the parent is the lead or live. Adds an `inbound` `report` item (te
 
 - `now()`: wall time from the host's clock or `REAL_CLOCK`.
 - `active()`: awake time; the clock's `active()`, or `now()` if it has none.
-- `needsTimer()`: true while any agent is paused or timing a background-only wait (`backgroundSince`), or, with a run-time limit set (`settings.maxRunMinutes > 0`), any live sub-agent exists.
+- `needsTimer()`: true while any agent is paused or timing a background-only wait (`backgroundSince`), or, with a run-time limit set (`settings.maxRunMinutes > 0`), any live sub-agent exists, or (0.3.0), with automatic tidying on, any agent is live or the lead is busy.
 - `ensureTimer()`: starts one timer per conversation (`every(TICK_MS, tick)`) if none runs and one is needed.
 
 ### `tick()`
 
-Public; every 30 s. For each agent that has a machine state, applies `Tick` with `maxRunMs` = `maxRunMinutes` × 60,000 and `backgroundCapMs` = `BACKGROUND_WAIT_MS`, passing `inTurn` = status `running` and busy. The machine then resumes agents whose pause has ended (a note costs a turn, so none is sent when the person already woke it), enforces the run-time limit on sub-agents and finishes sub-agents that waited on background work alone for 10 minutes (see [server/core/machine.ts](Source-Core-Machine.md#stepprev-ev-ctx)). Afterwards the timer stops itself if `needsTimer()` is false.
+Public; every 30 s. For each agent that has a machine state, applies `Tick` with `maxRunMs` = `maxRunMinutes` × 60,000 and `backgroundCapMs` = `BACKGROUND_WAIT_MS`, passing `inTurn` = status `running` and busy. The machine then resumes agents whose pause has ended (a note costs a turn, so none is sent when the person already woke it), enforces the run-time limit on sub-agents and finishes sub-agents that waited on background work alone for 10 minutes (see [server/core/machine.ts](Source-Core-Machine.md#stepprev-ev-ctx)). Then, when `TIDY_CHECK_MS` (2 minutes, wall time, `lastTidyTick`) has passed since its last check, `tidyCheck('timer')`. Afterwards the timer stops itself if `needsTimer()` is false.
 
 ## Waiting for an answer
 
@@ -252,17 +253,13 @@ The `ask_person` tool, its checks and its texts are in `server/core/ask.ts` (see
 
 ## Archived helpers and team compaction
 
-The section "archived helpers and team compaction" implements [Compact team](Compact-Team.md) (design: `docs/plans/0.2.0/compact.md`). The flow's state is `meta.compact` (a `CompactState` from `shared/protocol.ts`), saved with the conversation; each archived helper carries `info.archived` (when) and `archived` in its machine state.
+The section "archived helpers and team compaction" implements [Compact team](Compact-Team.md) (design: `docs/plans/0.2.0/compact.md`), with its numbers and rules from `server/core/tidy.ts` (since 0.3.0); the section "a helper's own memory" follows it. The flow's state is `meta.compact` (a `CompactState` from `shared/protocol.ts`), saved with the conversation; each archived helper carries `info.archived` (when) and `archived` in its machine state.
 
 ### Module-level pieces
 
 | Name | Meaning |
 |---|---|
-| `COMPACT_SUGGEST_HELPERS` | 10: finished, unarchived helpers that start tidying (or the one-time hint), and the cool-down step. |
-| `COMPACT_SUGGEST_MEMORY` | 0.7: the lead's `usage.context / usage.contextMax` at which its memory counts as full. |
-| `COMPACT_SUGGEST_TOKENS` | 200,000: `usage.context` at which the lead's memory counts as full even below 70 % (a 1M window reaches 70 % only at 700k). |
-| `memoryFull(usage)` | `{ full, words }`: full at 70 % (words "N% full") or else at 200k tokens (words "at Nk tokens"). |
-| `COMPACT_PARALLEL` | 3: how many helpers compact their memory at once. |
+| From `server/core/tidy.ts` | `TIDY_HELPERS` (10: finished, unarchived helpers that start tidying or the one-time hint, and the cool-down step), `TIDY_PARALLEL` (3 compactions at once), `TIDY_CHECK_MS` (2 minutes), `HELPER_RETRY_MS` (10 minutes), `compactTokens(settings)` (the setting, 200,000 when missing), `memoryFull(usage, tokens)` (`{ full, words }`: full at 70 % of `contextMax`, words "N% full", or else at `tokens`, words "at Nk tokens"), `programWindow(tokens)`, `withRun()`, `historyLines()` and `Limiter`. Before 0.3.0 these were the constants `COMPACT_SUGGEST_HELPERS`, `COMPACT_SUGGEST_MEMORY`, `COMPACT_SUGGEST_TOKENS` and `COMPACT_PARALLEL` here. The rules are on [Compact team](Compact-Team.md#when-it-runs). |
 | `compactSummary(c, stayed)` (exported) | The notice the lead's chat gets at the end, e.g. "Archived 6 finished helpers and compacted the memory of 1 that stays." then "Kept: bravo because …;", "Also kept: charlie (still working).", "Not compacted: delta (why).", and "Archived helpers can be read or restored from the team panel." With nothing archived: "Compacted the memory of N agents." No "memory freed" figure. |
 | `ARCHIVE_PAGE_CHARS` | 12,000: characters of a chat per `read_archive` page. |
 
@@ -275,16 +272,18 @@ The section "archived helpers and team compaction" implements [Compact team](Com
 - `autoCompactOn()`: the setting `autoCompact` is not false and the conversation's `meta.autoCompact` is not false.
 - `finishedTotal()`: helpers that are not live, archived ones included; the cool-down counts these.
 - `compactOrder()`: names of everyone who stays and has a session (or is live), helpers first, the lead last.
+- `memory(agent)` (0.3.0): `memoryFull(agent.info.usage, compactTokens(settings))`, the same rule for the lead and helpers.
+- `inTurn(agent)` (0.3.0): status `running` or `queued`, or `busy`: Masthead cannot compact it now.
 
 ### The person and the settings
 
 | Method | What it does |
 |---|---|
-| `startCompact(words, { auto?, reason? })` | Called by the app for a `/compact` message to the lead with no images (`server/app/app.ts`) and by `leadTurnEndedForCompact()` with `auto`. The person's `/compact` adds a `user` item "/compact …" and sets the cool-down mark (`compactMark = { finished: finishedTotal(), memoryArmed: false }`). If a compaction is running: the notice "Tidying the team is already under way." (person only) and nothing else. If nothing is archivable: straight to `compacting` with `compactOrder()`. Otherwise phase `asked` (`auto` = `autoCompactOn()`, not who started it), `Woken` and `Input` on the lead, and the lead gets: "<Masthead is tidying the team / The person asked to tidy the team>< because reason / : words>. Call compact_team with the finished helpers to keep and why (helpers still working are kept anyway). <how> Archived helpers' chats stay readable with read_archive." where `<how>` is "The rest are archived and everyone who stays compacts its memory; the person is told afterwards." or "The person confirms on a card." |
-| `answerCompact(id, keepNames, accept)` | The card's answer; ignored unless `id` matches and the phase is `proposed`. Refused: `cancelled`, notice "The person declined the team compaction." Accepted: keep = forced entries plus ticked ones (ticked archive names get "kept by the person"); archive = `archivable()` minus keep; phase `archiving`, then `archiveAndCompact()`. |
-| `cancelCompact()` | While running: phase `cancelled`, notice "Team compaction cancelled." Helpers archived already stay archived. |
+| `startCompact(words, { auto?, reason?, trigger? })` | Called by the app for a `/compact` message to the lead with no images (`server/app/app.ts`) and by `tidyCheck()` with `auto` and the trigger. The state's `trigger` is the one given, else `turn-end` for `auto` and `person` otherwise. The person's `/compact` adds a `user` item "/compact …" and sets the cool-down mark (`compactMark = { finished: finishedTotal(), memoryArmed: false }`). If a compaction is running: the notice "Tidying the team is already under way." (person only) and nothing else. If nothing is archivable: straight to `compacting` with `compactOrder()`. Otherwise phase `asked` (`auto` = `autoCompactOn()`, not who started it), `Woken` and `Input` on the lead, and the lead gets: "<Masthead is tidying the team / The person asked to tidy the team>< because reason / : words>. Call compact_team with the finished helpers to keep and why (helpers still working are kept anyway). <how> Archived helpers' chats stay readable with read_archive." where `<how>` is "The rest are archived and everyone who stays compacts its memory; the person is told afterwards." or "The person confirms on a card." |
+| `answerCompact(id, keepNames, accept)` | The card's answer; ignored unless `id` matches and the phase is `proposed`. Refused: `cancelled`, notice "The person declined the team compaction.", `recordRun(c, 'cancelled')`. Accepted: keep = forced entries plus ticked ones (ticked archive names get "kept by the person"); archive = `archivable()` minus keep; phase `archiving`, then `archiveAndCompact()`. |
+| `cancelCompact()` | While running: phase `cancelled`, `recordRun(c, 'cancelled')`, notice "Team compaction cancelled." Helpers archived already stay archived. |
 | `restoreAgent(agentId)` | An archived agent: `Unarchive`, `info.archived` cleared, `agentChanged` and `metaChanged`. |
-| `setAutoCompact(on)` | The per-chat switch: `meta.autoCompact` = `false` or removed. |
+| `setAutoCompact(on)` | The per-chat switch: `meta.autoCompact` = `false` or removed. Then the lead's `applySettings()`, so its program window follows (its process is relaunched between turns when the window changed). |
 
 ### `compactTeam(caller, keep, note)` (the `compact_team` tool)
 
@@ -296,37 +295,62 @@ For each name in `archive`: skips a missing, live or lead agent, applies `Archiv
 
 ### `runCompact()` (private, async)
 
-Guarded by the `compacting` flag so only one run goes at a time. `COMPACT_PARALLEL` (3) workers each take the next helper in `pending` that is not the lead and not already in flight, call `compactOne(name)`, and remove that name from `pending` (adding a failure to `failed`) when it finishes. When all workers are done the lead, if still pending, goes last: while it is `running`, `queued` or `busy` it returns, and `leadTurnEndedForCompact()` calls it again when the turn that called `compact_team` ends.
+Guarded by the `compacting` flag so only one run goes at a time. `TIDY_PARALLEL` (3) workers each take the next helper in `pending` that is not the lead and not already in flight, call `compactOne(name)`, and remove that name from `pending` (adding a failure to `failed`) when it finishes. When all workers are done the lead, if still pending, goes last: while it is `running`, `queued` or `busy` it returns, and `turnEnded()` calls it again when the lead's turn ends (through `leadTurnEndedForCompact()`, or directly after an interrupted or failed turn).
 
 `compactOne(name)` decides for one agent:
 
 - a missing or archived agent: dropped silently;
 - a helper that is `running`, `queued` or `busy`: recorded in `failed` as "still working";
-- otherwise `agent.compact()` (the runtime, see [server/runtime/agent.ts](Source-Runtime.md)); `{ ok: false }`, a throw, or an agent without `compact` ("this agent program cannot compact its memory") goes into `failed`.
+- otherwise `compactAgent(agent)` (below); `{ ok: false }`, a throw, or an agent without `compact` ("this agent program cannot compact its memory") goes into `failed`.
 
-Each finish re-reads `meta.compact` and changes nothing if the phase is no longer `compacting` (cancelled); the workers then stop taking names. With `pending` empty: phase `done` and the `compactSummary()` notice on the lead.
+Each finish re-reads `meta.compact` and changes nothing if the phase is no longer `compacting` (cancelled); the workers then stop taking names. With `pending` empty: phase `done`, the `compactSummary()` notice on the lead, and `recordRun(end, 'done')`.
+
+### `compactAgent(agent)` and `compactNote(agent)` (private)
+
+`compactAgent()` is the one way to compact an agent: it calls `agent.compact({ note })` inside `compactions`, a `Limiter` of `TIDY_PARALLEL` (3) shared by the team tidy and helpers' own compactions, and turns a throw into `{ ok: false, error }`. A helper gets `note` = `compactNote(agent)`, the lead none: "[Masthead compacted your memory. You are bravo, started by alpha. Your task: <task> Your final message is your report to alpha. Still working for you: delta.]", with "started by" only when it has a parent, the report sentence only when it owes its parent a report, "Still working for you" only with live children, and the task with whitespace collapsed and cut to 300 characters (299 and "…"; "(see above)" when empty). The runtime puts it before the agent's next message after a compaction that succeeded.
 
 ### `leadTurnEndedForCompact()` (private)
 
 Called from `turnEnded()` for the lead when the turn was neither interrupted nor an error.
 
 1. Phase `compacting`: `runCompact()` (the lead's turn is over; it is last in line).
-2. Phase `asked`: the first turn end only sets `askedAnswered` (that turn may be the one that reads the request); at the next, the request is dropped: `cancelled`, notice "The lead did not choose who to keep, so the team was not tidied."
-3. Otherwise stops when automatic tidying is off, a compaction runs, or the lead has an approval or question open (`holds.approvals > 0`).
-4. Reads `compactMark` (default `{ finished: 0, memoryArmed: true }`). If memory is disarmed and no longer full (`memoryFull()`: under 70 % and under 200k tokens), re-arms it and stops.
-5. Starts when `archivable() ≥ 10` and `finishedTotal() ≥ mark.finished + 10`, or memory is armed and full (70 % or 200k tokens). Sets the mark to `{ finished: finishedTotal(), memoryArmed: false if memory fired }` and calls `startCompact('', { auto: true, reason })` with "the team has N finished helpers" or "the lead's memory is N% full" / "… is at Nk tokens".
+2. Phase `asked`: the first turn end only sets `askedAnswered` (that turn may be the one that reads the request); at the next, the request is dropped: `cancelled`, notice "The lead did not choose who to keep, so the team was not tidied.", and `recordRun(c, 'cancelled')`.
+3. Otherwise `tidyCheck('turn-end')`.
+
+### `tidyCheck(trigger)` and `tidySoon(trigger)` (private, 0.3.0)
+
+`tidyCheck()` decides whether to start tidying, from every trigger:
+
+1. Stops when there is no lead, automatic tidying is off, a compaction runs, the lead has an approval or a program's own question open (`holds.approvals > 0`), the lead's `ask_person` question card is open (`openAsk`, see [The lead's question](#the-leads-question-ask_person)), or the lead is paused (`holds.pause`). These guard only the team tidy: helpers' own compaction and the lead's program window do not look at them.
+2. Reads `compactMark` (default `{ finished: 0, memoryArmed: true }`). If memory is disarmed and no longer full (`memory(lead)`: under 70 % and under `compactTokens`), re-arms it and stops.
+3. Starts when `archivable() ≥ 10` and `finishedTotal() ≥ mark.finished + 10` (at any moment, also mid-turn), or memory is armed and full and the lead is not `inTurn()`. Sets the mark to `{ finished: finishedTotal(), memoryArmed: false if memory fired }` and calls `startCompact('', { auto: true, trigger, reason })` with "the team has N finished helpers" or "the lead's memory is N% full" / "… is at Nk tokens".
+
+Callers: `leadTurnEndedForCompact()` (`turn-end`), `tick()` every `TIDY_CHECK_MS` (`timer`), and `tidySoon()`. `tidySoon(trigger)` (from `report()` with `report` and the `end` effect of a helper with `finished`) does nothing with automatic tidying off or a check already queued (`tidyQueued`); otherwise it runs one `tidyCheck()` in `setImmediate`, named after the first trigger, unless `shutdown()` set `closed` meanwhile.
+
+### `recordRun(c, outcome)` and `addRun(run)` (private, 0.3.0)
+
+`recordRun()` turns a team tidy into a `CompactRun`: `at` = `startedAt`, `ms` until now, `trigger` (`c.trigger`, else `turn-end` for `auto` and `person` otherwise), `reason`, `outcome`, `archived` (empty while the phase was `asked` or `proposed`), `compacted` (for `done`: `compactOrder()` minus the failed names; for `cancelled`: none) and `failed`. Called with `done` by `runCompact()` and with `cancelled` by `answerCompact()` (Not now), `cancelCompact()`, `leadTurnEndedForCompact()` (the lead did not choose) and `resumeCompact()` (a restart in `asked`). `addRun()` stores it with `withRun()` (the newest 20, name lists capped at 30) in `meta.compactHistory`, then `host.metaChanged()` and `host.compactChanged?.()` (the app sends `compact` with `history`).
+
+### `helperMemoryCheck(agent, at)` (private, 0.3.0, section "a helper's own memory")
+
+A helper whose memory is full compacts at a safe point, without a team tidy. It returns at once for the lead, with automatic tidying off, for an archived helper or one with no session, while the agent is `compacting`, with background work, when `compactions.running` is already `TIDY_PARALLEL` (it never queues), less than `HELPER_RETRY_MS` after its last failure (`helperFailed`, by agent id, in memory only), or when a tidy in `compacting` still has it in `pending`. Per safe point:
+
+- `waiting` (from `turnEnded()`, just after): the machine's phase is `waiting`, the agent is not busy and has a process.
+- `wake` (from `userSend()` and `message()`, before the delivery): the agent has no process and is not busy.
+
+Then, if `memory(agent)` is full, `compactAgent()` runs; a success clears `helperFailed`, a failure sets it to now, and (unless `closed`) `addRun()` records a run with trigger `helper-memory`, reason "<name>'s memory is <words>", outcome `done`, and `compacted: [name]` or `failed: [{ name, why }]`.
 
 ### `compactHint()` (private)
 
-Used by `userSend()` for a message to the lead, only with automatic tidying off, `meta.compactSuggested` unset and nothing running. Past 10 archivable helpers or a full memory (70 % or 200k tokens) it sets `compactSuggested` and returns "Masthead: <why>. You may suggest once, in your reply, that the person type /compact to tidy the team.", which `userSend()` puts in brackets before the person's text.
+Used by `userSend()` for a message to the lead, only with automatic tidying off, `meta.compactSuggested` unset and nothing running. Past 10 archivable helpers or a full memory (`memory(lead)`: 70 % or `compactTokens`) it sets `compactSuggested` and returns "Masthead: <why>. You may suggest once, in your reply, that the person type /compact to tidy the team.", which `userSend()` puts in brackets before the person's text.
 
 ### `resumeCompact()` (private)
 
-Run from `restore()` (deferred with the restart note). `asked`: `cancelled`, notice "Masthead restarted before the lead proposed a compaction. Type /compact again to start over." `proposed`: nothing, the card stays. `archiving`: `archiveAndCompact()` again. `compacting`: `runCompact()` with what is left in `pending`.
+Run from `restore()` (deferred with the restart note). `asked`: `cancelled`, `recordRun(c, 'cancelled')`, notice "Masthead restarted before the lead proposed a compaction. Type /compact again to start over." `proposed`: nothing, the card stays. `archiving`: `archiveAndCompact()` again. `compacting`: `runCompact()` with what is left in `pending`.
 
 ### `readArchive(viewer, name?, page = 1, search?)` (the `read_archive` tool)
 
-No name: "No archived helpers." or one line per archived helper: "- name: <label>, <title or first 120 characters of task>, archived YYYY-MM-DD HH:MM" (UTC, from `toISOString()`) and "  Report: <first two lines of its last text>" (`lastWords()`, from `host.readItems` or `lastText`, 300 characters). With a name, any finished helper is readable, archived or not (status `done`, `stopped` or `failed`); the lead and a helper still working are not: "Error: there is no finished or archived helper named "x". Call read_archive without a name for the archived ones, or list_agents." Otherwise `chatLines()` renders the stored items ("Person: …", "name: …", "[via from x] …", "[tool name] {input} -> result", "(notice)"); `search` keeps matching lines (case-insensitive) with one line either side, or returns "No lines in <name>'s chat mention "w"." when none match; tool inputs are cut to 200 characters and results to 300; the text is cut into 12,000-character pages: "<name>'s chat, page N of M (lines with "w"):" and, when more follows, "[More: read_archive with page N+1.]".
+No name: "No archived helpers." or one line per archived helper: "- name: <label>, <title or first 120 characters of task>, archived YYYY-MM-DD HH:MM" (UTC, from `toISOString()`) and "  Report: <first two lines of its last text>" (`lastWords()`, from `host.readItems` or `lastText`, 300 characters). Since 0.3.0 either ends, after a blank line, with "Last tidying runs (UTC):" and the last 5 runs of `meta.compactHistory`, one line each (`historyLines()`, e.g. "- 2026-11-28 14:05, a report (the lead's memory is at 230k tokens): archived 3; compacted bravo, charlie, 1m10s."), when there are any. With a name, any finished helper is readable, archived or not (status `done`, `stopped` or `failed`); the lead and a helper still working are not: "Error: there is no finished or archived helper named "x". Call read_archive without a name for the archived ones, or list_agents." Otherwise `chatLines()` renders the stored items ("Person: …", "name: …", "[via from x] …", "[tool name] {input} -> result", "(notice)"); `search` keeps matching lines (case-insensitive) with one line either side, or returns "No lines in <name>'s chat mention "w"." when none match; tool inputs are cut to 200 characters and results to 300; the text is cut into 12,000-character pages: "<name>'s chat, page N of M (lines with "w"):" and, when more follows, "[More: read_archive with page N+1.]".
 
 ## Constants
 

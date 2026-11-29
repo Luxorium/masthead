@@ -630,6 +630,35 @@ export const T = {
     slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
+    /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
+    tokens: 'Tidy an assistant’s memory when it reaches',
+    tokensChoice: (amount: string) => `${amount} tokens`,
+    tokensDefault: (amount: string) => `${amount} tokens (default)`,
+    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    /** The tidying history in the team panel (store.compactHistory). */
+    historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
+    historyArchived: (n: number) => `archived ${n}`,
+    historyCompacted: (n: number) => `compacted ${n}`,
+    historyFailedCount: (n: number) => `${n} could not be compacted`,
+    historyNothing: 'nothing to do',
+    historyCancelled: 'cancelled',
+    historyList: 'Earlier tidying',
+    historyArchivedNames: (names: string) => `Archived: ${names}`,
+    historyCompactedNames: (names: string) => `Compacted: ${names}`,
+    historyFailedOne: (name: string, why: string) => `${name} could not be compacted: ${why}`,
+    historyTook: (ms: number) => {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return `took ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`}`;
+    },
+    /** What set a run off (CompactTrigger). */
+    triggers: {
+      person: 'You typed /compact',
+      'turn-end': 'The main assistant finished a reply',
+      report: 'A helper’s report reached the main assistant',
+      finished: 'A helper finished its work',
+      timer: 'A regular check while the team worked',
+      'helper-memory': 'A helper’s memory was full',
+    } as Record<string, string>,
   },
 
   errors: {
