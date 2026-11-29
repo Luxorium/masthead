@@ -140,6 +140,10 @@ export class Hub {
     return this.sessions.get(client)?.version === 2;
   }
 
+  supports(client: Client, capability: Capability): boolean {
+    return this.sessions.get(client)?.caps.has(capability) ?? false;
+  }
+
   /**
    * May this tab send this message? The role decides the type; a version 2 tab (every remote device is
    * one) reads a conversation's details only while subscribed to it.

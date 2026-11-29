@@ -32,7 +32,7 @@
   const anyLive = $derived(store.liveCount > 0);
   /** Pictures still uploading, or that failed: sending waits for the first and needs the second removed. */
   const imagesBusy = $derived(draft.images.some((i) => i.uploading || i.error));
-  const canSend = $derived((draft.text.trim().length > 0 || draft.images.length > 0) && !imagesBusy && store.connected && !store.creating && store.canRun);
+  const canSend = $derived((draft.text.trim().length > 0 || draft.images.length > 0) && !imagesBusy && store.connected && !store.creating && !store.currentFolderChecks.length && store.canRun);
   const leadName = $derived(displayName(store.lead?.name ?? 'alpha'));
   const placeholder = $derived(
     isNew
@@ -62,7 +62,7 @@
 
   // Typing anywhere starts in the box when a conversation or agent is opened (this mounts then).
   $effect(() => {
-    area?.focus();
+    if (!store.currentFolderChecks.length) area?.focus();
   });
 
   function submit() {

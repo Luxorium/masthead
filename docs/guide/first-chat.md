@@ -19,6 +19,27 @@
 6. Press the **↑** button (**Send**), or Enter.
 7. The answer appears in the chat. While it works you see **Working…** or **Thinking…**.
 
+## When a folder has startup settings
+
+Before an agent starts, Masthead checks for settings in the working folder and in the parent folders
+its program uses. A folder can tell an agent program to run a hook, connect to a service or allow a
+command. **Review this folder before starting** shows the startup settings Masthead found, with the
+file and command or rule where it can read them. A folder with no settings to review opens without a
+card.
+
+- Choose **Start** and confirm to start the work that was waiting. Masthead remembers the reviewed
+  contents for that folder and program. An added or changed item asks again.
+- Choose **Don't start** to leave the agent stopped. You can send again later, or choose a different
+  folder for a new chat. If a startup file could not be read safely, fix it and send again.
+- You can answer on this computer or from a device with permission to do everything. A mixed team
+  may show a second review when it first starts an agent on its other program.
+- When you upgrade, Masthead remembers the settings currently used by saved chats. Those chats can
+  carry on. New or changed items still need a review.
+
+For Codex, a startup file in TOML format is shown by path for you to open. Starting Codex with a
+Masthead permission mode that chooses a sandbox can mark the folder as trusted in your own Codex
+settings, including for Codex outside Masthead.
+
 ## While it works
 
 - **You can add to it.** Type in the box ("Add to what … is doing") and send: the main assistant

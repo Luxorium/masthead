@@ -568,6 +568,9 @@ export class CodexSession implements Session {
     /** Client ids of the messages Codex kept in the thread's latest turns; null when it cannot tell. */
     let kept: Set<string> | null = null;
     try {
+      const check = this.spec.beforeOpen?.();
+      if (check) await check;
+      if (stale()) return;
       let thread: ThreadStartResponse['thread'];
       if (resumeId) {
         // After a cut-off turn, its latest turns tell which of the messages sent to it Codex kept (seen on
@@ -786,6 +789,8 @@ export class CodexSession implements Session {
     if (!own) {
       own = (async () => {
         try {
+          const check = this.spec.beforeOpen?.();
+          if (check) await check;
           const probe = (await server.peer.request('thread/start', { cwd, config: common.config, ephemeral: true } satisfies ThreadStartParams)) as ThreadStartResponse;
           void server.peer.request('thread/unsubscribe', { threadId: probe.thread.id }).catch(() => {});
           return probe.sandbox ?? null;

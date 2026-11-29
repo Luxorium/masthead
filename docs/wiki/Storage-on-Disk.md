@@ -2,6 +2,13 @@
 
 Masthead writes two kinds of files: the **settings** (in the config folder) and the **data**: conversations, their agents, transcripts and images, plus the local secret and the remote-access records (in the data folder). This page lists where these files are, what is in them, how they are written safely, and what a 0.1.x install keeps. Code: `server/paths.ts`, `server/settings/settings.ts` ([settings code](Source-Settings.md)) and `server/storage/` ([storage code](Source-Storage.md)).
 
+
+Settings format 2 has an optional server-only `folderChecks` map. Its keys identify canonical
+folders and agent programs. Values contain startup item identities and SHA-256 hashes. When the
+field is missing, the upgrade reads the current settings of folders in saved chats and remembers
+them before automatic resume. A page's settings patch cannot set this field. See
+[Folder startup review](Folder-Startup-Review.md).
+
 ## Where
 
 | What | Linux (default) | macOS | Windows |

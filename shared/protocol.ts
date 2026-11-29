@@ -486,6 +486,29 @@ export function noticeProgram(n: Pick<RateLimitNotice, 'backend' | 'type'>): str
 /** A change to the settings: only the fields that changed. The server merges it over the current ones. */
 export type SettingsPatch = Partial<Omit<Settings, 'tiers' | 'version'>> & { tiers?: Partial<Record<Tier, Partial<TierSettings>>> };
 
+export type FolderCheckProgram = 'claude-code' | 'codex';
+
+/** A change to review before a program loads a folder's own startup settings. */
+export interface FolderCheckEntry {
+  program: FolderCheckProgram;
+  path: string;
+  kind: 'hooks' | 'mcp' | 'permissions' | 'config' | 'rules' | 'unreadable';
+  detail?: string;
+  change?: 'new' | 'changed';
+}
+
+export interface FolderCheckRequest {
+  id: string;
+  cwd: string;
+  entries: FolderCheckEntry[];
+  programs: FolderCheckProgram[];
+  convId?: string;
+  /** This start passes a sandbox choice to Codex, which may save folder trust in Codex's settings. */
+  codexTrust?: true;
+  /** A stable copy of the settings could not be read. Fix the source and try again. */
+  blocked?: true;
+}
+
 export interface AppState {
   version: string;
   settings: Settings;
@@ -494,6 +517,8 @@ export interface AppState {
   home: string;
   /** Every approval request and question still open, in any conversation. */
   pending: PermissionRequest[];
+  /** Startup checks with held work, for local and full devices. */
+  folderChecks?: FolderCheckRequest[];
   /** The latest usage notice per program and limit window (`usageKey`) still in force. */
   usage: RateLimitNotice[];
   /** Per socket: images load from `/blob/<convId>/<hash>?t=<blobToken>`. */
@@ -526,6 +551,7 @@ export type ClientMsg =
       /** For a new conversation: the team profile to use (default: settings.defaultProfile). */
       profile?: string;
     }
+  | { t: 'folder_check_answer'; id: string; decision: 'trust' | 'cancel' }
   | { t: 'interrupt'; convId: string }
   | { t: 'stop_agent'; convId: string; agentId: string }
   | { t: 'stop_all'; convId: string }
@@ -562,6 +588,8 @@ export type ServerMsg =
   | { t: 'draft'; convId: string; agentId: string; draft: Draft | null }
   | { t: 'permission_request'; request: PermissionRequest }
   | { t: 'permission_resolved'; requestId: string }
+  | { t: 'folder_check'; check: FolderCheckRequest; ref?: string }
+  | { t: 'folder_check_resolved'; id: string; trusted: boolean }
   | { t: 'settings'; settings: Settings }
   | { t: 'rate_limit'; notice: RateLimitNotice }
   | { t: 'dirs'; path: string; parent: string | null; entries: string[]; error?: string }

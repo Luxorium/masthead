@@ -12,6 +12,25 @@ const roleWord =(role: string) => ({ full: 'everything', approve: 'answer approv
 const when = (ts: number) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 export const T = {
+  folderCheck: {
+    title: 'Review this folder before starting',
+    intro: 'These programs can use settings found in or above this folder. Review them before starting.',
+    folder: 'Working folder',
+    claude: 'Claude Code',
+    codex: 'Codex',
+    kinds: { hooks: 'Hooks', mcp: 'MCP servers', permissions: 'Permissions', config: 'Configuration', rules: 'Rules', unreadable: 'Could not read' },
+    unreadable: 'Some settings could not be read. Review them yourself before trusting this folder.',
+    codexTrust: 'Starting Codex may also mark this folder as trusted in your Codex settings, including outside Masthead.',
+    new: 'New',
+    changed: 'Changed',
+    blocked: 'Masthead could not check all of these settings. Fix the unreadable items before starting.',
+    cancel: "Don't start",
+    trust: 'Start',
+    confirmTitle: 'Confirm folder trust',
+    confirmText: 'Trust these folder settings and allow the programs to use them?',
+    confirm: 'Start',
+    back: 'Back',
+  },
   app: {
     name: 'Masthead',
   },

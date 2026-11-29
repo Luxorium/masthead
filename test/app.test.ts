@@ -153,7 +153,10 @@ test('app: a partial settings update changes only what it names, and is saved', 
   assert.equal(s.settings.tiers.haiku.model, 'my-haiku');
   assert.equal(s.settings.tiers.opus.model, start.tiers.opus.model);
   assert.equal(s.settings.collapseReports, true);
-  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), s.settings);
+  const { folderChecks, ...saved } = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  assert.deepEqual(saved, s.settings);
+  assert.equal(typeof folderChecks, 'object');
+  assert.equal('folderChecks' in s.settings, false);
 
   const bad = send({ t: 'settings', settings: { permissionMode: 'everything', tiers: { sonnet: { max: 99, effort: 'max', model: 'bad model!' } }, collapseReports: 'yes', defaultCwd: 'relative' } });
   const s2 = bad.find((m) => m.t === 'settings');

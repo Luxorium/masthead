@@ -88,7 +88,7 @@ try {
   }
   code = await new Promise((res) => {
     const t = spawn(process.execPath, [join(root, 'test', 'ui.e2e.mjs'), base, shots], {
-      env: { ...env, MASTHEAD_E2E_BACKEND: 'fake' },
+      env: { ...env, MASTHEAD_E2E_BACKEND: 'fake', MASTHEAD_E2E_FOLDER: work },
       stdio: 'inherit',
     });
     t.on('exit', (c) => res(c ?? 1));

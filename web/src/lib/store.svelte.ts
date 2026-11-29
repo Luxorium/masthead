@@ -7,6 +7,7 @@ import type {
   ClientMsg,
   ConversationMeta,
   Draft,
+  FolderCheckRequest,
   ImageAttachment,
   Item,
   PermissionRequest,
@@ -73,6 +74,7 @@ export class Store {
   items = $state<Record<string, Item[]>>({});
   drafts = $state<Record<string, Draft | null>>({});
   pending = $state<PermissionRequest[]>([]);
+  folderChecks = $state<FolderCheckRequest[]>([]);
   newCwd = $state('');
   /** The team chosen on the new-chat screen (ProfileChip); null means the default team. */
   newProfile = $state<string | null>(null);
@@ -104,6 +106,7 @@ export class Store {
   private pendingRef: string | null = null;
   private refusals = 0;
   private sent: Sent[] = [];
+  private folderBlockedRefs = new Set<string>();
   /** Agents whose transcript the page wants; an `items` reply for any other is dropped. */
   private wanted = new Set<string>();
 
@@ -195,6 +198,7 @@ export class Store {
       (this.backends.some((b) => b.available === true) || !!this.app.claude.path || !!this.app.claude.version),
   );
   convPending = $derived(this.pending.filter((p) => p.convId === this.convId));
+  currentFolderChecks = $derived((!isRemoteDevice() || this.deviceRole === 'full') ? this.folderChecks.filter((p) => (p.convId ?? null) === this.convId) : []);
   liveCount = $derived(this.agentList.filter((a) => !!a.parentId && (a.status === 'queued' || a.status === 'running' || a.status === 'waiting')).length);
 
   /** The key in the composer map for what is on screen now. */
@@ -238,7 +242,7 @@ export class Store {
       this.refusals = 0;
       this.v2 = false;
       this.subscribedOnServer = false;
-      const caps: Capability[] = ['drafts-delta', 'items-paging', 'blobs', 'resync'];
+      const caps: Capability[] = ['drafts-delta', 'items-paging', 'blobs', 'resync', 'folder-check'];
       this.v1State = null;
       this.helloPending = this.sendV2({ t: 'hello', protocol: 2, caps });
       // An older server ignores the hello; fall back to the version 1 state it sent on connect.
@@ -331,7 +335,7 @@ export class Store {
       this.v2 = false;
       this.subscribedOnServer = false;
       this.v1State = null;
-      this.helloPending = this.sendV2({ t: 'hello', protocol: 2, caps: ['drafts-delta', 'items-paging', 'blobs', 'resync'] });
+      this.helloPending = this.sendV2({ t: 'hello', protocol: 2, caps: ['drafts-delta', 'items-paging', 'blobs', 'resync', 'folder-check'] });
       // The role decides what this page offers (the server enforces it either way).
       void whoami().then((w) => {
         if (w?.state === 'approved') this.deviceRole = w.role;
@@ -421,11 +425,17 @@ export class Store {
     this.creating = false;
     this.pendingRef = null;
     for (const s of this.sent.splice(0)) this.giveBack(s);
+    this.folderChecks = [];
   }
 
   /** Puts a refused message back where it was typed, unless the person has typed something new there. */
   private giveBack(s: Sent): void {
     const d = this.composerFor(s.key);
+    if (this.folderBlockedRefs.delete(s.ref)) {
+      d.text = [s.text, d.text].filter(Boolean).join('\n');
+      d.images = [...s.images, ...d.images];
+      return;
+    }
     if (d.text.trim() || d.images.length) {
       for (const img of s.images) URL.revokeObjectURL(img.url);
       return;
@@ -438,6 +448,7 @@ export class Store {
     const i = this.sent.findIndex(match);
     if (i < 0) return;
     const [s] = this.sent.splice(i, 1);
+    this.folderBlockedRefs.delete(s!.ref);
     for (const img of s!.images) URL.revokeObjectURL(img.url);
   }
 
@@ -466,6 +477,8 @@ export class Store {
     this.settings = state.settings;
     this.conversations = state.conversations;
     this.pending = state.pending ?? [];
+    const checks = (state as AppState & { folderChecks?: FolderCheckRequest[] }).folderChecks ?? [];
+    this.folderChecks = checks;
     this.usage = Object.fromEntries((state.usage ?? []).map((n) => [usageKey(n), n]));
     this.creating = false;
     this.pendingRef = null;
@@ -488,6 +501,23 @@ export class Store {
 
   private handle(msg: ServerMsg | ServerMsgV2): void {
     const raw = msg as Record<string, unknown> & { t: string };
+    if (raw.t === 'folder_check') {
+      const check = raw.check as FolderCheckRequest;
+      if (!check || typeof check.id !== 'string') return;
+      if (typeof raw.ref === 'string') this.folderBlockedRefs.add(raw.ref);
+      else {
+        // The broadcast can arrive before the sender's ref-bearing copy. If the socket drops
+        // between them, keep every in-flight draft for this chat as well as any newer typing.
+        for (const s of this.sent) if (s.convId === (check.convId ?? null)) this.folderBlockedRefs.add(s.ref);
+      }
+      this.folderChecks = [...this.folderChecks.filter((c) => c.id !== check.id), check];
+      return;
+    }
+    if (raw.t === 'folder_check_resolved') {
+      const id = raw.id as string;
+      this.folderChecks = this.folderChecks.filter((c) => c.id !== id);
+      return;
+    }
     if (raw.t === 'remote') {
       this.remote = (raw.remote as Record<string, unknown>) ?? null;
       return;
@@ -562,7 +592,7 @@ export class Store {
         return;
       case 'item': {
         const it = m.item;
-        if (it.kind === 'user') this.accepted((s) => s.convId === m.convId && s.text === it.text);
+        if (it.kind === 'user') this.accepted((s) => s.convId === m.convId && s.text.trim() === it.text);
         if (m.convId !== this.convId) return;
         if ((m as typeof m & { truncated?: boolean }).truncated) this.clipped[it.id] = true;
         else delete this.clipped[it.id];
@@ -804,7 +834,9 @@ export class Store {
 
   /** Approvals waiting in a conversation, for its badge in the chat list. */
   waitingIn(convId: string): number {
-    return this.v2 ? this.approvals.filter((a) => a.convId === convId).length : this.pending.filter((p) => p.convId === convId).length;
+    const approvals = this.v2 ? this.approvals.filter((a) => a.convId === convId).length : this.pending.filter((p) => p.convId === convId).length;
+    const checks = (!isRemoteDevice() || this.deviceRole === 'full') ? this.folderChecks.filter((c) => c.convId === convId).length : 0;
+    return approvals + checks;
   }
 
   /** Forgets a transcript fetched only for a preview. It is fetched again if the agent is opened. */
@@ -827,6 +859,7 @@ export class Store {
    * server accepts them, and put back if it refuses them or the connection drops first.
    */
   sendMessage(key: string): boolean {
+    if (this.currentFolderChecks.length) return false;
     const d = this.composerFor(key);
     const text = d.text.trim();
     const ref = crypto.randomUUID();
@@ -842,7 +875,7 @@ export class Store {
       this.pendingRef = ref;
       this.creating = true;
     }
-    this.sent.push({ ref, key, convId: this.convId, text, images: d.images });
+    this.sent.push({ ref, key, convId: this.convId, text: d.text, images: d.images });
     d.text = '';
     d.images = [];
     return true;
@@ -867,6 +900,11 @@ export class Store {
   answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>): void {
     if (!this.send({ t: 'permission', requestId, decision, answers })) return;
     this.pending = this.pending.filter((p) => p.id !== requestId);
+  }
+
+  answerFolderCheck(id: string, decision: 'trust' | 'cancel'): boolean {
+    if ((isRemoteDevice() && this.deviceRole !== 'full') || !this.folderChecks.some((c) => c.id === id)) return false;
+    return this.request({ t: 'folder_check_answer', id, decision });
   }
 
   childrenOf(agentId: string): AgentInfo[] {

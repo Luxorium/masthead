@@ -7,7 +7,7 @@ import type { AgentInfo, ClientMsg, CompactRun, CompactState, ConversationMeta, 
 export const PROTOCOL_VERSION = 2;
 
 /** What a version 2 page can handle. */
-export type Capability = 'drafts-delta' | 'items-paging' | 'blobs' | 'resync';
+export type Capability = 'drafts-delta' | 'items-paging' | 'blobs' | 'resync' | 'folder-check';
 
 export type ErrorCode = 'protocol' | 'refused' | 'not_found' | 'too_large' | 'invalid';
 

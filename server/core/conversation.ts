@@ -53,6 +53,8 @@ export interface ConversationHost {
    * `backendId` the host looks the tier's program up itself (test hosts ignore both).
    */
   backend?(tier: string, backendId?: string): Backend | undefined;
+  /** Checks the launching program's startup settings and returns an answer only when review is needed. */
+  beforeLaunch?(conv: Conversation, backend: string, signal: AbortSignal): { cwd: string; answer?: Promise<boolean> };
   /** Why program `backendId` cannot be used now, as a sentence; undefined when it can (or nobody knows). */
   backendProblem?(backendId: string): string | undefined;
   /** A program's name for agents ("Codex"); the id when unknown. */
@@ -699,6 +701,9 @@ export class Conversation implements AgentHost, TeamActions {
   /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
   backendId(agent: Agent): string {
     return agent.info.backend || this.spec(agent.tier).backend;
+  }
+  beforeLaunch(agent: Agent, signal: AbortSignal): { cwd: string; answer?: Promise<boolean> } {
+    return this.host.beforeLaunch?.(this, this.backendId(agent), signal) ?? { cwd: this.cwd };
   }
   backend(agent: Agent): Backend | undefined {
     return this.host.backend?.(agent.tier, this.backendId(agent));

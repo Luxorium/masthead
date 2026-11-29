@@ -187,6 +187,11 @@ A question the lead writes in plain text gets no buttons: lists before a closing
 summaries rather than choices, and a wrong one-click answer is worse than typing (the design doc says
 more). **Waiting for your answer** keeps such a question findable.
 
+## Folder startup review
+
+[Folder startup review](Folder-Startup-Review.md) describes the check before a program opens a
+session, the local and full device roles, and the saved folder fingerprints.
+
 ## Who can ask questions
 
 Only the main assistant may ask the person: only it gets `ask_person` (`teamToolDefs()`; `Conversation.ask()` refuses anyone else), the runtime sets `canAskPerson` in the session spec for it alone (`server/runtime/agent.ts`, used by Codex's `request_user_input` path), and Claude Code's `AskUserQuestion` is disallowed for every agent (`session.ts`). Helpers are told to ask the agent that started them instead. Tool permission requests, however, can come from any agent, and the request names the agent so the person knows who is asking.

@@ -43,6 +43,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `server/app/folder-checks.ts` | [Folder startup review](Folder-Startup-Review.md) | Review lifecycle and saved item hashes |
 | `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
 | `server/app/search.ts` | [Source-App](Source-App.md#searching-saved-chats-searchts) | [Browser/server protocol](Browser-Server-Protocol.md#page--server), [MessageHits](Source-Web-Components.md#messagehitssvelte) |
 | `server/app/clients.ts` | [Source-Clients](Source-Clients.md): [admit](Source-Clients.md#admitclient-msg-the-gate), [Sessions](Source-Clients.md#sessions-version-0-1-and-2), [Rings](Source-Clients.md#rings-seq-byte-cap-and-epoch), [Drafts](Source-Clients.md#drafts-deltas-and-draft_end) | [Browser/server protocol](Browser-Server-Protocol.md) |
@@ -60,6 +61,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | File | Explained on | Also see |
 |---|---|---|
 | `server/paths.ts` | [server/paths.ts](Source-Paths.md): [appDirs](Source-Paths.md#appdirsplatform-env-home), [Constants](Source-Paths.md#constants) | [Platforms](Platforms.md#folders), [Source-Settings](Source-Settings.md) |
+| `server/settings/folder-check.ts` | [Folder startup review](Folder-Startup-Review.md) | Bounded startup-file inspection |
 | `server/settings/settings.ts` | [server/settings/settings.ts and server/paths.ts](Source-Settings.md) | [Team profiles and settings](Team-Profiles-and-Settings.md), [Configuration and settings](Configuration-and-Settings.md) |
 | `server/storage/atomic.ts` | [server/storage/](Source-Storage.md) | [Source-Storage-Format](Source-Storage-Format.md), [Storage on disk](Storage-on-Disk.md) |
 | `server/storage/blobs.ts` | [server/storage/](Source-Storage.md) | [Source-Blobs](Source-Blobs.md), [Storage on disk](Storage-on-Disk.md) |
@@ -100,6 +102,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `web/src/lib/FolderCheckCard.svelte` | [Folder startup review](Folder-Startup-Review.md) | Folder review and explicit confirmation |
 | `web/src/lib/AgentSpan.svelte` | [Web components](Source-Web-Components.md#agentspansvelte) | |
 | `web/src/lib/progress.ts` | [Web store](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets) | |
 | `web/src/lib/progress.svelte.ts` | [Web store](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets) | |
@@ -177,6 +180,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/ui.svelte.ts` | [Web Front End](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |  |
 | `web/src/lib/words.ts` | [Web Text](Source-Web-Text.md#wordsts) |  |
 | `web/src/main.ts` | [Web Front End](Source-Web-Front-End.md#the-entry-script-maints) |  |
+| `web/test/folder-check.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Folder card interaction and draft restoration |
 | `web/test/compact-history.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web Components](Source-Web-Components.md#compacthistorysvelte) |
 | `web/test/compact.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/agent-groups.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Configuration and settings](Configuration-and-Settings.md) |
@@ -244,6 +248,9 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `test/folder-check.live.ts` | [Folder startup review](Folder-Startup-Review.md) | Isolated real Claude Code marker test |
+| `test/folder-check-app.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Roles, stale review, migration and held work |
+| `test/folder-check.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Scanner fixtures for scope and unsafe paths |
 | `test/compact-app.test.ts` | [Tests](Source-Tests.md), [Source-App](Source-App.md): [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Remote access](Remote-Access.md) |
 | `test/compact.live.ts` | [Claude Code: test/compact.live.ts](Live-Tests.md#claude-code-testcompactlivets) | [Source-Runtime](Source-Runtime.md#compaction-compact) |
 | `test/tidy.test.ts` | Unit tests of the tidying triggers, a helper's own compaction and the must-nevers on the fake backend: [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Compact team](Compact-Team.md#when-it-runs) |

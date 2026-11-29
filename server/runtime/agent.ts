@@ -66,6 +66,7 @@ export interface AgentHost {
   processesEnded?(agent: Agent): void;
   /** The backend to run this agent on. Undefined: the agent fails with a neutral not-found error (tests use `query`). */
   backend?(agent: Agent): Backend | undefined;
+  beforeLaunch?(agent: Agent, signal: AbortSignal): { cwd: string; answer?: Promise<boolean> };
   /** Why this agent's program cannot be used now: the person's sentence (with what to do) and a short one for agents. */
   backendProblem?(agent: Agent): { person: string; agents: string } | undefined;
   /** Starts a Claude Code session in the default backend. Only tests set this. */
@@ -142,6 +143,7 @@ export class Agent {
 
   private session: Session | null = null;
   private starting = false;
+  private folderReview: AbortController | null = null;
   /** Messages accepted before a session exists. */
   private backlog: Msg[] = [];
   /** Ids of messages sent to the session that no finished turn has consumed yet. */
@@ -389,6 +391,8 @@ export class Agent {
           this.starting = false;
           this.session = null;
           this.unanswered.clear();
+          this.backlog = [];
+          this.host.scheduler.release(this.tier, this.id);
           this.host.processLost(this, (e as Error)?.message || String(e));
         }
       },
@@ -451,6 +455,27 @@ export class Agent {
       this.host.processLost(this, why.person, undefined, false, why.agents);
       return;
     }
+    const review = this.folderReview ??= new AbortController();
+    const check = this.host.beforeLaunch?.(this, review.signal);
+    const cwd = check?.cwd ?? this.host.cwd;
+    const refusal = 'The agent was not started: the person has not allowed this folder’s settings. Do this work yourself or tell the person.';
+    if (check?.answer) {
+      // This agent has not started. Let other agents take their slots while a person reviews it.
+      this.host.scheduler.release(this.tier, this.id);
+      const generation = this.generation;
+      if (!this.compactRun) this.setStatus('queued');
+      void check.answer.then((trust) => {
+        if (generation !== this.generation || review.signal.aborted) return;
+        this.starting = false;
+        if (trust) this.ensureProcess();
+        else {
+          this.unanswered.clear();
+          this.backlog = [];
+          this.host.processLost(this, refusal);
+        }
+      });
+      return;
+    }
     const settings = this.host.settings();
     // The lead follows the model in the settings; other agents keep the one they were started with.
     const tier = this.tierSettings(settings);
@@ -489,7 +514,15 @@ export class Agent {
           ...(this.sessionId ? { resume: this.sessionId } : {}),
           model: this.info.model,
           effort: this.info.effort,
-          cwd: this.host.cwd,
+          cwd,
+          beforeOpen: () => {
+            const fresh = this.host.beforeLaunch?.(this, review.signal);
+            if (!fresh) return;
+            if (fresh.cwd !== cwd || review.signal.aborted) throw new Error(refusal);
+            return fresh.answer?.then((trust) => {
+              if (!trust || review.signal.aborted) throw new Error(refusal);
+            });
+          },
           env: tmpDir && backend.caps.sessionEnv ? scratchEnv(tmpDir) : {},
           ...(tmpDir ? { dirs: [tmpDir] } : {}),
           instructions: systemAppend({ tier: this.tier, name: this.name, parentName: this.host.parentName(this), settings, effort: this.info.effort, tmpDir, tmpIsEnv: backend.caps.sessionEnv, caps: { efforts: backend.caps.efforts, background: backend.caps.background, midTurnDelivery: backend.caps.midTurnDelivery } }),
@@ -936,6 +969,8 @@ export class Agent {
   end(status: 'done' | 'failed' | 'stopped', error?: string): void {
     this.host.scheduler.cancel(this.tier, this.id);
     this.generation++;
+    this.folderReview?.abort();
+    this.folderReview = null;
     this.starting = false;
     this.closing = true;
     this.backlog = [];
@@ -960,6 +995,8 @@ export class Agent {
   dispose(): void {
     this.host.scheduler.cancel(this.tier, this.id);
     this.generation++;
+    this.folderReview?.abort();
+    this.folderReview = null;
     this.starting = false;
     this.closing = true;
     this.backlog = [];
@@ -1083,6 +1120,8 @@ export class Agent {
         // No slot came free: give up the request, so it cannot launch later outside the compaction.
         this.host.scheduler.cancel(this.tier, this.id);
         this.generation++;
+        this.folderReview?.abort();
+        this.folderReview = null;
         this.starting = false;
         return { ok: false, error: 'No free place to run it came up within a minute; try again later.' };
       }
