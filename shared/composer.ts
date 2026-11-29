@@ -30,8 +30,14 @@ export interface CommandsReply {
   convId: string | null;
   agentId: string | null;
   commands: AgentCommand[];
+  /** Discovery failed and can be retried. An empty successful list has no flag. */
+  unavailable?: true;
   ref?: string;
 }
+
+/** Time before asking for a fresh list, or retrying a failed one. */
+export const COMMAND_LIST_MS = 60_000;
+export const COMMAND_RETRY_MS = 10_000;
 
 /** Page -> server: files in the chat's folder whose path fuzzily matches `query`. A new chat sends `cwd`. */
 export interface FilesRequest {

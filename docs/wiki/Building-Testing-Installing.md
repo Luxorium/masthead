@@ -5,7 +5,8 @@ How Masthead is installed, built, checked and tested on Linux, macOS and Windows
 ## Requirements
 
 - **Linux, macOS or Windows** (`os` in `package.json`: `linux`, `darwin`, `win32`). The supported minimums, macOS 13+ and Windows 10 1809+ / 11, match Claude Code's and are decision D8 in `docs/plans/0.2.0/distribution.md`; nothing in the code checks them. WSL counts as Linux.
-- **Node.js 22 or newer** (`engines`).
+- **Node.js 22 or newer** for the packaged app (`engines`). Building from source needs at least
+  Node.js 22.12. Use Node.js 22.22.2+ (22.x), 24.15.0+ (24.x), or 26+ for the full test suite.
 - **Claude Code**, installed and signed in. It is not an npm dependency: Masthead finds the one on the machine ([Platforms](Platforms.md#finding-claude-code)).
 - For the browser test only: Chromium (Playwright's own, or a system one).
 

@@ -829,6 +829,7 @@ export const T = {
     files: 'Files in this chat’s folder',
     looking: 'Looking…',
     lookingCommands: 'Looking for more commands…',
+    commandsUnavailable: 'The command list is temporarily unavailable.',
     noFiles: 'No matching files',
     fileError: (reason: string) => `Could not search files: ${reason}`,
     announcement: (status: string) => `Suggestions: ${status}`,

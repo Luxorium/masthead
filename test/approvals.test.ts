@@ -158,6 +158,11 @@ test('approvals (app): "don\'t ask again" reaches the program and is honoured; a
   const card = s.pending()[0]!;
   assert.deepEqual(card.standing, [{ id: 'session', where: 'session', covers: [{ kind: 'command', text: 'ls' }] }]);
   const approver = s.device('approve');
+  for (const incomplete of [{}, { decision: null }, { decision: 'alow' }]) {
+    s.app.handle(approver.c, { t: 'permission', requestId: card.id, ...incomplete });
+    assert.equal(approver.out.at(-1)?.code, 'refused');
+    assert.equal(s.pending()[0]?.id, card.id, 'invalid decisions leave the approval unanswered');
+  }
   s.app.handle(approver.c, { t: 'permission', requestId: card.id, decision: 'always' });
   assert.equal(approver.out.at(-1)?.code, 'refused');
   assert.equal(s.pending().length, 1, 'still open');

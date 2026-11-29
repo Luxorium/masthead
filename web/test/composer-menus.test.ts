@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { COMMAND_LIST_MS, COMMAND_RETRY_MS } from '../../shared/composer.ts';
 import type { AgentInfo, PermissionRequest } from '../../shared/protocol.ts';
 import Composer from '../src/lib/Composer.svelte';
 import PermissionCard from '../src/lib/PermissionCard.svelte';
@@ -110,6 +111,33 @@ describe('the / menu', () => {
     await key('Tab');
     expect(box().value).toBe('/greet ');
     expect(sent.filter((m) => m.t === 'commands')).toHaveLength(1);
+  });
+
+  it('retries failed command discovery and refreshes a successful list in the same composer', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      render(Composer);
+      await type('/');
+      reply('commands', { agentId: 'L', commands: [], unavailable: true });
+      await tick();
+      expect(screen.getByText('The command list is temporarily unavailable.')).toBeTruthy();
+      await type('/a');
+      expect(sent.filter((m) => m.t === 'commands')).toHaveLength(1);
+      clock.mockReturnValue(1_000 + COMMAND_RETRY_MS);
+      await type('/');
+      expect(sent.filter((m) => m.t === 'commands')).toHaveLength(2);
+      reply('commands', { agentId: 'L', commands: [] });
+      await tick();
+      expect(screen.queryByText('The command list is temporarily unavailable.')).toBeNull();
+      clock.mockReturnValue(1_000 + COMMAND_RETRY_MS + COMMAND_LIST_MS);
+      await type('/g');
+      expect(sent.filter((m) => m.t === 'commands')).toHaveLength(3);
+      reply('commands', { agentId: 'L', commands: [{ name: 'greet', insert: '/greet', description: 'Says hello' }] });
+      await tick();
+      expect(screen.getByRole('option').textContent).toContain('/greet');
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('a click or tap chooses; Enter on a command typed in full sends it; Esc leaves the text', async () => {

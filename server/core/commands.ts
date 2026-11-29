@@ -39,6 +39,8 @@ export const ALLOW: Record<string, readonly string[]> = {
 /** Words after /code-review that are refused: `ultra` starts a paid cloud review; Masthead has no `max`. */
 const REVIEW_ARGS = /(^|\s)(ultra|max)(\s|$)/i;
 
+export const COMMAND_LIST_UNAVAILABLE = 'Masthead could not check this command or skill. Try again when the command list is available.';
+
 /** Built-in names that must never pass, with why; used whether or not the program's list is known. */
 export const REFUSE: Record<string, Readonly<Record<string, Why>>> = {
   'claude-code': {
@@ -122,7 +124,7 @@ function knownRefusal(backendId: string, name: string): Why | undefined {
 }
 
 /** Why one named command may not be sent, or null. */
-function verdict(backendId: string, prefix: '/' | '$', name: string, rest: string, list: readonly BackendCommand[] | null): string | null {
+function verdict(backendId: string, prefix: '/' | '$', name: string, rest: string, list: readonly BackendCommand[] | null, unavailable: boolean): string | null {
   const n = name.toLowerCase();
   const fixed = knownRefusal(backendId, n);
   const row = list ? resolveCommand(name, list) : undefined;
@@ -134,24 +136,25 @@ function verdict(backendId: string, prefix: '/' | '$', name: string, rest: strin
   }
   // /compact is Masthead's own word for tidying the team, whichever program runs the agent.
   if (row) return refusal(prefix, name, row.name.toLowerCase() === 'compact' ? 'compact' : (knownRefusal(backendId, row.name.toLowerCase()) ?? fixed ?? 'unvetted'));
-  return fixed ? refusal(prefix, name, fixed) : null; // unknown: the program says so itself
+  if (fixed) return refusal(prefix, name, fixed);
+  return unavailable ? COMMAND_LIST_UNAVAILABLE : null;
 }
 
 /**
  * Why a message may not be sent to an agent on `backendId`, or null when it may. `list` is the
  * program's command list for the agent's folder, or null when it is not known.
  */
-export function commandRefusal(backendId: string, text: string, list: readonly BackendCommand[] | null): string | null {
+export function commandRefusal(backendId: string, text: string, list: readonly BackendCommand[] | null, unavailable = false): string | null {
   const prefix = prefixOf(backendId);
   if (!prefix) return null;
   const t = text.trimStart();
   if (prefix === '/') {
     const m = new RegExp(`^/${NAME}`).exec(t);
-    return m ? verdict(backendId, '/', m[1]!, t.slice(m[0].length), list) : null;
+    return m ? verdict(backendId, '/', m[1]!, t.slice(m[0].length), list, unavailable) : null;
   }
   // Codex runs a skill named anywhere in the text as $name.
   for (const m of t.matchAll(new RegExp(String.raw`(?:^|(?<=\s))\$${NAME}`, 'g'))) {
-    const why = verdict(backendId, '$', m[1]!, '', list);
+    const why = verdict(backendId, '$', m[1]!, '', list, unavailable);
     if (why) return why;
   }
   return null;

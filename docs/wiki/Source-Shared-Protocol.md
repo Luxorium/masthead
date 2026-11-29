@@ -189,7 +189,7 @@ The message box's two menus: the agent program's commands (`/`) and files in the
 |---|---|
 | `AgentCommand` | One menu row: `name` (without its leading character), `insert` (what choosing it puts in the box before a space: `/name` for Claude Code, `$name` for a Codex skill), `description` (one line), `hint?` (what to type after it, e.g. `<file>`). |
 | `CommandsRequest` | Page → server: `{t:'commands', convId: string \| null, agentId?, cwd?, profile?, ref?}`. `agentId` defaults to the lead; a new chat sends `cwd` and `profile` instead of a `convId`. |
-| `CommandsReply` | Server → page: `{t:'commands', convId, agentId: string \| null, commands: AgentCommand[], ref?}`, already filtered by the team rules. |
+| `CommandsReply` | Server → page: `{t:'commands', convId, agentId: string \| null, commands: AgentCommand[], ref?, unavailable?: true}`. The team rules filter the commands. `unavailable` tells the page to retry a failed discovery. |
 | `FilesRequest` | Page → server: `{t:'files', convId, cwd?, query, ref?}`; a new chat sends `cwd`. |
 | `FilesReply` | Server → page: `{t:'files', convId, query, files, more?, error?, ref?}`. `files` are relative to the chat's folder, `/`-separated, best first; `more` means more matched (or the folder was too large to list whole); `error` says why nothing could be listed. |
 | `MAX_FILE_RESULTS` | 50: at most this many files in one reply. |

@@ -5,6 +5,9 @@ agents alike, and [docs/wiki/Home.md](docs/wiki/Home.md) explains how the code w
 
 ## Set-up
 
+Use a current release of Node.js 22, 24, or 26 and later. For the locked test dependencies, use
+at least 22.22.2 on Node 22 or 24.15.0 on Node 24. The packaged app runs on Node.js 22 or newer.
+
 ```sh
 git clone https://github.com/Luxorium/masthead
 cd masthead
