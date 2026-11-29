@@ -20,7 +20,7 @@ flowchart LR
 ### Types
 
 - `StoredAgent`: `info` (the whole `AgentInfo`), `sessionId` (the backend session to resume, or null), `owesReport`, and `seed?` (the task of an agent that never got to start, so a later wake-up still has it).
-- `StoredConversation`: `format?` (absent in 0.1.x files, which are format 1; always written as `FORMAT`), `meta` (`ConversationMeta`, including `profileId` since 0.2.0), `agents`, `stoppedByPerson?` and `agentMessages?` (both since 0.1.4).
+- `StoredConversation`: `format?` (absent in 0.1.x files, which are format 1; always written as `FORMAT`), `meta` (`ConversationMeta`, including `profileId` since 0.2.0), `agents`, `stoppedByPerson?` and `agentMessages?` (both since 0.1.4), `ask?` (an `OpenAsk`) and `askDismissed?` (both since 0.3.0, the lead's `ask_person` question; only added, so still format 2, see [Storage on disk](Storage-on-Disk.md#conversationjson)).
 
 ### Ids
 

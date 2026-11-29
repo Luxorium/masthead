@@ -116,14 +116,15 @@
 
   function enter(id: string) {
     if (hoverTimer) clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      forget();
-      previewId = id;
-      if (!store.items[id]) {
-        fetchedFor = id;
-        store.loadItems(id);
-      }
-    }, 300);
+    hoverTimer = setTimeout(() => whenFree(() => show(id)), 300);
+  }
+  function show(id: string) {
+    forget();
+    previewId = id;
+    if (!store.items[id]) {
+      fetchedFor = id;
+      store.loadItems(id);
+    }
   }
   function forget() {
     if (fetchedFor) store.dropItems(fetchedFor);
@@ -132,8 +133,38 @@
   function leave() {
     if (hoverTimer) clearTimeout(hoverTimer);
     hoverTimer = null;
-    previewId = null;
-    forget();
+    whenFree(() => {
+      previewId = null;
+      forget();
+    });
+  }
+
+  // A press moves the focus at once (mousedown), and a focused row's preview closes on blur. Rows and
+  // controls below that preview would then move up before the button is released, and the click would
+  // land on nothing (pressing Stop on a lower row while a row above has the keyboard focus, say). So
+  // during a press the preview stays as it is; the last change asked for is made after the click.
+  let pressing = false;
+  let presses = 0;
+  let afterPress: (() => void) | null = null;
+  function whenFree(change: () => void) {
+    if (pressing) afterPress = change;
+    else change();
+  }
+  function pressStarted() {
+    pressing = true;
+    presses++;
+  }
+  function pressEnded() {
+    if (!pressing) return;
+    const press = presses;
+    // In a task of its own, so after this release's mouseup and click.
+    setTimeout(() => {
+      if (press !== presses) return;
+      pressing = false;
+      const change = afterPress;
+      afterPress = null;
+      change?.();
+    });
   }
 
   const flat = (text: string, max: number) => {
@@ -165,6 +196,9 @@
     return lines.slice(-4);
   }
 </script>
+
+<!-- Anywhere on the page: the panel's own controls below the outline move with it too. -->
+<svelte:window onpointerdowncapture={pressStarted} onpointerupcapture={pressEnded} onpointercancelcapture={pressEnded} />
 
 <div class="bar">
   <label class="hide-finished">

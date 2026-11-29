@@ -376,6 +376,8 @@ export class FakeSession implements Session {
         try {
           const result = await def.run(step.input);
           this.ev.toolFinished({ id, result, isError: result.startsWith('Error:') });
+          // ask_person: the lead ends its turn, as the tool tells it to.
+          if (step.name === 'ask_person' && !result.startsWith('Error:')) return { text: 'I asked you.' };
           return { text: `Tool result: ${result}` };
         } catch (e) {
           const msg = (e as Error)?.message || String(e);

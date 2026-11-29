@@ -292,6 +292,17 @@ export const T = {
     other: 'Something else…',
     answer: 'Answer',
     skip: "Don't answer",
+    /** On the main assistant's own question card (ask_person): what not answering does. */
+    skipAskTitle: (name: string) => `Close it without answering. ${name} is not woken; it hears of it with its next message.`,
+    /** Under a question card, on a computer: the number keys pick options. */
+    keys: (n: number) => (n > 1 ? `Keys 1–${n} choose` : 'Key 1 chooses'),
+    /** Announced when a question arrives, also when focus stays where it was. */
+    asksAnnounce: (name: string, question: string) => `${name} asks: ${question}`,
+    /** In the chat: the main assistant's question card, as asked. */
+    asked: (name: string) => `${name} asked you`,
+    /** In the chat: the person's message that answered a question card. */
+    yourAnswer: 'Your answer',
+    several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
     always: 'Allow for this session',

@@ -9,7 +9,8 @@ export const MCP_NAME = 'masthead';
 /**
  * Turns one property of a JSON Schema back into zod, for the SDK's in-process MCP helper, which takes
  * zod shapes. Only what the team tools use: string (with min/max length and enum), number, integer,
- * boolean. Anything else is accepted as is.
+ * boolean, arrays (min/max items) and objects with properties (ask_person's questions). Anything else
+ * (anyOf, say) is accepted as is.
  */
 function zodFor(p: JSONSchema): z.ZodTypeAny {
   if (Array.isArray(p.enum) && p.enum.every((v) => typeof v === 'string')) {
@@ -31,6 +32,14 @@ function zodFor(p: JSONSchema): z.ZodTypeAny {
     }
     case 'boolean':
       return z.boolean();
+    case 'array': {
+      let a = z.array(p.items && typeof p.items === 'object' ? zodFor(p.items as JSONSchema) : z.any());
+      if (typeof p.minItems === 'number') a = a.min(p.minItems);
+      if (typeof p.maxItems === 'number') a = a.max(p.maxItems);
+      return a;
+    }
+    case 'object':
+      return p.properties ? z.object(zodShape(p)) : z.any();
     default:
       return z.any();
   }

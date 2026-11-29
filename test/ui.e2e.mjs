@@ -356,9 +356,12 @@ try {
   await page.keyboard.press('ArrowRight');
   check('→ opens it again', (await panel.locator('div.row', { hasText: 'helper job' }).count()) === 1);
 
-  // Stop: the ■ on a busy helper's row stops it.
+  // Stop: the ■ on a busy helper's row stops it. Shell job's row keeps the keyboard focus, so its preview
+  // opens above busy one's row: pressing Stop moves the focus, and the preview must not close (moving Stop
+  // from under the pointer) before the click lands.
   const busyOne = rowOf('busy one');
   await busyOne.locator('.dot.running, .dot.waiting').first().waitFor({ timeout: 90_000 });
+  await rowOf('shell job').locator('.preview').waitFor({ timeout: 10_000 });
   const stopBtn = busyOne.getByRole('button', { name: /^Stop / });
   check('the stop button on a working helper\'s row is labelled "Stop"', await stopBtn.locator('.label').isVisible());
   await page.screenshot({ path: `${shots}/3b-stop-${scheme}.png` });
@@ -612,6 +615,89 @@ try {
     }
   }
 
+  // ---- Answer choices (0.3.0): the main assistant asks with its question card (ask_person). Fake only
+  // ([[ask]] and [[ask-several]] make the fake lead ask); in a fresh chat.
+  if (fake) {
+    log('answer choices');
+    await page.locator('button', { hasText: 'New chat' }).first().click();
+    const abox = page.locator('.composer textarea');
+    const card = page.locator('[role="alertdialog"][aria-label="Question from Alpha"]');
+    const answers = page.locator('.user .answers');
+    const leadSays = (text) => page.locator('.item', { hasText: text }).first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    await abox.fill('Pick a colour [[ask]]');
+    await abox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    const where = await page.evaluate(() => {
+      const c = document.querySelector('[role="alertdialog"]');
+      const box = document.querySelector('.composer');
+      return { inDock: !!c?.closest('.dock'), above: !!c && !!box && c.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1 };
+    });
+    check('ask: the question card is pinned above the message box', where.inDock && where.above);
+    check('ask: each option shows its number key', (await card.locator('.option .key').allTextContents()).join(',') === '1,2,3');
+    check('ask: the chat shows the question with its options', (await page.getByRole('group', { name: 'Alpha asked you' }).locator('li').allTextContents()).join(',') === 'Teal,Red,Amber');
+    await page.locator('.item', { hasText: 'I asked you.' }).first().waitFor({ timeout: 10_000 });
+    check('ask: the lead is not working while it waits (Send, not Stop)', (await page.locator('.composer button.round.stop').count()) === 0);
+    check('ask: "Waiting for your answer" stays away while the card is open', (await page.locator('button.answer-marker').count()) === 0);
+    await axeCheck(page, 'question card');
+    await page.screenshot({ path: `${shots}/ask-card-${scheme}.png` });
+    await card.getByRole('button', { name: /Red/ }).click();
+    await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    check('ask: one click answers a single question and the card goes', (await card.count()) === 0);
+    check('ask: the answer shows as "Your answer" with the question', await answers.last().waitFor({ timeout: 10_000 }).then(async () => /Which colour\?\s*Red/.test((await answers.last().textContent()) ?? ''), () => false));
+    check('ask: the lead receives it as the person\'s message', await leadSays('Fake reply: Which colour? → Red'));
+    check('ask: the keyboard is back in the message box', await page.evaluate(() => document.activeElement?.id === 'message'));
+
+    // Several questions, by keyboard: 1 picks Teal and moves on; 1 and 3 pick two sizes; typed text; Enter.
+    await abox.fill('[[ask-several]]');
+    await abox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    await card.focus();
+    await page.keyboard.press('1');
+    await page.keyboard.press('1');
+    await page.keyboard.press('3');
+    const picked = (await card.locator('.option[aria-pressed="true"] .opt-label').allTextContents()).map((t) => t.replace(/^\d/, '').trim()).join(',');
+    log(`ask: picked by keys: ${picked}`);
+    check('ask: number keys pick, several where allowed', picked === 'Teal,Small,Large');
+    await card.locator('input.other').nth(1).fill('XL too');
+    await card.locator('input.other').nth(1).press('Enter');
+    await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    // The card goes at once; the answer arrives from the server a moment later.
+    const lastAnswer = (pg) => pg.evaluate(() => [...([...document.querySelectorAll('.user .answers')].at(-1)?.querySelectorAll('dd') ?? [])].map((d) => d.textContent).join(' | '));
+    const answerIs = (pg, want) => pg.waitForFunction((w) => [...([...document.querySelectorAll('.user .answers')].at(-1)?.querySelectorAll('dd') ?? [])].map((d) => d.textContent).join(' | ') === w, want, { timeout: 10_000 }).then(() => true, async () => (log(`answer was: ${await lastAnswer(pg)}`), false));
+    check('ask: Enter in "Something else" answers several questions at once', await answerIs(page, 'Teal | Small, Large, XL too'));
+    await page.screenshot({ path: `${shots}/ask-answered-${scheme}.png` });
+
+    // Typed instead of a choice.
+    await abox.fill('[[ask]]');
+    await abox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    await card.locator('input.other').fill('Green, please');
+    await card.locator('input.other').press('Enter');
+    check('ask: a typed answer goes as it is', await leadSays('Fake reply: Which colour? → Green, please'));
+
+    // Not answered: no turn; the chat says so.
+    const asked = page.locator('.item', { hasText: 'I asked you.' });
+    const askedBefore = await asked.count();
+    await abox.fill('[[ask]]');
+    await abox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    await page.waitForFunction((n) => [...document.querySelectorAll('.item')].filter((i) => i.textContent?.includes('I asked you.')).length > n, askedBefore, { timeout: 10_000 });
+    const before = await page.locator('.item').count();
+    await card.getByRole('button', { name: "Don't answer" }).click();
+    const closed = await page.locator('.notice', { hasText: 'You closed the question without answering.' }).last().waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    await page.waitForTimeout(300);
+    check("ask: Don't answer closes it without waking the lead", closed && (await card.count()) === 0 && (await page.locator('.item').count()) === before + 1);
+
+    // Writing instead of clicking answers in the person's own words: the card goes.
+    await abox.fill('[[ask]]');
+    await abox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    await abox.fill('Reply with exactly the word typed');
+    await abox.press('Enter');
+    await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    check('ask: a message typed instead closes the card', (await card.count()) === 0 && (await leadSays('typed')));
+  }
+
   if (fake) {
     // Tidying the team (fake only: helpers finish on cue). Automatic path: 15 finished helpers and a
     // lead turn end cross the threshold; Masthead archives them and posts a summary.
@@ -749,6 +835,42 @@ try {
       check('phone: the drawer is still open after stopping a helper', (await p.locator('aside.right').count()) === 1);
       check('phone: nothing scrolls sideways after stopping', await noSideways(p));
       await p.screenshot({ path: `${shots}/8c-phone-stopped-light.png` });
+    }
+
+    // Answer choices on the phone: the card stays above the message box, scrolls inside itself, and its
+    // options are tap-sized; tapping answers.
+    if (fake) {
+      if (await p.locator('aside.right').count()) {
+        await p.locator('.backdrop').tap({ position: { x: 10, y: 400 } });
+        await p.waitForFunction(() => !document.querySelector('aside.right'), null, { timeout: 5000 }).catch(() => {});
+      }
+      await p.locator('textarea').fill('[[ask-several]]');
+      await p.locator('textarea').press('Enter');
+      const pcard = p.locator('[role="alertdialog"][aria-label="Question from Alpha"]');
+      const shown = await pcard.waitFor({ timeout: 20_000 }).then(() => true, () => false);
+      check('phone: the question card appears', shown);
+      if (shown) {
+        const m = await p.evaluate(() => {
+          const c = document.querySelector('[role="alertdialog"]');
+          const ta = document.querySelector('textarea');
+          const opts = [...(c?.querySelectorAll('.option') ?? [])].map((o) => o.getBoundingClientRect().height);
+          const cr = c?.getBoundingClientRect();
+          return { minOpt: Math.min(...opts), cardH: cr?.height ?? 0, cardBottom: cr?.bottom ?? 0, taTop: ta?.getBoundingClientRect().top ?? 0, taBottom: ta?.getBoundingClientRect().bottom ?? 0, keys: [...(c?.querySelectorAll('.key') ?? [])].some((k) => k.getBoundingClientRect().width > 0) };
+        });
+        log(`phone: question card ${JSON.stringify(m)}`);
+        check('phone: question options are at least 44 px high', m.minOpt >= 44);
+        check('phone: the card takes at most half the screen and the message box stays on screen', m.cardH <= 844 / 2 + 1 && m.cardBottom <= m.taTop + 1 && m.taBottom <= 844);
+        check('phone: no key numbers on a touch screen', !m.keys);
+        check('phone: nothing scrolls sideways with a question open', await noSideways(p));
+        await p.screenshot({ path: `${shots}/8d-phone-question-light.png` });
+        await axeCheck(p, 'phone, question card');
+        await pcard.getByRole('button', { name: /Amber/ }).tap();
+        await pcard.getByRole('button', { name: /Medium/ }).tap();
+        await pcard.getByRole('button', { name: 'Answer', exact: true }).tap();
+        await pcard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+        const answered = await p.waitForFunction(() => [...([...document.querySelectorAll('.user .answers')].at(-1)?.querySelectorAll('dd') ?? [])].map((d) => d.textContent).join(' | ') === 'Amber | Medium', null, { timeout: 10_000 }).then(() => true, () => false);
+        check('phone: tapping answers', (await pcard.count()) === 0 && answered);
+      }
     }
 
     await ctx.close();
@@ -921,6 +1043,31 @@ try {
           const notice = page.getByRole('region', { name: 'Connected services for helpers' });
           await notice.waitFor({ timeout: 5000 }).catch(() => {});
           check('a team whose helpers leave out connected services gets the one-time notice', (await notice.count()) === 1 && /E2E mixed/.test((await notice.textContent()) ?? ''));
+          // With the notice up, a question card from the lead: neither covers the other, and the message
+          // box stays on screen, on a computer and at two phone sizes.
+          await page.locator('textarea').fill('[[ask-several]]');
+          await page.locator('textarea').press('Enter');
+          const qcard = page.locator('[role="alertdialog"][aria-label^="Question from"]');
+          if (await qcard.waitFor({ timeout: 20_000 }).then(() => true, () => false)) {
+            const layout = () =>
+              page.evaluate(() => {
+                const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+                const n = r('[role="region"][aria-label="Connected services for helpers"]');
+                const c = r('[role="alertdialog"]');
+                const t = r('textarea');
+                return !!n && !!c && !!t && n.bottom <= c.top && c.bottom <= t.top + 1 && t.bottom <= window.innerHeight && document.documentElement.scrollWidth <= window.innerWidth;
+              });
+            const sizes = [];
+            for (const [w, h] of [[1440, 900], [390, 844], [375, 667]]) {
+              await page.setViewportSize({ width: w, height: h });
+              await page.waitForTimeout(100);
+              sizes.push((await layout()) ? 'ok' : `${w}x${h}`);
+            }
+            await page.setViewportSize({ width: 1440, height: 900 });
+            log(`notice and question card: ${sizes.join(' ')}`);
+            check('the connected-services notice and a question card do not cover each other or the message box (computer and phones)', sizes.every((x) => x === 'ok'));
+            await qcard.getByRole('button', { name: "Don't answer" }).click();
+          } else check('a question card shows with the notice up', false);
           await notice.getByRole('button', { name: 'Keep as it is' }).click();
           await page.reload();
           await page.waitForSelector('textarea');

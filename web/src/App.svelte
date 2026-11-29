@@ -95,7 +95,8 @@
     const n = store.convPending.length;
     if (n > lastPending) {
       const p = store.convPending[n - 1]!;
-      announce = p.kind === 'question' ? T.card.question(displayName(p.agentName)) : T.card.permission(displayName(p.agentName));
+      // A question is read out with its text, so it is heard even when focus stays where the person is typing.
+      announce = p.kind === 'question' ? T.card.asksAnnounce(displayName(p.agentName), (p.questions ?? []).map((q) => q.question).join(' ')) : T.card.permission(displayName(p.agentName));
     }
     lastPending = n;
   });
