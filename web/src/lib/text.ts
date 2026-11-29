@@ -525,14 +525,53 @@ export const T = {
 
   wants: {
     Bash: 'wants to run a command',
+    shell: 'wants to run a command',
     Write: 'wants to write a file',
     Edit: 'wants to edit a file',
     NotebookEdit: 'wants to edit a notebook',
+    apply_patch: 'wants to change files',
     Read: 'wants to read a file',
     WebFetch: 'wants to fetch a web page',
     WebSearch: 'wants to search the web',
     other: (tool: string) => `wants to use ${tool}`,
   } as { [tool: string]: string | ((tool: string) => string); other: (tool: string) => string },
+
+  /** File changes drawn as diffs (tool lines and approval cards), and shell commands. */
+  diff: {
+    /** Before a file's path: finished, happening now, and asked for (an approval card, or a failed call). */
+    verb: {
+      edit: ['Edited', 'Editing', 'Edit'],
+      write: ['Wrote', 'Writing', 'Write'],
+      create: ['Created', 'Creating', 'Create'],
+      delete: ['Deleted', 'Deleting', 'Delete'],
+      move: ['Moved', 'Moving', 'Move'],
+      cell: ['Edited', 'Editing', 'Edit'],
+    } as Record<string, readonly [string, string, string]>,
+    /** Between a moved file's old and new path, for screen readers (an arrow is shown). */
+    to: 'to',
+    counts: (added: number, removed: number) => `+${added} −${removed}`,
+    countsSaid: (added: number, removed: number) => `${plural(added, 'line', 'lines')} added, ${removed} removed`,
+    lines: (n: number) => plural(n, 'line', 'lines'),
+    /** Read out before each added or removed line (the page shows + and −). */
+    added: 'Added:',
+    removed: 'Removed:',
+    fromLine: (n: number) => `Line ${n}`,
+    skipped: 'Lines skipped',
+    showAll: (n: number) => `Show all ${n} lines`,
+    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown.`,
+    binary: 'This looks like binary content, so it is not shown.',
+    empty: 'Empty file.',
+    everyMatch: 'Applies to every match in the file.',
+    cell: {
+      replace: (id?: string) => (id ? `New text for cell ${id}` : 'New text for a cell'),
+      insert: (id?: string) => (id ? `New cell after cell ${id}` : 'New cell at the top'),
+      delete: (id?: string) => (id ? `Delete cell ${id}` : 'Delete a cell'),
+    },
+    grantRoot: (root: string) => `Also asks to write anywhere in ${root} for the rest of this session.`,
+    region: 'Changes',
+    command: 'Command',
+    inFolder: (cwd: string) => `In ${cwd}`,
+  },
 
   /** How long a helper has been on what it is doing (team outline, the chat's "waiting for" line); the lead's open question. */
   progress: {

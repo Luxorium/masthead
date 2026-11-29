@@ -20,6 +20,20 @@ function oneLine(s: string | undefined, max = 120): string | undefined {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/** Codex's apply_patch: one file by what happens to it, or how many files change. */
+function patchLine(changes: unknown, v: (done: string, doing: string) => string): ToolLine {
+  const list = Array.isArray(changes) ? changes : [];
+  if (list.length > 1) return { verb: v(`Changed ${list.length} files`, `Changing ${list.length} files`) };
+  const c = (list[0] ?? {}) as { path?: unknown; kind?: unknown };
+  const kind = (typeof c.kind === 'string' ? { type: c.kind } : (c.kind ?? {})) as { type?: unknown; move_path?: unknown };
+  const path = str(c.path);
+  if (!path) return { verb: v('Changed files', 'Changing files') };
+  if (kind.type === 'add') return { verb: v('Created', 'Creating'), target: path };
+  if (kind.type === 'delete') return { verb: v('Deleted', 'Deleting'), target: path };
+  const to = str(kind.move_path);
+  return to ? { verb: v('Moved', 'Moving'), target: `${path} → ${to}` } : { verb: v('Edited', 'Editing'), target: path };
+}
+
 /**
  * Describes a tool call. `live` picks the wording for something happening now ("Reading x") over
  * something finished ("Read x").
@@ -36,7 +50,10 @@ export function toolLine(name: string, input: unknown, live = false): ToolLine {
     case 'Write':
       return { verb: v('Wrote', 'Writing'), target: str(i.file_path) };
     case 'Bash':
+    case 'shell':
       return { verb: v('Ran', 'Running'), target: oneLine(str(i.command)) };
+    case 'apply_patch':
+      return patchLine(i.changes, v);
     case 'Grep':
       return { verb: v('Searched for', 'Searching for'), target: oneLine(str(i.pattern)) };
     case 'Glob':
