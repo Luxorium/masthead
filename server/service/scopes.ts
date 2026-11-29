@@ -649,6 +649,21 @@ export class RunScope implements ProcessScope {
 }
 
 /**
+ * Which way the last server start said agents run, from Masthead's own log (logfile.ts lines start with
+ * an ISO time): `{ scopes, why, at }`, or null when the log has no such line. The doctor uses it, since
+ * only the running server knows whether its probe worked.
+ */
+export function lastScopeDecision(log: string): { scopes: boolean; why: string | null; at: number } | null {
+  let found: { scopes: boolean; why: string | null; at: number } | null = null;
+  for (const line of log.split('\n')) {
+    const m = /^(\S+) Masthead: (?:(each agent runs in its own systemd scope)|agents run inside Masthead's own process group \((.*)\))/.exec(line);
+    const at = m ? Date.parse(m[1]!) : NaN;
+    if (m && Number.isFinite(at)) found = { scopes: !!m[2], why: m[3] ?? null, at };
+  }
+  return found;
+}
+
+/**
  * Masthead's own: the scopes manager when scopes apply here (logging which way agents run, once), else
  * null. Without scopes, leftovers of this data folder from an earlier run as a service are stopped, so
  * nothing kept outlives a switch to running by hand.

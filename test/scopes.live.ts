@@ -11,7 +11,8 @@
 //  B. keepAgentProcesses: a restart keeps the lead's detached child in its scope; Stop all then stops it.
 //  C. Out of memory: a helper over its 1 GB limit is stopped alone; Masthead, the lead and its scope carry on,
 //     and the lead (and the page) are told plainly.
-// Skips itself (exit 0) where there is no systemd user manager, no cgroup v2 or no systemd-run.
+// Skips itself (exit 0) off Linux, without a systemd user manager, cgroup v2, a working systemd-run or
+// Claude Code, and while the installed service has an unread last-stop marker (a unit's start would read it).
 // Every unit, scope and process it makes is removed at the end, also on failure.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';

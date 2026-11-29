@@ -281,6 +281,13 @@ test('doctor: agent processes with scopes: largest first, kept ones from before 
   assert.equal(plain?.detail, 'each agent in its own systemd scope outside masthead.service: 1 running, 1.1 GB in use by their programs (Bravo 1.1 GB); no memory limit per agent; programs kept through a restart: no');
   const none = await find(deps({ service: serviceRunning(true), agentProcesses: () => agents() }), 'Agent processes');
   assert.equal(none?.detail, 'each agent in its own systemd scope outside masthead.service: 0 running; no memory limit per agent; programs kept through a restart: no');
+  // The running service said in its log that it could not use scopes: that, not a guess.
+  const said = (scopes: boolean, at: number) => agents({ serviceSince: NOW - 3_600_000, serverSays: { scopes, why: scopes ? null : 'systemd-run cannot make a scope here: no bus', at } });
+  const refused = await find(deps({ service: serviceRunning(true), agentProcesses: () => said(false, NOW - 3_590_000) }), 'Agent processes');
+  assert.deepEqual([refused?.warn, refused?.detail], [true, "the running service keeps agents' programs inside Masthead's own process group, as before (systemd-run cannot make a scope here: no bus)"]);
+  const stale = await find(deps({ service: serviceRunning(true), agentProcesses: () => said(false, NOW - 2 * 3_600_000) }), 'Agent processes');
+  assert.equal(stale?.detail, none?.detail, 'a line from an earlier run of the service is not believed');
+  assert.equal((await find(deps({ service: serviceRunning(true), agentProcesses: () => said(true, NOW - 3_590_000) }), 'Agent processes'))?.detail, none?.detail);
   // The service stopped while kept scopes live on: still listed.
   const kept = await find(deps({ service: serviceRunning(false), agentProcesses: () => agents({ scopes: [{ name: 'Alpha', memoryBytes: 20 * MB, since: NOW - 10 * 60_000 }], keep: true }) }), 'Agent processes');
   assert.match(kept?.detail ?? '', /^each agent in its own systemd scope outside masthead\.service: 1 running, 20 MB in use by their programs \(Alpha 20 MB\)/);

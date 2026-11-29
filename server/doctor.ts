@@ -63,6 +63,8 @@ export interface AgentProcessesInfo {
   scopes: Array<{ name: string; memoryBytes: number | null; since: number | null }>;
   /** When the service last started (ms since the epoch): older scopes were kept from before it. */
   serviceSince: number | null;
+  /** What the server said at its last start in its log file (scopes.ts lastScopeDecision), if known. */
+  serverSays?: { scopes: boolean; why: string | null; at: number } | null;
   keep: boolean;
   limitMb: number;
   now: number;
@@ -261,6 +263,9 @@ async function agentProcessesCheck(deps: DoctorDeps): Promise<Check | null> {
   if (!running && !a.scopes.length) {
     return { name, ok: true, detail: `Masthead is not running as the systemd user service: ${inside}; as the service (${mastheadCommand(deps.platform)} service install) each agent gets its own` };
   }
+  // The running service's own word, from its log, when it is from this run of the service.
+  const said = a.serverSays && a.serviceSince !== null && a.serverSays.at >= a.serviceSince - 60_000 ? a.serverSays : null;
+  if (said && !said.scopes && !a.scopes.length) return { name, ok: true, warn: true, detail: `the running service keeps ${inside.replace("agents' programs run", "agents' programs")}${said.why ? ` (${said.why})` : ''}` };
   const known = a.scopes.filter((x) => x.memoryBytes !== null);
   const total = known.reduce((n, x) => n + (x.memoryBytes ?? 0), 0);
   const kept = a.serviceSince === null ? [] : a.scopes.filter((x) => x.since !== null && x.since < a!.serviceSince!);

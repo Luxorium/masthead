@@ -81,14 +81,16 @@ async function restored(restartLine: (convId: string, agentId: string, cutOff: b
 
 test('restart line: the lead and a helper cut off by the restart each get theirs, on the first message delivered, once', async () => {
   let ids: { lead: string; bravo: string } = { lead: '', bravo: '' };
-  const r = await restored((_c, agentId) => (agentId === ids.lead ? '(LEAD: your programs were stopped.)' : agentId === ids.bravo ? '(BRAVO: your programs are still running.)' : null), (saved) => {
+  // As the real one in the default mode: a line only for an agent counted as cut off.
+  const r = await restored((_c, agentId, cutOff) => (agentId === ids.lead ? (cutOff ? '(LEAD: your programs were stopped.)' : null) : agentId === ids.bravo ? '(BRAVO: your programs are still running.)' : null), (saved) => {
     ids = { lead: saved.meta.leadId, bravo: saved.agents.find((a: { info: AgentInfo }) => a.info.name === 'bravo').info.id };
   });
   const { again, asked, backend, from } = r;
   assert.deepEqual(asked, [
-    [again.meta.id, ids.lead, true],
+    [again.meta.id, ids.lead, false],
     [again.meta.id, ids.bravo, true],
-  ], 'asked once for each, both counted as cut off (the lead, and a helper stopped with CLOSED_WHILE_WORKING)');
+    [again.meta.id, ids.lead, true],
+  ], 'at restore the lead only for kept programs, the cut-off helper as cut off; then the lead again for its restart turn');
   const bravo = byName(again, 'bravo');
   assert.equal(bravo.status, 'stopped');
   assert.equal(bravo.restartLine, '(BRAVO: your programs are still running.)', 'kept until bravo gets a message');
@@ -129,7 +131,7 @@ test('restart line: an archived agent is not asked and gets none', async () => {
     Object.assign(b.info, { status: 'done', archived: Date.now() });
   });
   assert.deepEqual(r.asked.map((a) => a[1]), [r.again.meta.leadId], 'only the lead');
-  assert.equal(r.asked[0]![2], true);
+  assert.equal(r.asked[0]![2], false, 'not cut off: no restart turn here, so only kept programs would give it a line');
   assert.equal(r.again.agents.get(bravoId)!.restartLine, null);
   r.again.shutdown();
 });
@@ -139,7 +141,7 @@ test('restart line: a helper that was not cut off is asked with cutOff false; nu
     const b = saved.agents.find((a: { info: AgentInfo }) => a.info.name === 'bravo');
     b.info.status = 'done';
   });
-  assert.deepEqual(r.asked.map((a) => a[2]), [true, false]);
+  assert.deepEqual(r.asked.map((a) => a[2]), [false, false], 'nothing was cut off: no restart turn, no line unless programs were kept');
   for (const a of r.again.agents.values()) assert.equal(a.restartLine, null);
   r.again.shutdown();
 });

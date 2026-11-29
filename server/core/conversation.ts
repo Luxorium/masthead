@@ -287,8 +287,9 @@ export class Conversation implements AgentHost, TeamActions {
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
       const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
-      // What the restart did to the programs it had left running, told with its next message.
-      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId === null || info.error === CLOSED_WHILE_WORKING) ?? null;
+      // What the restart did to the programs it had left running, told with its next message: a helper the
+      // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
+      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId !== null && info.error === CLOSED_WHILE_WORKING) ?? null;
       conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
@@ -356,6 +357,8 @@ export class Conversation implements AgentHost, TeamActions {
       const pictures = Array.isArray(unanswered.images) && unanswered.images.length ? ' It had pictures, which are not sent again; ask the person for them if you need them.' : '';
       parts.push(`[Masthead was restarted before you answered the person's message below, so it is sent again. You may have started on it already: check before repeating work.${pictures}]\n\n${unanswered.text}`);
     }
+    // The restart turn also says what became of the programs the lead had left running.
+    this.lead.restartLine ??= this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null;
     this.deliverTo(this.lead, parts.join('\n\n'), 'masthead');
     this.touch();
     // The marks are on disk before anything else can happen: a crash loop must not send it all again.

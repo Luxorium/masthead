@@ -26,6 +26,7 @@ import {
   scopeDescription,
   scopeName,
   scopeSupport,
+  lastScopeDecision,
   strays,
   type RunScope,
   type ScopeDeps,
@@ -828,4 +829,16 @@ test('scopes: createAgentScopes as a user service makes the manager, bound to it
   assert.equal(r.service, 'masthead.service');
   assert.deepEqual(f.calls, [`sync systemd-run --user --scope --quiet --collect --unit=masthead-${instanceId('/data')}-probe-abc001.scope -- true`], 'only the probe; leftovers wait for settleLeftovers');
   assert.deepEqual(f.logs, [`Masthead: each agent runs in its own systemd scope (masthead-${instanceId('/data')}-*.scope), outside masthead.service.`]);
+});
+
+test("scopes: the last start's decision from Masthead's own log", () => {
+  assert.equal(lastScopeDecision(''), null);
+  const log = [
+    '2026-11-28T10:00:00.000Z Masthead: each agent runs in its own systemd scope (masthead-abcd1234-*.scope), outside masthead.service.',
+    '2026-11-28T10:00:01.000Z Masthead 0.3.0 is running at http://127.0.0.1:7717',
+    "2026-11-28T11:00:00.000Z Masthead: agents run inside Masthead's own process group (systemd-run cannot make a scope here: Failed to connect to bus (x)).",
+    'not a log line',
+  ].join('\n');
+  assert.deepEqual(lastScopeDecision(log), { scopes: false, why: 'systemd-run cannot make a scope here: Failed to connect to bus (x)', at: Date.parse('2026-11-28T11:00:00.000Z') });
+  assert.deepEqual(lastScopeDecision(log.split('\n').slice(0, 2).join('\n')), { scopes: true, why: null, at: Date.parse('2026-11-28T10:00:00.000Z') });
 });

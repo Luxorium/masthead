@@ -19,7 +19,7 @@ import { statusSummary } from './service/common.js';
 import { Awake, awakeCommand } from './service/awake.js';
 import { lastStopNotice, takeLastStop } from './service/laststop.js';
 import { LogFile, teeConsole } from './service/logfile.js';
-import { instanceId, listScopes, realScopeDeps } from './service/scopes.js';
+import { instanceId, lastScopeDecision, listScopes, realScopeDeps } from './service/scopes.js';
 import { unitEnvFrom } from './service/systemd.js';
 import { sanitizeSettings } from './settings/settings.js';
 import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs } from './doctor.js';
@@ -214,6 +214,13 @@ function agentProcessesInfo() {
     disabled: process.env.MASTHEAD_AGENT_SCOPES === 'off' || unitEnvFrom(show.stdout).MASTHEAD_AGENT_SCOPES === 'off',
     scopes: userManager ? listScopes(realScopeDeps, instanceId(DATA_DIR)) : [],
     serviceSince: since ? Number(since) * 1000 : null,
+    serverSays: (() => {
+      try {
+        return lastScopeDecision(readFileSync(LOG_FILE, 'utf8').slice(-64 * 1024));
+      } catch {
+        return null;
+      }
+    })(),
     keep: settings.keepAgentProcesses,
     limitMb: settings.agentMemoryLimitMb,
     now: Date.now(),

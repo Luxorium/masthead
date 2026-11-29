@@ -105,8 +105,8 @@ What can live on is what the agent deliberately started to outlive a command: a 
 itself with a debugging port and a profile in its scratch folder, a dev server, a long build under
 `nohup`. Today those die with the service (`KillMode=control-group`). In a scope outside the service
 they can survive. A resumed agent finds them again from its own resumed context (it knows the port and
-profile it used; the scratch folder is kept across restarts) and Masthead tells it in one line which of
-its programs are still running (pid and command, at most 5).
+profile it used; the scratch folder is kept across restarts) and Masthead tells it in one short line that
+the programs it had left running are still running.
 
 Gained: signed-in browser pages and long jobs survive an update or restart. Dangers: processes nobody
 watches, using memory while their agent is stopped; an agent that is never resumed would leave them
@@ -122,10 +122,9 @@ hard bounds on what is kept.
   restarts", Linux service only, off by default). Scopes are then not bound to the service; on shutdown
   only each agent program's own process group is stopped (the old `killTree`), not its scope. At the
   next start, scopes of agents that still exist and are not archived are kept; all others are stopped.
-  A kept scope is stopped together with the agent's next process (so the browser lives as long as it
-  would have without the restart), or when the agent's chat is deleted or the agent is archived, or
-  after 6 hours if the agent was not woken by then (`RESUME_WINDOW_MS`), or when the setting is turned
-  off, or by `masthead service uninstall`.
+  A kept scope then lives as long as the agent: it is stopped when the agent ends, is archived, its chat
+  is deleted or Stop all is pressed, after 6 hours if the agent was not woken by then (`KEEP_MS`), when
+  the setting is turned off, or by `masthead service uninstall`.
 - **Setting `agentMemoryLimitMb`** ("Memory limit per agent", 0 = off, the default). Applies to agents'
   scopes only (not Codex's shared one). A change applies at once to running agents
   (`systemctl --user set-property --runtime <scope> MemoryMax=…`) and to every later start.
@@ -154,12 +153,13 @@ are in other cgroups and carry on. When an agent program ends without being aske
 systemd for its scope's `Result` (and, while the cgroup still exists, its `memory.events` `oom_kill`),
 waiting up to 2 s for systemd to record it. On `oom-kill`:
 
-- the agent ends as failed with: `Stopped because its programs ran out of memory (more than its limit of
-  2 GB).` or, without a limit, `Stopped because the computer ran out of memory; the system ended this
-  agent's programs.`;
+- the agent ends as failed with: `Stopped because it ran out of memory: its programs passed the limit of
+  2 GB per agent, so the system stopped them. A message resumes it.` or, without a limit, `Stopped because
+  it ran out of memory: the computer had none left, so the system stopped its programs. A message resumes
+  it.` Nothing restarts it by itself;
 - the agent above gets this in the usual failed report (`The agent failed: …`, from="<name>");
 - when the agent is a helper, the lead's transcript also gets a notice for the person:
-  `<Name> was stopped: its programs ran out of memory …`. The lead itself gets the notice in its own
+  `<Name>: Stopped because it ran out of memory: …`. The lead itself gets the notice in its own
   transcript, as any lost process does.
 
 ### What the person sees
