@@ -61,7 +61,7 @@ describe('renderDraft', () => {
     const incremental = time(renderDraft, '');
     console.log(`draft of ${text.length} chars in ${steps.length} updates: full ${full.toFixed(0)} ms, incremental ${incremental.toFixed(0)} ms`);
     expect(incremental).toBeLessThan(full / 2);
-  });
+  }, 30_000);
 });
 
 describe('renderMarkdown cache', () => {

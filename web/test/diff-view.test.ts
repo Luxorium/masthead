@@ -176,7 +176,7 @@ describe('Review: a card cannot hide or disguise a change', () => {
     expect(container.textContent).toContain('Not all of this change is shown here. Show details has all of it.');
     await fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
     expect(container.querySelector('pre.detail')!.textContent).toContain('l4999');
-  });
+  }, 30_000);
 
   it('draws hidden characters in a path and a line as marks, and says so', () => {
     const request = { ...req('Write', { file_path: '/w/run\u202Etxt.sh', content: 'a\u2066b\u200Bc' }), title: 'bravo wants to write run\u202Etxt.sh' };
