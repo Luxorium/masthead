@@ -92,15 +92,16 @@ See [The folder check](#b-the-folder-check-before-agents-start) for what is list
   matched or made up by Masthead. Nothing describable: not offered.
 - **Claude Code** (`server/backends/claude/standing.ts`): the allow rules it can describe (an exact
   command, a command start `x:*`, fetching from a web host, reading or changing a folder, every use of
-  a named tool), always sent back for **this session only**; Claude Code's accept-edits mode and extra
-  folders only when there is no such rule. Never the folder's or the person's settings files. Card:
+  a named tool), always sent back as `addRules` for **this session only**. Suggestions to change mode or
+  add working folders do not produce a standing choice. Card:
   "For <name> only, until it stops or restarts." No persistence across resumes in beta 1: a finished
   helper woken again asks again, as does any agent after a settings change, a compaction or a restart.
 - **Codex** (`server/backends/codex/standing.ts`): commands get two choices under **Where to keep
   it**, the narrowest preselected: `acceptForSession` ("For <name> only, until Codex or Masthead
   restarts.") and Codex's own permanent rule ("Saved in your Codex rules: every Codex session on this
   computer, from now on, also outside Masthead."). File changes: `acceptForSession` for those files
-  (none when the change may also write anywhere in a folder). Permission requests: allow once only.
+  (none when the change may also write anywhere in a folder). The permanent scope requires an
+  explicit selection even when it is the sole choice. Permission requests: allow once only.
 - The guards on the unlisted `acceptForSession` (alpha): it is offered only where Codex offers some
   standing decision at all; `test/codex-app.live.ts` checks on the installed Codex that it covers the
   same command again in that thread and not in another thread. Codex cannot be answered twice and
@@ -147,7 +148,8 @@ See [The folder check](#b-the-folder-check-before-agents-start) for what is list
 - New optional fields: `PermissionRequest.standing?: StandingOption[]` and the `permission` message's
   `standing?: string`. The note uses the existing optional `message`.
 - A 0.2.1 page reads every field it knew, allows, denies, and its **Allow for this session** sends a
-  bare `always`, which gets the first (narrowest) choice (`test/approvals.test.ts`).
+  bare `always`, which selects a temporary rule if offered and allows once otherwise
+  (`test/approvals.test.ts`).
 - The new page with a server that sends no `standing`: the old **Allow for this session** button, as
   before (`web/test/approval-actions.test.ts`).
 

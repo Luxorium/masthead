@@ -150,7 +150,7 @@ interface Server {
   checked: Map<string, Promise<string[]>>;
   /** The person's own config sandbox per cwd (for inherit), learned once per process with an ephemeral probe thread. */
   ownSandbox: Map<string, Promise<SandboxPolicy | null>>;
-  /** This app-server refused an acceptForSession it had not listed: commands get allow once only. */
+  /** This app-server refused an unlisted acceptForSession: use only listed standing choices. */
   sessionRuleRefused?: boolean;
 }
 
@@ -726,7 +726,7 @@ export class CodexSession implements Session {
 
   // ---- Session ----
 
-  send(id: string, content: Content): void {
+  send(id: string, content: Content): void | Promise<void> {
     if (this.closed) return;
     const m: Pending = { id, input: this.toInput(content) };
     if (!this.ready) {
@@ -734,8 +734,11 @@ export class CodexSession implements Session {
       this.early.push(m);
       if (this.detached) this.open();
     } else if (this.compacting) this.queue.push(m); // sent when the compaction ends
-    else if (this.starting) this.forCurrent.push(m);
-    else if (this.turnId) void this.steer(m);
+    else if (this.turnId) {
+      // The turn id can arrive before the start reply. Send earlier queued messages first.
+      for (const queued of this.forCurrent.splice(0)) void this.steer(queued);
+      return this.steer(m);
+    } else if (this.starting) this.forCurrent.push(m);
     else this.startTurn([m]);
   }
 
@@ -1051,7 +1054,7 @@ export class CodexSession implements Session {
       case 'item/commandExecution/requestApproval': {
         const st = commandStanding(p, !this.on?.sessionRuleRefused);
         const a = await this.ask(p, { kind: 'command', toolName: 'shell', input: { command: p.command, cwd: p.cwd }, description: p.reason ?? undefined, canAlways: st.options.length > 0, standing: st.options });
-        const chosen = a.decision === 'always' ? st.decisions[a.standing ?? ''] ?? st.decisions[st.options[0]?.id ?? ''] : undefined;
+        const chosen = a.decision === 'always' ? st.decisions[a.standing ?? 'thread'] : undefined;
         // Codex says nothing when it refuses an answer it did not list: the command just fails unstarted.
         if (chosen === 'acceptForSession' && st.unlisted && typeof p.itemId === 'string') this.unlistedSession.add(p.itemId);
         const decision: CommandExecutionRequestApprovalResponse['decision'] = a.decision === 'deny' ? 'decline' : chosen ?? 'accept';
@@ -1325,7 +1328,9 @@ export class CodexSession implements Session {
     }
   }
 
-  private ask(p: { itemId?: string }, a: Omit<PermissionAsk, 'signal'>): Promise<PermissionAnswer> {
+  private ask(p: { turnId?: string }, a: Omit<PermissionAsk, 'signal'>): Promise<PermissionAnswer> {
+    // An approval can arrive before the turn/start reply. Its turn id is enough to steer a deny note.
+    if (this.starting && !this.turnId && p.turnId) this.turnId = p.turnId;
     const ctl = new AbortController();
     const key = String((p as { __requestId?: unknown }).__requestId ?? randomUUID());
     this.asks.set(key, ctl);

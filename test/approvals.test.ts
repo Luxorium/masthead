@@ -34,7 +34,7 @@ test('claude standing: each kind of rule Claude Code suggests is described, or n
   assert.equal(describeRule({ toolName: 'mcp__shots__grab', ruleContent: 'x' }), null);
 });
 
-test('claude standing: only the allow rules, for this session; else accept-edits mode or extra folders; never a settings file', () => {
+test('claude standing: only allow rules for this session, with no mode change or added folders', () => {
   // Claude Code 2.1.332's suggestion for `touch a.txt` (facts run, see the plan).
   const touch: PermissionUpdate[] = [
     { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'touch a.txt' }], behavior: 'allow', destination: 'localSettings' },
@@ -45,15 +45,13 @@ test('claude standing: only the allow rules, for this session; else accept-edits
     option: { id: 'session', where: 'session', covers: [{ kind: 'command', text: 'touch a.txt' }] },
     updates: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'touch a.txt' }], behavior: 'allow', destination: 'session' }],
   });
-  // Write and Edit: accept-edits mode only.
-  assert.deepEqual(claudeStanding([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])?.option.covers, [{ kind: 'edits', text: '' }]);
+  // Write and Edit suggest accept-edits, which would apply beyond the current file.
+  assert.equal(claudeStanding([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]), null);
   // Never a wider mode, nor deny/ask rules, nor removals.
   assert.equal(claudeStanding([{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }]), null);
   assert.equal(claudeStanding([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls' }], behavior: 'deny', destination: 'session' }]), null);
   assert.equal(claudeStanding([{ type: 'removeRules', rules: [{ toolName: 'Bash', ruleContent: 'ls' }], behavior: 'allow', destination: 'session' }]), null);
-  // Extra folders when there is no rule; a relative one is left out.
-  const dirs = claudeStanding([{ type: 'addDirectories', directories: ['/x', 'rel', '/x'], destination: 'userSettings' }]);
-  assert.deepEqual(dirs?.updates, [{ type: 'addDirectories', directories: ['/x'], destination: 'session' }]);
+  assert.equal(claudeStanding([{ type: 'addDirectories', directories: ['/x'], destination: 'session' }]), null);
   // A rule it cannot describe is dropped, the rest kept; nothing describable at all is no offer.
   const mixed = claudeStanding([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'a * b' }, { toolName: 'WebFetch', ruleContent: 'domain:x.org' }], behavior: 'allow', destination: 'projectSettings' }]);
   assert.deepEqual(mixed?.option.covers, [{ kind: 'site', text: 'x.org' }]);
@@ -95,6 +93,9 @@ test('approvals: who may give which answer', () => {
   assert.deepEqual(answerFor(req(), msg({ decision: 'always' }), 'approve'), { refused: REFUSED_STANDING });
   assert.deepEqual(answerFor(req(), msg({ decision: 'always' }), undefined), { decision: 'always', standing: 'thread' }, 'a bare "always" gets the narrowest');
   assert.deepEqual(answerFor(req(), msg({ decision: 'always', standing: 'rules' }), 'full'), { decision: 'always', standing: 'rules' });
+  const persistentOnly = req({ standing: req().standing?.slice(1) });
+  assert.deepEqual(answerFor(persistentOnly, msg({ decision: 'always' }), 'full'), { decision: 'allow' }, 'a legacy page cannot save a permanent rule');
+  assert.deepEqual(answerFor(persistentOnly, msg({ decision: 'always', standing: 'rules' }), 'full'), { decision: 'always', standing: 'rules' });
   assert.deepEqual(answerFor(req(), msg({ decision: 'always', standing: 'everything' }), undefined), { refused: REFUSED_CHOICE });
   // Nothing offered: "always" is an allow once (as before). A server-side request with canAlways but no list (an older backend): passed on.
   assert.deepEqual(answerFor(req({ canAlways: false, standing: undefined }), msg({ decision: 'always' }), 'approve'), { decision: 'allow' });
@@ -189,9 +190,19 @@ test('approvals (app): a deny note is shown once in the chat; Claude Code gets i
   s.app.handle(s.local, { t: 'send', convId: conv.convId, text: `Call the tool spawn_agent with input ${JSON.stringify({ title: 'Cleaner', task: 'Run the shell command `rm -rf dist`' })}` });
   await s.until('helper card', () => s.pending().some((p) => p.agentId !== lead.id));
   const card = s.pending().find((p) => p.agentId !== lead.id)!;
-  s.app.handle(s.local, { t: 'permission', requestId: card.id, decision: 'deny', message: 'Leave dist alone; clean build instead.' });
   const helper = s.codex.sessions[0]!;
+  const send = helper.send.bind(helper);
+  let acknowledge: () => void = () => {};
+  const steering = new Promise<void>((resolve) => { acknowledge = resolve; });
+  helper.send = async (id, content) => {
+    send(id, content);
+    await steering;
+  };
+  s.app.handle(s.local, { t: 'permission', requestId: card.id, decision: 'deny', message: 'Leave dist alone; clean build instead.' });
   await s.until('note delivered', () => helper.received.some((m) => typeof m.content === 'string' && m.content.includes('Leave dist alone')));
+  assert.equal(s.items(card.agentId).some((i) => i.kind === 'tool' && i.done), false, 'decline waits for the steer result');
+  acknowledge();
+  await s.until('decline handled', () => s.items(card.agentId).some((i) => i.kind === 'tool' && i.done));
   assert.equal(helper.received.find((m) => typeof m.content === 'string' && m.content.includes('Leave dist alone'))!.content, noteMessage('Leave dist alone; clean build instead.'));
   await s.until('helper notice', () => s.items(card.agentId).some((i) => i.kind === 'notice'));
   const helperItems = s.items(card.agentId);

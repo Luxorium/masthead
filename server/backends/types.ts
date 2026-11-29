@@ -150,8 +150,8 @@ export interface ImagePart {
 export type Content = string | Array<TextPart | ImagePart>;
 
 export interface Session {
-  /** Queues a message; `id` is the runtime's and comes back in turnEnded.consumed. */
-  send(id: string, content: Content): void;
+  /** Queues a message. When returned, the promise settles after a live steer is accepted or queued for the next turn. */
+  send(id: string, content: Content): void | Promise<void>;
   interrupt(): Promise<void>;
   /** May return a promise; a rejection means the change did not reach the session. */
   setEffort(effort: Effort): void | Promise<void>;

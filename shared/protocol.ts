@@ -448,7 +448,8 @@ export interface PermissionRequest {
   ts: number;
   /**
    * Since 0.3.0, optional: the "don't ask again" rules Masthead can describe in plain words, narrowest
-   * first. A page sends the chosen `id` back as `permission.standing`; a bare 'always' gets the first.
+   * first. A page sends the chosen `id` back as `permission.standing`; a bare 'always' can only select
+   * a temporary rule.
    * Absent (an older server, or nothing describable): a page falls back to `canAlways`.
    */
   standing?: StandingOption[];
@@ -469,10 +470,10 @@ export interface StandingOption {
 
 /**
  * What a rule covers, one line each, in the program's own terms (`text` is a command, command start,
- * tool name, web host, folder or file; empty for `edits`, the program's accept-edits mode).
+ * tool name, web host, folder or file).
  */
 export interface StandingCover {
-  kind: 'command' | 'prefix' | 'tool' | 'site' | 'read' | 'edit' | 'folder' | 'file' | 'edits';
+  kind: 'command' | 'prefix' | 'tool' | 'site' | 'read' | 'edit' | 'file';
   text: string;
 }
 

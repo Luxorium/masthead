@@ -399,9 +399,7 @@ export const T = {
     site: 'Fetching pages from:',
     read: 'Reading files in:',
     edit: 'Changing files in:',
-    folder: 'Working in the folder:',
     file: 'Changes to:',
-    edits: 'File edits without asking (the program’s “accept edits” mode)',
     where: {
       session: (name: string) => `For ${name} only, until it stops or restarts.`,
       thread: (name: string) => `For ${name} only, until Codex or Masthead restarts.`,

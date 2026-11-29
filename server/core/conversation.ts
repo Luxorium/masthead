@@ -773,8 +773,8 @@ export class Conversation implements AgentHost, TeamActions {
     this.apply(agent, { type: 'ApprovalOpened' });
     const done = () => void this.apply(agent, { type: 'ApprovalClosed' });
     // The note goes out before the backend sees the answer: a Codex steer must come before its decline.
-    const p = this.host.askPermission(this, agent, ask).then((a) => {
-      if (a.decision === 'deny' && a.note) this.declinedWithNote(agent, a.note);
+    const p = this.host.askPermission(this, agent, ask).then(async (a) => {
+      if (a.decision === 'deny' && a.note) await this.declinedWithNote(agent, a.note);
       return a;
     });
     p.then(done, done);
@@ -787,12 +787,12 @@ export class Conversation implements AgentHost, TeamActions {
    * else as the next message (the backend's send decides); a program that passes the reason on has it
    * in the deny's message already (core/approvals.ts).
    */
-  private declinedWithNote(agent: Agent, note: string): void {
+  private declinedWithNote(agent: Agent, note: string): void | Promise<void> {
     agent.addItem({ kind: 'notice', level: 'info', text: noteNotice(note) });
     if (this.backend(agent)?.caps.declineReason !== false) return;
     this.personPending.add(agent.id);
     this.apply(agent, { type: 'Input', from: 'person' });
-    agent.deliver(noteMessage(note));
+    return agent.deliver(noteMessage(note));
   }
 
   turnEnded(agent: Agent, outcome: TurnOutcome): void {

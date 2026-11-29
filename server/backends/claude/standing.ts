@@ -29,10 +29,9 @@ export function describeRule(rule: PermissionRuleValue): StandingCover | null {
 
 /**
  * The one standing option for a Claude Code approval and the updates that make it, or null.
- * Allow rules win: when the suggestions hold any rule Masthead can describe, only those rules are kept
- * (Claude Code bundles them with "accept edits" mode and extra folders, which would widen far more).
- * Without such a rule, the accept-edits mode and extra folders it suggested are offered instead.
- * Every update is sent back with destination `session`, whatever Claude Code suggested.
+ * Keep only allow rules Masthead can describe. Claude Code sometimes suggests switching to accept-edits
+ * mode or adding folders, both of which would grant unrelated permissions.
+ * Each rule goes back with destination `session`, whatever Claude Code suggested.
  */
 export function claudeStanding(suggestions: readonly PermissionUpdate[] | undefined): { option: StandingOption; updates: PermissionUpdate[] } | null {
   const rules: PermissionRuleValue[] = [];
@@ -46,18 +45,9 @@ export function claudeStanding(suggestions: readonly PermissionUpdate[] | undefi
       covers.push(c);
     }
   }
-  if (rules.length) return { option: { id: 'session', where: 'session', covers }, updates: [{ type: 'addRules', rules, behavior: 'allow', destination: 'session' }] };
-  const updates: PermissionUpdate[] = [];
-  for (const s of suggestions ?? []) {
-    if (s.type === 'setMode' && s.mode === 'acceptEdits' && !covers.some((c) => c.kind === 'edits')) {
-      updates.push({ type: 'setMode', mode: 'acceptEdits', destination: 'session' });
-      covers.push({ kind: 'edits', text: '' });
-    } else if (s.type === 'addDirectories') {
-      const dirs = [...new Set(s.directories ?? [])].filter((d) => typeof d === 'string' && d.startsWith('/') && !covers.some((c) => c.kind === 'folder' && c.text === d));
-      if (!dirs.length) continue;
-      updates.push({ type: 'addDirectories', directories: dirs, destination: 'session' });
-      covers.push(...dirs.map((d) => ({ kind: 'folder' as const, text: d })));
-    }
-  }
-  return updates.length ? { option: { id: 'session', where: 'session', covers }, updates } : null;
+  if (!rules.length) return null;
+  return {
+    option: { id: 'session', where: 'session', covers },
+    updates: [{ type: 'addRules', rules, behavior: 'allow', destination: 'session' }],
+  };
 }

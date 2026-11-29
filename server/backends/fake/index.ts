@@ -443,10 +443,8 @@ export class FakeSession implements Session {
         if (this.permissionMode !== 'bypassPermissions') {
           const ctl = new AbortController();
           this.asks.add(ctl);
-          // Like Claude Code for Edit: the only suggestion is its accept-edits mode.
-          const always = this.backend.caps.approvalsAlways;
-          const standing = always ? [{ id: 'session', where: 'session' as const, covers: [{ kind: 'edits' as const, text: '' }] }] : undefined;
-          const answer = await this.ev.askPermission({ kind: 'file', toolName: 'Edit', input, canAlways: always, ...(standing ? { standing } : {}), signal: ctl.signal });
+          // Claude Code's accept-edits suggestion does not qualify as a standing rule.
+          const answer = await this.ev.askPermission({ kind: 'file', toolName: 'Edit', input, canAlways: false, signal: ctl.signal });
           this.asks.delete(ctl);
           if (ctl.signal.aborted) return { stopTurn: true };
           if (answer.decision === 'deny') {

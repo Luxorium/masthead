@@ -430,6 +430,7 @@ test('codex approvals: when Codex refuses the unlisted acceptForSession it says 
   await done(r, 2);
   assert.deepEqual(r.asks[1]!.standing!.map((o) => o.id), ['rules'], 'never something wider: only the listed choices are left');
   assert.equal(r.count('notice'), 1);
+  assert.equal(fake.servers[0]!.decisions.at(-1), 'accept', 'a stale thread choice cannot save a permanent rule');
 });
 
 test('codex standing: pure mapping of what Codex offers', () => {
@@ -439,6 +440,9 @@ test('codex standing: pure mapping of what Codex offers', () => {
   assert.deepEqual([listed.options.map((o) => o.id), listed.unlisted], [['thread'], false]);
   // No standing decision offered at all (a network approval, say): none.
   assert.deepEqual(commandStanding({ command: 'curl x', availableDecisions: ['accept', 'decline'] }).options, []);
+  assert.deepEqual(commandStanding({ command: 'ls', availableDecisions: null }).options, []);
+  assert.equal(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }).unlisted, true);
+  assert.deepEqual(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }, false).options.map((o) => o.where), ['codexRules']);
   // Only for an ordinary command; never without a command.
   assert.deepEqual(commandStanding({ kind: 'writeStdin', command: 'x', availableDecisions: null }).options, []);
   assert.deepEqual(commandStanding({ command: '', availableDecisions: ['accept', 'acceptForSession'] }).options, []);

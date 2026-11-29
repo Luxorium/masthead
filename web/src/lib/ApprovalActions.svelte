@@ -23,7 +23,9 @@
   const offered = $derived(store.mayAct && request.canAlways && options.length > 0);
   /** An older server: it can stop asking but does not say what that covers. */
   const legacy = $derived(store.mayAct && request.canAlways && !request.standing);
-  const chosen = $derived(options.find((o) => o.id === choice) ?? options[0]);
+  const temporary = $derived(options.find((o) => o.where !== 'codexRules'));
+  const chosen = $derived(options.find((o) => o.id === choice) ?? temporary);
+  const details = $derived(chosen ?? options[0]);
   const id = $derived(request.id);
 
   /** The card is gone once answered: the keyboard goes back to the message box. */
@@ -40,6 +42,7 @@
 
   async function open(which: 'note' | 'standing') {
     panel = which;
+    if (which === 'standing') choice = undefined;
     await tick();
     (which === 'note' ? field : group)?.focus();
   }
@@ -95,7 +98,7 @@
         <button class="btn danger" onclick={denyWithNote}>{note.trim() ? T.card.noteSend : T.card.deny}</button>
       </div>
     </div>
-  {:else if panel === 'standing' && chosen}
+  {:else if panel === 'standing' && details}
     <!-- Focus lands on the panel itself, so Enter alone allows nothing. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape closes the panel) -->
     <div
@@ -109,25 +112,25 @@
     >
       <p class="label" id={`standing-head-${id}`}>{T.card.dontAskHead}</p>
       <ul class="covers" id={`covers-${id}`} aria-live="polite">
-        {#each chosen.covers as c, i (i)}
+        {#each details.covers as c, i (i)}
           {@const w = coverWords(c)}
           <li>{w.lead}{#if w.text}{' '}<code>{w.text}</code>{/if}</li>
         {/each}
       </ul>
-      {#if options.length > 1}
+      {#if options.length > 1 || !temporary}
         <fieldset class="where">
           <legend>{T.card.whereKeep}</legend>
           {#each options as o (o.id)}
-            <label class="choice"><input type="radio" name={`where-${id}`} value={o.id} checked={o.id === chosen.id} onchange={() => (choice = o.id)} /><span>{T.standing.where[o.where](name)}</span></label>
+            <label class="choice"><input type="radio" name={`where-${id}`} value={o.id} checked={o.id === chosen?.id} onchange={() => (choice = o.id)} /><span>{T.standing.where[o.where](name)}</span></label>
           {/each}
         </fieldset>
-        <span class="sr" id={`scope-${id}`}>{T.standing.where[chosen.where](name)}</span>
+        <span class="sr" id={`scope-${id}`}>{T.standing.where[details.where](name)}</span>
       {:else}
-        <p class="scope" id={`scope-${id}`}>{T.standing.where[chosen.where](name)}</p>
+        <p class="scope" id={`scope-${id}`}>{T.standing.where[details.where](name)}</p>
       {/if}
       <div class="foot">
         <button class="btn ghost" onclick={close}>{T.card.cancel}</button>
-        <button class="btn" onclick={() => send('always', { standing: chosen.id })} aria-describedby={`covers-${id} scope-${id}`}>{T.card.allowStanding}</button>
+        <button class="btn" disabled={!chosen} onclick={() => chosen && send('always', { standing: chosen.id })} aria-describedby={`covers-${id} scope-${id}`}>{T.card.allowStanding}</button>
       </div>
     </div>
   {:else}

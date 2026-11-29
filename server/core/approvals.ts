@@ -34,7 +34,7 @@ export const REFUSED_CHOICE = 'That “don’t ask again” choice is not offere
  * The answer a page's `permission` message gives, or why it is refused. `role` is the remote device's
  * (undefined: this computer's own browser). A device that may only approve allows once or denies,
  * with or without a note (as it may type its own answer to a question); a standing rule needs a device
- * allowed to do everything. A bare 'always' (a 0.2.x page) gets the first, narrowest, rule.
+ * allowed to do everything. A bare 'always' (a 0.2.x page) gets the first temporary rule, if any.
  */
 export function answerFor(request: PermissionRequest, msg: Extract<ClientMsg, { t: 'permission' }>, role: Role | undefined): PermissionAnswer | { refused: string } {
   if (msg.decision === 'deny') {
@@ -51,6 +51,9 @@ export function answerFor(request: PermissionRequest, msg: Extract<ClientMsg, { 
   if (role && role !== 'full') return { refused: REFUSED_STANDING };
   const options = request.standing ?? [];
   if (!options.length) return { decision: 'always' };
-  if (msg.standing === undefined) return { decision: 'always', standing: options[0]!.id };
+  if (msg.standing === undefined) {
+    const temporary = options.find((o) => o.where !== 'codexRules');
+    return temporary ? { decision: 'always', standing: temporary.id } : { decision: 'allow' };
+  }
   return options.some((o) => o.id === msg.standing) ? { decision: 'always', standing: String(msg.standing) } : { refused: REFUSED_CHOICE };
 }

@@ -68,6 +68,28 @@ describe('approval answers', () => {
     expect(answer).toHaveBeenCalledWith('r1', 'always', undefined, { standing: 'rules' });
   });
 
+  it('requires explicitly choosing a permanent rule even when it is the sole option', async () => {
+    const answer = vi.spyOn(store, 'answer').mockImplementation(() => {});
+    render(PermissionCard, { request: claude({ standing: codex().standing!.slice(1) }) });
+    await fireEvent.click(screen.getByRole('button', { name: 'Don’t ask again…' }));
+    const rules = screen.getByRole<HTMLInputElement>('radio', { name: /Saved in your Codex rules/ });
+    const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Allow and don’t ask again' });
+    expect(rules.checked).toBe(false);
+    expect(confirm.disabled).toBe(true);
+    await fireEvent.click(rules);
+    expect(confirm.disabled).toBe(false);
+    await fireEvent.click(confirm);
+    expect(answer).toHaveBeenCalledWith('r1', 'always', undefined, { standing: 'rules' });
+  });
+
+  it('shows a requested folder grant even when the file changes cannot be displayed', () => {
+    render(PermissionCard, { request: claude({
+      toolName: 'apply_patch', input: { changes: null, grantRoot: '/work' }, canAlways: false, standing: [],
+    }) });
+    expect(screen.getByText(/Also asks to write anywhere in \/work/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Don’t ask again…' })).toBeNull();
+  });
+
   it('a deny note: Enter denies (never allows), Shift+Enter is a new line, an empty note is a plain deny', async () => {
     const answer = vi.spyOn(store, 'answer').mockImplementation(() => {});
     const { unmount } = render(PermissionCard, { request: claude() });

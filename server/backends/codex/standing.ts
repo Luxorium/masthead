@@ -32,16 +32,17 @@ export function commandStanding(p: Params, allowSession = true): CommandStanding
   if (p.kind && p.kind !== 'command') return none;
   const command = typeof p.command === 'string' ? p.command : '';
   const listed = Array.isArray(p.availableDecisions) ? p.availableDecisions : null;
-  const offersSession = !listed || listed.includes('acceptForSession');
+  const offersSession = listed?.includes('acceptForSession') ?? false;
   const amendment = listed?.find((d): d is Extract<CommandExecutionApprovalDecision, { acceptWithExecpolicyAmendment: unknown }> => !!d && typeof d === 'object' && 'acceptWithExecpolicyAmendment' in d);
-  const argv = amendment?.acceptWithExecpolicyAmendment.execpolicy_amendment ?? (listed ? undefined : p.proposedExecpolicyAmendment ?? undefined);
+  const argv = amendment?.acceptWithExecpolicyAmendment?.execpolicy_amendment ?? (listed ? undefined : p.proposedExecpolicyAmendment);
+  const offersRule = Array.isArray(argv) && argv.length > 0 && argv.every((a) => typeof a === 'string');
   const out: CommandStanding = { options: [], decisions: {}, unlisted: false };
-  if (command.trim() && (offersSession || amendment) && (offersSession || allowSession)) {
+  if (command.trim() && (offersSession || (offersRule && allowSession))) {
     out.options.push({ id: 'thread', where: 'thread', covers: [{ kind: 'command', text: command }] });
     out.decisions.thread = 'acceptForSession';
     out.unlisted = !offersSession;
   }
-  if (argv?.length && argv.every((a) => typeof a === 'string')) {
+  if (offersRule) {
     out.options.push({ id: 'rules', where: 'codexRules', covers: [{ kind: 'prefix', text: argvText(argv) }] });
     out.decisions.rules = amendment ?? { acceptWithExecpolicyAmendment: { execpolicy_amendment: argv } };
   }

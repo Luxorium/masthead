@@ -24,7 +24,13 @@
 - **You can add to it.** Type in the box ("Add to what … is doing") and send: the main assistant
   reads it at its next step.
 - **It may ask for permission.** A **Permission request from …** card appears above the message
-  box. Choose **Allow**, **Allow for this session** or **Deny**.
+  box. Choose **Allow** for this request, **Deny**, or **Deny with a note…** to tell the agent what
+  to do instead. You can write up to 500 characters.
+- **You can accept a standing rule.** When available, **Don’t ask again…** shows what it will cover
+  and how long it lasts. A Claude Code rule applies to this agent until it stops or restarts. A
+  Codex thread rule applies to this agent until Codex or Masthead restarts. Codex may also offer a
+  separate choice that saves a rule for every Codex session on this computer, including those outside
+  Masthead. Standing rules need this computer or a paired device with full control.
 - **It may ask you to choose.** See [When the main assistant asks you](#when-the-main-assistant-asks-you)
   below. Chats waiting for you are marked **Needs your answer** in the chat list.
 - **You can see what it changed.** When an agent edits or writes a file, its line in the chat says
