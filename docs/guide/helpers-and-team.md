@@ -23,10 +23,11 @@ A team has levels, each named after the model it uses. With the built-in Claude 
 1. Press **Team** at the top of the page. It shows **Team · 2 working** (**Team · 2** on a small
    screen) while helpers work.
 2. The panel shows the team as an outline: the **Main assistant** at the top, and each helper
-   under the one that started it, with its model and its job. Under each name a line says what it
-   is doing: **Working**, **Waiting its turn**, **Waiting**, **Idle**, **Done**, **Failed** or
-   **Stopped**. A working helper also shows what it is doing right now and for how long. When you
-   have more than one team, the panel names the team this chat uses. In a chat whose agents run
+   under the one that started it, with its model and its job. On a phone the job has its own line.
+   A status label shows whether the helper is **Working**, **Waiting its turn**, **Waiting**,
+   **Idle**, **Done**, **Failed** or **Stopped**. A working helper also shows what it is doing right
+   now and for how long. When you have more than one team, the panel names the team this chat uses.
+   In a chat whose agents run
    on both Claude Code and Codex, each name also shows the program it runs on.
    While the main assistant waits for helpers, **Waiting for N helpers** names them; open it to see
    what each is doing.

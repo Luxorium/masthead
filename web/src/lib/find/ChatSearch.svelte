@@ -81,6 +81,10 @@
   input:focus-visible {
     border-color: var(--border-strong);
   }
+  input::placeholder {
+    color: var(--faint);
+    opacity: 1;
+  }
   input::-webkit-search-cancel-button {
     appearance: none;
   }

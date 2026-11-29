@@ -56,6 +56,11 @@ In **Settings → Remote access**, under **Allowed devices**:
 
 ## On the phone itself
 
+Tap **Show chats** in the top left to open chat history. Choosing a chat closes the drawer. Tap
+**Team** in a chat with helpers to see their jobs and status. Tap outside either drawer to close it.
+Opening a chat leaves the message box unfocused. Tap the box to type, or choose an example in a
+new chat to fill it and start editing.
+
 In the phone's Settings, **This device** says: "This browser stays signed in to Masthead until you
 forget it here, or the computer removes it." If the device may do less than everything, a note takes the place of the message
 box, followed by "To do more, change what this device may do on the computer, in Settings → Remote

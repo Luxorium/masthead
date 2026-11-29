@@ -12,14 +12,13 @@
    folder shows which team this chat will use. You
    can change it before you send the first message. See
    [Teams and agent programs](teams-and-agent-programs.md).
-5. In the box that says **Ask for anything**, write what you want in your own words. For example:
-   - Look through this folder and tell me what this project does.
-   - Find and fix the failing tests, then explain what was wrong.
-   - Write a short README for this project.
-   Type `/` at the start for the agent's commands, or `@` to name a file in the folder: see
+5. In the box that says **Ask for anything**, write what you want in your own words. **Explore this
+   folder**, **Fix failing tests** and **Draft a README** add an example to the draft. You can edit the
+   example before sending, and any text you already wrote stays in the box. Type `/` at the start for
+   the agent's commands, or `@` to name a file in the folder. See
    [Commands and files in the message box](commands-and-files.md).
 6. Press the **↑** button (**Send**), or Enter.
-7. The answer appears in the chat. While it works you see **Working…** or **Thinking…**.
+7. The answer appears under the assistant's name. While it works you see **Working…** or **Thinking…**.
 
 ## When a folder has startup settings
 

@@ -13,7 +13,7 @@ It exports one object, `T` (declared `as const`), and five functions (`friendlyE
 | `app`, `signIn`, `firstRun` | Name, signed-out screen, first-run screen |
 | `shell` | Header, chat list, Team button, skip link, live-region "replied", breadcrumbs |
 | `banner` | Usage-limit banner; `limitReached(plan)` and `limitNear(plan)` name whose limit (0.3.0) |
-| `empty` | New-chat heading, intro and the three example prompts |
+| `empty` | New-chat heading, intro and the labels and draft text for the three example actions |
 | `composer` | Message box placeholders, Stop, folder chip, picture errors |
 | `transcript` | Show earlier, inbound headings, thinking, tool labels |
 | `status` | Agent statuses (used by `words.ts`) |
