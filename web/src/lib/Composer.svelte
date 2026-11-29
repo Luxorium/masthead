@@ -266,6 +266,7 @@
     items={menus.items}
     active={menus.active}
     status={menus.status}
+    tight={store.convPending.length > 0}
     onpick={(i) => void pick(i)}
     onhover={(i) => (menus.active = i)}
   />

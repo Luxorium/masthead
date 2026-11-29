@@ -9,9 +9,10 @@
     items,
     active,
     status = '',
+    tight = false,
     onpick,
     onhover,
-  }: { id: string; label: string; items: MenuItem[]; active: number; status?: string; onpick: (i: number) => void; onhover: (i: number) => void } = $props();
+  }: { id: string; label: string; items: MenuItem[]; active: number; status?: string; /** Less tall: a card above the box shares the screen. */ tight?: boolean; onpick: (i: number) => void; onhover: (i: number) => void } = $props();
 
   // Keep the highlighted row in view while the arrows move it.
   $effect(() => {
@@ -20,7 +21,7 @@
   });
 </script>
 
-<div class="menu">
+<div class="menu" class:tight>
   {#if items.length > 0}
     <div {id} class="list" role="listbox" aria-label={label}>
       {#each items as item, i (item.key)}
@@ -56,9 +57,15 @@
     overflow: hidden;
   }
   .list {
-    max-height: min(264px, 40vh);
+    max-height: min(264px, 32vh);
+    max-height: min(264px, 32dvh);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  /* A card above the box (at most half the screen) leaves room for this, the box and the header. */
+  .tight .list {
+    max-height: min(176px, 20vh);
+    max-height: min(176px, 20dvh);
   }
   .opt {
     display: flex;
