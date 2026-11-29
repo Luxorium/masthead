@@ -900,6 +900,9 @@ export class CodexSession implements Session {
       return 'working';
     }
     if (this.cut) return 'working'; // it ended again before the cut-off turn was carried on
+    // Messages that waited for a compaction go out once the thread is open again.
+    this.early = [...this.queue, ...this.early];
+    this.queue = [];
     if (!this.threadId || this.early.length > 0 || this.waiters.length > 0) return 'starting';
     this.detached = true;
     return null;

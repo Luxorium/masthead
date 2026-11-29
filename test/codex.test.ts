@@ -719,6 +719,22 @@ test('codex compact: a session opened only to compact waits for its thread (tidy
   await first.backend.dispose();
 });
 
+test('codex compact: the app-server ending during a compaction rejects it; a message that waited for it still goes out', async () => {
+  const { r, s, fake, backend } = await session({}, undefined, { stepMs: 30 });
+  s.send('a', 'Reply with exactly the word ONE');
+  await done(r);
+  const p = s.compact!();
+  await new Promise((res) => setTimeout(res, 0));
+  s.send('b', 'Reply with exactly the word TWO'); // waits for the compaction
+  fake.server.exit(STDERR);
+  await assert.rejects(p, /Codex stopped during the compaction/);
+  await done(r, 2);
+  assert.equal(r.turns[1]!.text, 'TWO');
+  assert.deepEqual(r.turns[1]!.consumed, ['b']);
+  assert.equal(r.count('notice'), 0, 'it was not working: no notice');
+  await backend.dispose();
+});
+
 test('codex compact: an idle agent whose app-server ended is reopened, then compacted', async () => {
   const { r, s, fake, backend } = await session();
   s.send('a', 'Reply with exactly the word ONE');
