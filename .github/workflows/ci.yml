@@ -50,8 +50,10 @@ jobs:
         run: node test/terminal.e2e.mjs --masthead "$(command -v masthead)"
       - name: Windows terminal on the installed package
         if: runner.os == 'Windows'
-        shell: bash
-        run: node test/terminal.e2e.mjs --main "$(npm root -g)/@luxorium/masthead/dist/server/main.js"
+        shell: pwsh
+        run: |
+          $main = Join-Path (npm.cmd root -g) '@luxorium/masthead/dist/server/main.js'
+          node test/terminal.e2e.mjs --main $main
       - name: Linux desktop and service launcher generation
         if: runner.os == 'Linux' && matrix.node == 24
         run: bash test/install-launchers.sh
