@@ -51,9 +51,12 @@ Written `[[name]]` or `[[name arg]]`, lowercase. Durations need a unit, `<n>ms` 
 | `[[limit]]` / `[[limit 60s]]` | `rateLimit({ status: 'rejected', type: 'five_hour', utilization: 1, resetsAt: now in seconds + the duration })` (default 60 s), and the message's steps stop with error "You've hit your usage limit." and `apiError: 'rate_limit'`. |
 | `[[error text]]` | The message's steps stop with that error (default "The fake turn failed."). |
 | `[[crash]]` | The process "dies": `exited({ failure: 'The fake process crashed.' })`, no `turnEnded`. |
+| `[[memory 250k]]` / `[[memory 5000]]` | New in 0.3.0. The session's memory grows by that many tokens (digits, optionally followed by `k`; anything else is ignored): the amount is added to `extra` in `stored`, and `usage({ context })` is sent at once. It stays until the session is compacted, so tests can push an agent past the tidying thresholds ([Compact team](Compact-Team.md#when-it-runs)). It says nothing, so a message with no other step still gets the fallback reply. |
 | `[[edit]]` | An `Edit` tool call on `<cwd>/notes.md` with Claude Code's Edit input (`file_path`, `old_string`, `new_string`; 46 lines, +42 −1, one of them long), so the page draws a folded diff. Unless the mode is `bypassPermissions` it asks first (`kind: 'file'`, tool `Edit`, no title); a deny ends the call with an error and "Edit denied.", otherwise the result is "The file was updated." and the reply "Edited notes.md.". Nothing is written. Since 0.3.0. |
 
-Order of steps for one message: markers in the order written, then compact, tool, command, slow, "also reply", recall, word, image reply. A message whose only steps are `think` markers (or that has none) also gets the fallback reply. Unknown markers are ignored.
+Order of steps for one message: markers in the order written, then compact, tool, command, slow, "also reply", recall, word, image reply. A message whose only steps are `think` or `memory` markers (or that has none) also gets the fallback reply. Unknown markers are ignored.
+
+Before planning, `plan()` removes the note Masthead puts before a compacted helper's next message ("[Masthead compacted your memory. …]" and the blank line after it): it quotes the helper's task, which must not be read as a request.
 
 ## `FakeBackend` (`index.ts`)
 
@@ -61,7 +64,7 @@ Order of steps for one message: markers in the order written, then compact, tool
 - `detect()`: available, `version: 'fake-1'`, `signedIn: true`, overridden by `opts.detected` (for example a program that is not signed in). `models()`: copies of `FAKE_MODELS` (`fake-large`, all levels, 200,000 context, default; `fake-small`, low to high, 100,000) or `opts.models`.
 - Options (`FakeOptions`): `id`, `label`, `detected`, `caps` and `models` (above), `stepMs` (default 0, so unit tests run fast), `slowMs` (150), `backgroundMs` (50).
 - `sessions`: every session opened, for tests to inspect.
-- `stored`: session id → `{ lastWord }`, standing in for a CLI's session files. `forget(id)` (line 118) deletes one, as if its file were removed.
+- `stored`: session id → `{ lastWord, extra? }`, standing in for a CLI's session files (`extra`: tokens `[[memory]]` added since the last compaction). `forget(id)` (line 118) deletes one, as if its file were removed.
 
 ## `FakeSession` (`index.ts`)
 
@@ -69,19 +72,19 @@ Order of steps for one message: markers in the order written, then compact, tool
 |---|---|
 | Start (`boot`, line 161) | In a microtask, from the constructor. A resume of an id not in `stored` → `exited({ failure: 'No session found with id …', sessionMissing: true })` and `ended` settles. Otherwise the old id is reused, or a new `fake-<uuid>` is stored; then `sessionStarted(id)`. |
 | `send` (line 179) | Ignored after a crash or close. During a turn, with `midTurnDelivery` the message joins the running turn and is planned when reached; without it, it waits and runs as the next batch. |
-| A turn (`turn`, line 275) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500, output: text length })`, `turnEnded()`. |
+| A turn (`turn`, line 281) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500 + extra, output: text length })`, `turnEnded()`. |
 | Consumed ids | `null` when `caps.consumedIds` is false; `[]` for a self-started turn; otherwise every message of the batch reached (all of them when interrupted). |
-| Background turn (`finishBackground`, line 447) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
+| Background turn (`finishBackground`, line 459) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
 | `interrupt()` (line 188) | Marks a running turn interrupted (it stops at the next step and ends with `interrupted: true`, empty text) and **withdraws open approvals** (aborts their signals). |
 | `close('graceful')` (line 214) | Drops messages not yet started, lets the running turn finish with its `turnEnded`, then settles `ended`. Idle: settles at once. |
 | `close('now')` | Stops at once, withdraws open approvals; the running turn sends no `turnEnded`. |
 | After `close()` | No `exited`, ever. |
 | `setEffort`, `setModel`, `setPermissionMode` | Only record the value (`effort`, `model`, `permissionMode`, which starts as the spec's). |
-| `contextUsage()` | `{ used: 1000 + turns × 500, max }` with `max` from `FAKE_MODELS` (200,000 otherwise). |
+| `contextUsage()` | `{ used: 1000 + turns × 500 + extra, max }` with `max` from `FAKE_MODELS` (200,000 otherwise). |
 
 ## Compaction and the tidy message
 
-`FakeSession.compact()` (caps `compact: true`) refuses while a turn runs, waits one step, calls `compacted()` and resolves; the session keeps its remembered word; `compactions` counts the calls. A message containing "Call compact_team with the finished helpers" (the core's tidy message, see [Compact team](Compact-Team.md)) makes the fake lead call `list_agents`, keep the first helper listed as done ("its findings are still needed") and call `compact_team` with the note "Tidied by the fake lead."
+`FakeSession.compact()` (line 228; caps `compact: true`) refuses while a turn runs, waits one step, sets `extra` back to 0 (what `[[memory]]` added is "summarized away"), calls `compacted()` and resolves; the session keeps its remembered word; `compactions` counts the calls. A message containing "Call compact_team with the finished helpers" (the core's tidy message, see [Compact team](Compact-Team.md)) makes the fake lead call `list_agents`, keep the first helper listed as done ("its findings are still needed") and call `compact_team` with the note "Tidied by the fake lead."
 
 ## Points to be aware of
 
@@ -90,7 +93,8 @@ Order of steps for one message: markers in the order written, then compact, tool
 - The text stream does not begin with a `draft({ append: '' })` block start as the Claude adapter's does; it starts with the first chunk.
 - `usage.output` counts characters, not tokens, and there is no `costUsd`.
 - `contextUsage()` reads `FAKE_MODELS` even when the backend was given other `models`.
-- The comment above the fallback reply says markers like `background` "still need a reply", but only `think` is exempted in the code; a background marker replies with its own "Started a background task" text instead.
+- The comment above the fallback reply says markers that say nothing (`think`, `background`, `memory`) "still need a reply", but only `think` and `memory` are exempted in the code; a background marker replies with its own "Started a background task" text instead.
+- The fake ignores `SessionSpec.memoryWindow`: it never compacts by itself.
 - A graceful close while a background task is pending ends the session; the task's turn never runs.
 
 ## Tests

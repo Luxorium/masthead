@@ -58,9 +58,11 @@ a built-in Claude team (Fable, then Opus, Sonnet and Haiku helpers).
   program**, **Thinking time up to**, **Helpers at a time** and **Keep light**. **Add a helper
   level** adds one below; a team can have at most 5 levels.
 - **Leave out connected services** means agents on that level cannot use your connected services
-  and tools (such as an online shop or a mail service connected to Claude). Since 0.2.1 the
-  built-in Opus level, and the second level of a Codex team, no longer leave them out. A team you
-  already saved keeps its setting. Masthead asks you about it once (see
+  and tools (such as an online shop or a mail service connected to Claude). Since 0.2.1 the second
+  level of the built-in teams (Opus in the Claude team) no longer leaves them out; the third and
+  fourth levels still do. Since 0.3.0 **Add a helper level** does the same: a new second level uses
+  them, a deeper one leaves them out. A team you already saved keeps its setting. After updating,
+  Masthead asks you about it once (see
   [A question about connected services](#a-question-about-connected-services)); you can also press
   **Edit …** and untick **Leave out connected services** on that level.
 - **A team can use Claude Code and Codex together**: see
@@ -85,7 +87,8 @@ assistant with Codex helpers, or the other way round.
 4. Press **Save team**.
 
 Without the tick, **Runs on** on the main assistant's level moves the whole team to that program.
-Unticking it puts every level back on the main assistant's program; **Cancel** undoes that.
+Unticking it puts every level back on the main assistant's program; **Cancel** undoes that, and the
+box stays until you close the editor, so you can tick it again.
 
 Good to know:
 
@@ -107,16 +110,20 @@ Good to know:
   program** when your teams use both.
 - **Usage.** When both programs have reported, **Usage** under the chat list shows each program's
   limits under its name.
+- **At a usage limit only that program's agents pause.** Each agent pauses when its own work meets
+  its program's limit and carries on when it resets; agents on the other program keep working.
 
 ## A question about connected services
 
-If a team you saved still leaves out connected services on its second level (the setting before
-0.2.1), Masthead asks once, at the top of the page: "In the team “Claude”, the helpers the main
-assistant brings in cannot use your connected services, such as a mail account. Since version 0.2.1
-they can by default."
+After updating, if a team you saved still leaves out connected services on its second level (the
+setting before 0.2.1), Masthead asks once, at the top of the page, naming each such team: "In the
+team “Claude”, the first level of helpers cannot use your connected services, such as a mail
+account. Since version 0.2.1 new teams let them." A new install never asks.
 
-- **Let them use connected services** turns the setting off on the second level of those teams.
+- **Let them use connected services** turns the setting off on the second level of the teams it
+  names, and nothing else: other teams and deeper levels keep theirs.
 - **Keep as it is** changes nothing.
 
-Either way the question does not come back. Nothing changes until you choose. Only this computer,
-or a device allowed to do everything, sees it.
+Either way the question does not come back. Nothing changes until you choose. While you are editing
+a team in Settings it waits until you save or cancel. Only this computer, or a device allowed to do
+everything, sees it.

@@ -180,6 +180,12 @@ export interface Settings {
    * who stays compacts its memory; the person is told afterwards. Off: the person confirms on a card.
    */
   autoCompact: boolean;
+  /**
+   * An agent's memory counts as full at this many tokens (or at 70 % of its window, whichever comes
+   * first): the lead's sets off tidying, a helper's makes it compact between two pieces of work.
+   * Optional (0.3.0); filled in on load with DEFAULT_COMPACT_TOKENS (server/core/tidy.ts).
+   */
+  compactTokens?: number;
   /** The longest a sub-agent may stay live on one piece of work, in minutes. 0 means no limit. */
   maxRunMinutes: number;
   /** Folder a new conversation starts in. */
@@ -326,6 +332,8 @@ export interface ConversationMeta {
   compactMark?: { finished: number; memoryArmed: boolean };
   /** A team compaction in progress or just ended (saved, so a restart carries on). */
   compact?: CompactState;
+  /** The last tidying runs, oldest first (at most COMPACT_HISTORY_MAX): team tidies and helpers' own compactions. 0.3.0. */
+  compactHistory?: CompactRun[];
   /** True while any agent in it is working. Filled in when the list is sent; not stored. */
   busy?: boolean;
 }
@@ -360,6 +368,30 @@ export interface CompactState {
   /** Agents whose compaction failed or was skipped, with why. */
   failed: Array<{ name: string; why: string }>;
   startedAt: number;
+  /** What set it off (0.3.0; missing in older files). */
+  trigger?: CompactTrigger;
+}
+
+/**
+ * What set a tidying run off: the person's /compact, the lead's turn end, a report reaching the lead, a
+ * helper finishing, the slow timer while agents work, or a helper's own memory passing compactTokens.
+ */
+export type CompactTrigger = 'person' | 'turn-end' | 'report' | 'finished' | 'timer' | 'helper-memory';
+
+/** One finished tidying run, kept in ConversationMeta.compactHistory. Name lists are capped. */
+export interface CompactRun {
+  /** When it started (ms since 1970) and how long it took. */
+  at: number;
+  ms: number;
+  trigger: CompactTrigger;
+  /** Why it started ("the lead's memory is at 230k tokens"); missing for the person's /compact. */
+  reason?: string;
+  outcome: 'done' | 'cancelled';
+  /** Helpers archived, and agents whose memory was compacted. */
+  archived: string[];
+  compacted: string[];
+  /** Agents that could not be compacted, with why. */
+  failed: Array<{ name: string; why: string }>;
 }
 
 export interface QuestionOption {
@@ -433,6 +465,17 @@ export interface RateLimitNotice {
   resetsAt?: number;
 }
 
+/** A Codex usage window id: `<limit>:<minutes>m`, or `<limit>:<name>` when Codex gave no length. */
+export const CODEX_WINDOW = /^([^:]+):(?:(\d+)m|[a-z]+)$/;
+
+/**
+ * The program a usage notice came from: its `backend`, else (a notice from before 0.3.0) told apart by
+ * its window id. The one rule for the server (`loadUsage`), the usage meter and the banner.
+ */
+export function noticeProgram(n: Pick<RateLimitNotice, 'backend' | 'type'>): string {
+  return typeof n.backend === 'string' && n.backend ? n.backend : CODEX_WINDOW.test(n.type ?? '') ? 'codex' : 'claude-code';
+}
+
 /** A change to the settings: only the fields that changed. The server merges it over the current ones. */
 export type SettingsPatch = Partial<Omit<Settings, 'tiers' | 'version'>> & { tiers?: Partial<Record<Tier, Partial<TierSettings>>> };
 
@@ -444,7 +487,7 @@ export interface AppState {
   home: string;
   /** Every approval request and question still open, in any conversation. */
   pending: PermissionRequest[];
-  /** The latest usage notice of each limit type Claude Code has reported since Masthead started. */
+  /** The latest usage notice per program and limit window (`usageKey`) still in force. */
   usage: RateLimitNotice[];
   /** Per socket: images load from `/blob/<convId>/<hash>?t=<blobToken>`. */
   blobToken?: string;

@@ -6,7 +6,7 @@ This follows Masthead being stopped while agents are working, started again, and
 
 `App.shutdown()` calls `Conversation.shutdown()` on every conversation (see [Stopping an agent](Walkthrough-Stopping-an-Agent.md#the-app-shuts-down)), then `flush()`, which writes each conversation with a pending save to `conversation.json` (`Store.saveConversation()`, an atomic write). Transcript items were appended to their `.jsonl` files as they happened. Each agent's stored record keeps its `sessionId`, the pointer to the backend's own saved session.
 
-`shutdown()` ends each live sub-agent through its machine with `Stop { by: 'restart' }`, so the runtime sets it `stopped` with the error "Masthead was closed while this agent was working." (`CLOSED_WHILE_WORKING`), and sets the lead `idle`. A lead that was `running` or `queued` is first marked `meta.leadCut = true` (`server/core/conversation.ts` line 631), so the next start knows it was cut off mid-turn. After a clean shutdown the file already says so. After a crash the file may still say `running`, `waiting` or `queued`; `restore()` handles that (below); a lead saved as `running` or `queued` gets `leadCut` there (line 277).
+`shutdown()` ends each live sub-agent through its machine with `Stop { by: 'restart' }`, so the runtime sets it `stopped` with the error "Masthead was closed while this agent was working." (`CLOSED_WHILE_WORKING`), and sets the lead `idle`. A lead that was `running` or `queued` is first marked `meta.leadCut = true` (`server/core/conversation.ts` line 653), so the next start knows it was cut off mid-turn. After a clean shutdown the file already says so. After a crash the file may still say `running`, `waiting` or `queued`; `restore()` handles that (below); a lead saved as `running` or `queued` gets `leadCut` there (line 277).
 
 **Upgrading from 0.2.0:** the stop before the upgrade is done by 0.2.0, which does not write `meta.leadCut`, so a lead that was mid-turn then is not asked to carry on after the upgrade. From 0.2.1 on it is.
 
@@ -49,7 +49,7 @@ sequenceDiagram
 
 ## The lead's turn after a restart
 
-`afterRestart()` (`server/core/conversation.ts` line 327) collects what the restart left undone:
+`afterRestart()` (`server/core/conversation.ts` line 323) collects what the restart left undone:
 
 - **Cut-off helpers.** `restartNote()` (line 419) finds non-archived agents that are `stopped` with exactly `CLOSED_WHILE_WORKING`. It returns two texts naming each one with its title and who started it, e.g. `bravo (Audit, started by alpha)`: `lead` (they were stopped before they finished, their work is kept in their session, resume the ones still needed with `send_message` or tell their parent; they are not finished work) and `page` ("Masthead was restarted while a helper was working, so it was stopped: …"). Because it reads the stored error, it survives saves and further restarts until the lead is told.
 - **An unanswered message.** `unansweredPersonMessage()` (line 381) reads the lead's last 50 items (`host.lastItems`, else `readItems`) from the end: a `text`, `thinking` or `tool` item first means it was answered; the first `user` item found is the unanswered one unless it is empty, starts with `/compact`, or is `meta.restartResent` (already sent again once).

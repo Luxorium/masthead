@@ -56,13 +56,13 @@ sequenceDiagram
 
 **Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
 
-**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: both are optional, so version 1 and 2 pages that do not know them ignore them, and the server fills them for data saved before 0.3.0.
+**Fields added in 0.3.0** (mixed teams). The protocol stays version 2: all three are optional, so version 1 and 2 pages that do not know them ignore them. The server fills the two `backend` fields for data saved before 0.3.0; `leanNoticeDone` is never filled (missing means not answered).
 
 | Field | Meaning | Filled for older data |
 |---|---|---|
 | `AgentInfo.backend?` (in `agent`, `conversation`, `archived`) | The agent's program, a backend id such as `claude-code` or `codex`, fixed when it was created | `Conversation.restore()` sets it on load (`programOfTier()`). |
 | `RateLimitNotice.backend?` (in `rate_limit`, `state.usage`) | The program that sent the notice; the runtime sets it from the agent's session | `loadUsage()` sets it from the window id for notices saved before 0.3.0. |
-| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice | Missing means not answered yet. |
+| `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice, or the settings were made by 0.3.0 on a new install (`loadSettings()` with no file) | Not filled: missing means not answered yet. |
 
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 
@@ -80,7 +80,7 @@ Which events are per-conversation (`convOf()`): `agent`, `item`, `draft` (and th
 4. `since` given and still in the ring (`oldest − 1 ≤ since ≤ current seq`): every event after `since` is replayed, and nothing else is sent.
 5. Otherwise a snapshot; if `since` was given (and is not the current `seq`) a `{t:'resync', convId}` comes first.
 
-The **snapshot** is `{t:'conversation', conv, agents, pending, drafts, lastItemIds, seq}`: the conversation meta, every agent's `AgentInfo`, its open approval requests in full, each open draft with its `dseq` (keyed by agent id), each agent's newest stored item id (`lastItemIds`, so a reconnecting page fetches only newer items), and the current `seq`. A conversation's compaction state travels in `conv.compact`, and archived agents are in `agents` with their `archived` time; there is no separate compaction snapshot.
+The **snapshot** is `{t:'conversation', conv, agents, pending, drafts, lastItemIds, seq}`: the conversation meta, every agent's `AgentInfo`, its open approval requests in full, each open draft with its `dseq` (keyed by agent id), each agent's newest stored item id (`lastItemIds`, so a reconnecting page fetches only newer items), and the current `seq`. A conversation's compaction state travels in `conv.compact`, its last tidying runs in `conv.compactHistory` (`CompactRun[]`, oldest first, at most 20; missing for a chat never tidied), and archived agents are in `agents` with their `archived` time; there is no separate compaction snapshot.
 
 `{t:'unsubscribe', convId}` stops the detailed events. A `deleted` event also removes the subscription and the conversation's ring and draft state.
 
@@ -193,7 +193,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `remote_audit` | `entries` | Reply to `remote_audit`. |
 | `resync` | `convId` | Version 2: the events since `since` cannot be replayed; a snapshot follows. |
 | `item_full` | `convId`, `agentId`, `item` | Reply to `item_full`. |
-| `compact` | `convId`, `compact: CompactState \| null` | Every tab (list-level, no `seq`): the team-compaction flow of a conversation changed (`App.compactChanged()`). `null` when the conversation has none. |
+| `compact` | `convId`, `compact: CompactState \| null`, `history?: CompactRun[]` | Every tab (list-level, no `seq`): the team-compaction flow of a conversation changed (`App.compactChanged()`). `null` when the conversation has none. `history`, when present, is the conversation's whole tidying history after the change (as in `conv.compactHistory`); the page replaces its copy with it, and keeps its copy when it is missing. |
 | `archived` | `convId`, `agents: AgentInfo[]` | Every tab, right after each `compact`: the conversation's archived agents (those with `archived` set). Restoring sends `agent` instead. |
 | `archive_items` | `convId`, `agentId`, `items`, `cursor?`, `more?` | Reply to `archive_items`. |
 | `search_results` | `ref?`, `hits` (each `convId`, `agentId`, `itemId`, `snippet`), `partial` | Reply to `search`, to the asking tab only. At most one hit per chat, newest chat first; `partial` is true when a cap stopped the search. |

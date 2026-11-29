@@ -111,7 +111,9 @@ export function addLevel(p: TeamProfile, backends: BackendEntry[]): TeamProfile 
     model: m?.id ?? '',
     effort: fitEffort(m, 'medium'),
     max: p.tiers.length === 0 ? 1 : 2,
-    lean: p.tiers.length > 0,
+    // As the built-in teams: the main assistant and the first level of helpers use connected services
+    // (since 0.2.1), deeper levels leave them out.
+    lean: p.tiers.length > 1,
     colour: freeColour(p),
   };
   return { ...p, tiers: [...p.tiers, tier] };

@@ -2,6 +2,7 @@
 // No translations yet; keeping the text here makes wording reviews (and a later translation) one file.
 // Functions take what varies (names, counts, times); everything else is a plain string.
 
+import { noticeProgram, type RateLimitNotice } from '../../../shared/protocol.ts';
 import type { RemoteRole } from './remote/types.ts';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -238,6 +239,8 @@ export const T = {
     /** The closed line when nothing has been reported. */
     notReported: 'not reported yet',
     used: (pct: number) => `${pct}% used`,
+    /** The closed line when more than one program has reported: whose window it is. */
+    of: (program: string, what: string) => `${program}: ${what}`,
     reached: 'limit reached',
     resets: (when: string) => `Resets ${when}`,
     names: {
@@ -311,10 +314,13 @@ export const T = {
     label: 'Connected services for helpers',
     /** `teams`: the names already listed (leanNoticeBody). */
     body: (teams: string, many: boolean) =>
-      `In the ${many ? 'teams' : 'team'} ${teams}, the helpers the main assistant brings in cannot use your connected services, such as a mail account. Since version 0.2.1 they can by default.`,
+      `In the ${many ? 'teams' : 'team'} ${teams}, the first level of helpers cannot use your connected services, such as a mail account. Since version 0.2.1 new teams let them.`,
     and: (first: string, last: string) => `${first} and ${last}`,
     allow: 'Let them use connected services',
     keep: 'Keep as it is',
+    /** Read out (politely) once answered, when the notice has gone. */
+    allowed: 'Those helpers can now use connected services.',
+    kept: 'Kept as it is.',
   },
 
   effort: {
@@ -678,6 +684,35 @@ export const T = {
     slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
+    /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
+    tokens: 'Tidy an assistant’s memory when it reaches',
+    tokensChoice: (amount: string) => `${amount} tokens`,
+    tokensDefault: (amount: string) => `${amount} tokens (default)`,
+    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    /** The tidying history in the team panel (store.compactHistory). */
+    historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
+    historyArchived: (n: number) => `archived ${n}`,
+    historyCompacted: (n: number) => `compacted ${n}`,
+    historyFailedCount: (n: number) => `${n} could not be compacted`,
+    historyNothing: 'nothing to do',
+    historyCancelled: 'cancelled',
+    historyList: 'Earlier tidying',
+    historyArchivedNames: (names: string) => `Archived: ${names}`,
+    historyCompactedNames: (names: string) => `Compacted: ${names}`,
+    historyFailedOne: (name: string, why: string) => `${name} could not be compacted: ${why}`,
+    historyTook: (ms: number) => {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return `took ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`}`;
+    },
+    /** What set a run off (CompactTrigger). */
+    triggers: {
+      person: 'You typed /compact',
+      'turn-end': 'The main assistant finished a reply',
+      report: 'A helper’s report reached the main assistant',
+      finished: 'A helper finished its work',
+      timer: 'A regular check while the team worked',
+      'helper-memory': 'A helper’s memory was full',
+    } as Record<string, string>,
   },
 
   errors: {
@@ -710,9 +745,13 @@ export function programName(id: string, label?: string): string {
   return known[id] ?? id.replace(/[-_]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }
 
-/** Whose usage limit a notice is about: Claude for Claude Code (and notices without a program), else the program. */
-export function planName(backend?: string, label?: string): string {
-  return !backend || backend === 'claude-code' ? 'Claude' : programName(backend, label);
+/**
+ * Whose usage limit a notice is about: its program as `noticeProgram` finds it (the rule the usage meter
+ * and the server use), "Claude" for Claude Code, else the program's name (`label` gives its label).
+ */
+export function planName(n: Pick<RateLimitNotice, 'backend' | 'type'>, label?: (id: string) => string | undefined): string {
+  const id = noticeProgram(n);
+  return id === 'claude-code' ? 'Claude' : programName(id, label?.(id));
 }
 
 /**

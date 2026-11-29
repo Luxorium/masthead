@@ -11,10 +11,11 @@ export function leanNoticeTeams(s: Settings | null | undefined): TeamProfile[] {
 }
 
 /**
- * The person's answer, applied to a copy of the settings (for store.updateSettings): `allow` lets the
- * second level of every such team use connected services. Either way the notice is not shown again.
+ * The person's answer, applied to a copy of the settings (for store.updateSettings). `allow`: the ids of
+ * the teams the notice named, as shown; only their second level is let use connected services, never a
+ * team that became lean since. "Keep as it is" passes none. Either way the notice is not shown again.
  */
-export function answerLeanNotice(s: Settings, allow: boolean): void {
-  if (allow) for (const p of s.profiles ?? []) if (leanSecond(p)) p.tiers[1]!.lean = false;
+export function answerLeanNotice(s: Settings, allow: readonly string[]): void {
+  for (const p of s.profiles ?? []) if (allow.includes(p.id) && p.tiers[1]) p.tiers[1].lean = false;
   s.leanNoticeDone = true;
 }

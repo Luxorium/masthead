@@ -21,7 +21,7 @@ import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
 import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
-import { ASK_TOOL, CLAUDE_PROFILE, findTier, type OpenAsk } from '../../shared/protocol.js';
+import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
 import type { BlobRef } from '../storage/blobs.js';
@@ -55,7 +55,7 @@ export function loadUsage(file: string, now = Date.now()): RateLimitNotice[] {
         (n): n is RateLimitNotice =>
           !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
       )
-      .map((n) => (typeof n.backend === 'string' && n.backend ? n : { ...n, backend: (n.type ?? '').includes(':') ? 'codex' : 'claude-code' }));
+      .map((n) => ({ ...n, backend: noticeProgram(n) }));
   } catch {
     return [];
   }
@@ -237,7 +237,7 @@ export class App implements ConversationHost {
   /** The team-compaction flow changed: every tab hears the state, and which agents are archived. */
   compactChanged(conv: Conversation): void {
     if (this.conversations.get(conv.meta.id) !== conv) return;
-    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null } as unknown as ServerMsg);
+    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null, history: conv.meta.compactHistory ?? [] } as unknown as ServerMsg);
     this.broadcast({ t: 'archived', convId: conv.meta.id, agents: conv.infos().filter((a) => a.archived !== undefined) } as unknown as ServerMsg);
   }
 

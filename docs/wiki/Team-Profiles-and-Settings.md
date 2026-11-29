@@ -36,7 +36,7 @@ From 0.3.0 the levels of one profile may run on different programs (a **mixed te
 - **An agent's program is fixed when it is created.** `Conversation.newInfo()` sets `AgentInfo.backend` from the tier, as it sets `model`. The runtime opens, resumes and compacts the agent on that program: `Conversation.backend(agent)` passes `backendId(agent)` to `host.backend(tier, backendId)`.
 - **A helper keeps its program and model** when its tier is later moved to another program.
 - **The lead follows its tier's model only while the tier stays on the lead's program** (`Agent.followsTierModel()` in `server/runtime/agent.ts`). If the person moves the lead's tier to another program, a conversation already started keeps its lead on its program and model (its session belongs to that program); new conversations use the new program.
-- **A tier whose program is missing or signed out** starts no agents: `spawn()` refuses with "Error: <label> agents cannot start: <reason> Do this work yourself.", and the rest of the team works ([Team rules](Team-Rules.md#mixed-teams)). Only the lead's program must be usable to start a conversation.
+- **A tier whose program is missing or signed out** starts no agents: `spawn()` refuses with "Error: <label> agents cannot start: <Program> is not available on this computer. Do this work yourself or ask another agent, and tell the person if it matters.", and the rest of the team works ([Team rules](Team-Rules.md#mixed-teams)). Only the lead's program must be usable to start a conversation.
 - **Older data** has no `AgentInfo.backend`. When a conversation loads, `Conversation.restore()` gives each agent what 0.2.x would have run it on (`programOfTier()`): its tier's backend in the settings, else in the conversation's copy of its team (`meta.team`), else `claude-code`. So a conversation of a deleted Codex team runs on Codex again.
 
 ### A conversation's profile
@@ -75,6 +75,7 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
   "maxRunMinutes": 0,
   "keepAwake": true,
   "autoCompact": true,
+  "compactTokens": 200000,
   "defaultCwd": "/home/you"
 }
 ```
@@ -100,6 +101,7 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
 | `permissionMode` | `inherit`, `default`, `acceptEdits`, `auto`, `bypassPermissions` |
 | `autoEffort`, `collapseReports`, `keepAwake`, `autoCompact` | boolean (a `keepAwake` or `autoCompact` still missing becomes `true`) |
 | `maxRunMinutes` | integer, clamped to 0–1440 |
+| `compactTokens` | integer, clamped to 20,000–2,000,000; missing becomes 200,000 (0.3.0) |
 | `leanNoticeDone` | only `true` is taken (0.3.0; optional, a missing field means "not answered yet"). Once true it stays true: a patch cannot set it back. |
 | `defaultCwd` | an absolute path for this system (`absoluteFolder()`), at most 4096 characters |
 
@@ -128,7 +130,8 @@ To go back to 0.1.x, restore `settings.json.v1.bak` as `settings.json`. A 0.1.x 
 | `autoEffort` | The tool list is built at launch. A change marks running processes stale, so each is relaunched (same session) before its next turn. The tools themselves read the setting on every call. |
 | `maxRunMinutes` | From the next tick of the conversation timer, including for agents already running. |
 | `keepAwake` | At once. |
-| `autoCompact` | At run time: read each time the lead's turn ends (`Conversation.autoCompactOn()`), and when a compaction starts. A compaction already under way keeps its `auto` flag (card or no card). The per-conversation switch (`meta.autoCompact: false`, message `auto_compact`) can only turn it off for one conversation; see [Configuration and settings](Configuration-and-Settings.md) and [Compact team](Compact-Team.md). |
+| `autoCompact` | At run time: read at every tidying check (`Conversation.autoCompactOn()`: the lead's turn ends, reports, helpers ending, the 2-minute timer), and when a compaction starts. The lead's program window follows at its next relaunch between turns. A compaction already under way keeps its `auto` flag (card or no card). The per-conversation switch (`meta.autoCompact: false`, message `auto_compact`) can only turn it off for one conversation; see [Configuration and settings](Configuration-and-Settings.md) and [Compact team](Compact-Team.md). |
+| `compactTokens` | The thresholds read it at every check. The lead's program window (`compactTokens / 0.7`) is set at launch: a change marks the lead's process stale, so it is relaunched (same session) before its next turn. See [Compact team](Compact-Team.md#when-it-runs). |
 | `collapseReports` | Display only (the page). |
 | `defaultProfile`, `defaultCwd` | When the next conversation is started. |
 | a new profile | Can be chosen for new conversations at once. |

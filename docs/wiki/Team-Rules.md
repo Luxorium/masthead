@@ -31,8 +31,8 @@ A sub-agent's model is fixed when it is created (`newInfo()` copies it). The run
 
 From 0.3.0 the tiers of one profile may run on different programs. Each agent's program is fixed when it is created: `newInfo()` copies the tier's `backend` into `AgentInfo.backend`, as it copies `model`, and `Conversation.backendId(agent)` reads it back (the tier's backend for an agent without one). A helper keeps its program when its tier is moved; so does a lead, together with its model. Older conversations get the field on load (`programOfTier()`, see [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams)).
 
-- **A tier whose program cannot be used now** (missing, too old, signed out): `spawn()` refuses with "Error: <label> agents cannot start: <reason> Do this work yourself.", where the reason comes from `host.backendProblem()` (the registry's `unavailableReason()`). The rest of the team works.
-- **Waking**: `message()` refuses to wake an agent that is not live when its own program cannot be used: 'Error: "X" cannot be woken: <reason>'.
+- **A tier whose program cannot be used now** (missing, too old, signed out): `spawn()` refuses with "Error: <label> agents cannot start: <Program> is not available on this computer. Do this work yourself or ask another agent, and tell the person if it matters.", naming the program (`host.backendLabel()`). Agents never get the person-facing reason (`host.backendProblem()`, with its install or sign-in steps), so they do not try to act on it. The rest of the team works.
+- **Waking**: `message()` refuses to wake an agent that is not live when its own program cannot be used: 'Error: "X" cannot be woken: <Program> is not available on this computer. Do this work yourself or ask another agent.'.
 - **Launching**: a launch that finds the agent's program gone fails with the same reason (`Agent.noBackend()` in `server/runtime/agent.ts`) instead of the neutral "No agent backend is available" text.
 - **Effort**: each tool lists the levels of the program it acts on (`spawn_agent` the child tier's, `set_agent_effort` those of every tier below), and `setAgentEffort()` refuses a level the target's program lacks. See [Thinking effort](Thinking-Effort.md#levels-per-backend).
 - **`list_agents`** adds " on <Program>" after each agent's tier when the conversation's agents use more than one program.
@@ -98,7 +98,7 @@ Only a sub-agent can wait: the lead's `send_message` has no `wait` input. `messa
 
 `send_message` calls `Conversation.message(from, to, text, wait)`:
 
-- Any agent can message any agent in the conversation by name, including the lead and finished agents. It cannot message itself ("Error: that is you."), an archived helper (see below), an agent the person stopped ('Error: the person stopped "X"; only they can wake it.'), a finished agent of a tier that is off, or an agent that is not live on a program that cannot be used now ('Error: "X" cannot be woken: <reason>').
+- Any agent can message any agent in the conversation by name, including the lead and finished agents. It cannot message itself ("Error: that is you."), an archived helper (see below), an agent the person stopped ('Error: the person stopped "X"; only they can wake it.'), a finished agent of a tier that is off, or an agent that is not live on a program that cannot be used now ('Error: "X" cannot be woken: <Program> is not available on this computer. Do this work yourself or ask another agent.').
 - A finished target is woken (`Woken`, then the message is delivered and its runtime resumes the session).
 - The target gets an `inbound` item and the text in `messageEnvelope()`. When the sender is not the target's parent, the line 'To answer, use send_message to "X".' follows; a message from the parent gets none, because the report answers it.
 - Messages to an agent paused at a usage limit are held and delivered in order when the pause ends.
@@ -122,7 +122,7 @@ Walkthrough: [Stopping an agent](Walkthrough-Stopping-an-Agent.md).
 
 ## Archived helpers and tidying the team
 
-A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself at the end of a lead turn once about 10 helpers have finished or the lead's memory is past 70 % or 200k tokens, or at once when the person types `/compact`; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
+A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself once about 10 helpers have finished (checked at the lead's turn ends, when reports arrive, when helpers end and every 2 minutes while the team works) or, between the lead's turns, once the lead's memory is past 70 % or the `compactTokens` setting (200k tokens by default), or at once when the person types `/compact`; since 0.3.0 a helper whose own memory is full also compacts between two pieces of work; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
 
 An archived helper is a finished helper that has left the team:
 

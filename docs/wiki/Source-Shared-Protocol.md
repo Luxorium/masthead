@@ -50,7 +50,7 @@ See [Team rules](Team-Rules.md).
 
 - `TierSettings`: `{ model, effort, max }`, the shape of one entry in the compatibility view `Settings.tiers`.
 - `PermissionChoice` / `PERMISSION_CHOICES`: `inherit`, `default`, `acceptEdits`, `auto`, `bypassPermissions`.
-- `Settings`: `version: 2`, `profiles`, `defaultProfile`, `tiers` (compatibility view of the `claude` profile), `permissionMode`, `autoEffort`, `leanSubagents` and `leanOpus` (compatibility view), `collapseReports`, `keepAwake`, `autoCompact` (tidy the team automatically; see [Compact team](Compact-Team.md)), `maxRunMinutes`, `defaultCwd`, and `leanNoticeDone?` (0.3.0, optional: the person answered the one-time notice about teams whose second level leaves out connected services; missing means not yet). Every field is explained on [Configuration and settings](Configuration-and-Settings.md).
+- `Settings`: `version: 2`, `profiles`, `defaultProfile`, `tiers` (compatibility view of the `claude` profile), `permissionMode`, `autoEffort`, `leanSubagents` and `leanOpus` (compatibility view), `collapseReports`, `keepAwake`, `autoCompact` (tidy the team automatically; see [Compact team](Compact-Team.md)), `compactTokens?` (0.3.0: the memory size at which an agent's memory counts as full; optional in the type, filled in on load), `maxRunMinutes`, `defaultCwd`, and `leanNoticeDone?` (0.3.0, optional: the person answered the one-time notice about teams whose second level leaves out connected services; missing means not yet). Every field is explained on [Configuration and settings](Configuration-and-Settings.md).
 - `MAX_PER_TIER = 12`.
 - `SettingsPatch`: what a page sends in `{t:'settings'}`. Any field except `version`, with `tiers` allowed to be partial at both levels. The server merges it with `sanitizeSettings()` ([settings code](Source-Settings.md)).
 
@@ -68,11 +68,12 @@ See [Team rules](Team-Rules.md).
 
 ### Conversations, approvals and images
 
-- `ConversationMeta`: `id`, `title`, `cwd`, `createdAt`, `updatedAt`, `leadId`, `profileId?` (0.2.0; missing in 0.1.x files, which means `claude`), `team?` (the profile's tiers copied when the conversation was created), and four fields for [team compaction](Compact-Team.md), all optional:
+- `ConversationMeta`: `id`, `title`, `cwd`, `createdAt`, `updatedAt`, `leadId`, `profileId?` (0.2.0; missing in 0.1.x files, which means `claude`), `team?` (the profile's tiers copied when the conversation was created), and five fields for [team compaction](Compact-Team.md), all optional:
   - `compactSuggested?: boolean`: with automatic tidying off, the lead has been told once that it may suggest `/compact`; it is not told again.
   - `autoCompact?: false`: the person switched automatic tidying off for this conversation only. Absent means "follow the setting"; `true` is never stored (`Conversation.setAutoCompact(true)` removes the field).
-  - `compactMark?: { finished, memoryArmed }`: the cool-down. `finished` is how many helpers had finished when tidying last fired (it fires again only after 10 more); `memoryArmed` is false until the lead's memory is no longer full (below 70 % and below 200k tokens, `memoryFull()`).
+  - `compactMark?: { finished, memoryArmed }`: the cool-down. `finished` is how many helpers had finished when tidying last fired (it fires again only after 10 more); `memoryArmed` is false until the lead's memory is no longer full (below 70 % and below the `compactTokens` setting, `memoryFull()` in `server/core/tidy.ts`).
   - `compact?: CompactState`: a compaction under way or just ended, saved so a restart carries on.
+  - `compactHistory?: CompactRun[]` (0.3.0): the last tidying runs, oldest first, at most 20: team tidies and helpers' own compactions ([Compact team](Compact-Team.md#history)).
 
   Two more, for restarts (0.2.1; see [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart)):
   - `leadCut?: boolean`: the lead was cut off mid-turn by a stop (`Conversation.shutdown()`) or a crash (a lead saved as `running`/`queued`, seen by `restore()`); the next start asks it to carry on, once, then clears it.
@@ -80,7 +81,9 @@ See [Team rules](Team-Rules.md).
 
   And `busy?` (filled in when the list is sent, never stored).
 - `CompactKeep`: `{ name, why, forced? }`, one helper the compaction keeps. `forced` marks helpers kept whatever the lead said: one still working (`why` "still working"), or one above a kept helper ("started bravo, which stays").
-- `CompactState`: `id`, `phase` (`'asked' | 'proposed' | 'archiving' | 'compacting' | 'done' | 'cancelled'`), `auto` (automatic tidying was on when it started: no card), `reason?` ("the team has 16 finished helpers"), `askedAnswered?` (the lead has had a turn since being asked; if it ends another without choosing, the flow is cancelled), `keep: CompactKeep[]`, `archive: string[]` (names to archive, or archived), `note`, `pending: string[]` (agents still to compact, the lead last), `failed: Array<{ name, why }>`, `startedAt`. The phases are explained on [Compact team](Compact-Team.md).
+- `CompactState`: `id`, `phase` (`'asked' | 'proposed' | 'archiving' | 'compacting' | 'done' | 'cancelled'`), `auto` (automatic tidying was on when it started: no card), `reason?` ("the team has 16 finished helpers"), `askedAnswered?` (the lead has had a turn since being asked; if it ends another without choosing, the flow is cancelled), `keep: CompactKeep[]`, `archive: string[]` (names to archive, or archived), `note`, `pending: string[]` (agents still to compact, the lead last), `failed: Array<{ name, why }>`, `startedAt`, `trigger?` (0.3.0; missing in older files). The phases are explained on [Compact team](Compact-Team.md).
+- `CompactTrigger` (0.3.0): what set a run off: `'person' | 'turn-end' | 'report' | 'finished' | 'timer' | 'helper-memory'`.
+- `CompactRun` (0.3.0): one finished tidying run: `at`, `ms`, `trigger`, `reason?`, `outcome` (`'done' | 'cancelled'`), `archived: string[]`, `compacted: string[]` (long lists end with "+N more"), `failed: Array<{ name, why }>`.
 - `QuestionOption`, `Question`, `PermissionRequest` (`kind: 'permission' | 'question'`, `canAlways`, `questions?`, …). See [Permissions and questions](Permissions-and-Questions.md).
 - `QuestionAnswer` (0.3.0): `{ question, answer }`, one answer to the lead's `ask_person` question, as stored on the person's `user` item.
 - `ASK_TOOL` (0.3.0): `'ask_person'`, the name of Masthead's own question tool (`server/core/ask.ts`). `isAskTool(name)` is true for `ask_person` and for `mcp__masthead__ask_person`, the name Claude Code gives it. The app uses `ASK_TOOL` as the card's `toolName`; the page uses `isAskTool()` to draw the call as a question and for the card's "Don't answer" title.
@@ -156,7 +159,7 @@ Every version 1 `ClientMsg` is also accepted.
 | `{t:'item_full', …, item}` | Answer to `item_full`. |
 | `{t:'items', …, cursor?, more?}` | Answer to `items`. |
 | `{t:'error', code, message, ref?}` | `code` is required in version 2. |
-| `{t:'compact', convId, compact: CompactState \| null}` | The compaction state of a conversation, on every change; `null` when none. |
+| `{t:'compact', convId, compact: CompactState \| null, history?: CompactRun[]}` | The compaction state of a conversation, on every change; `null` when none. Since 0.3.0 the server also sends `history` (`meta.compactHistory`, `[]` when none). |
 | `{t:'archived', convId, agents: AgentInfo[]}` | The conversation's archived agents, sent after each `compact`. |
 | `{t:'archive_items', convId, agentId, items, cursor?, more?}` | Answer to `archive_items`. |
 | `{t:'search_results', ref?, hits, partial}` | 0.3.0: answer to `search`, to the asking tab only. Each hit is `{convId, agentId, itemId, snippet}`, at most one per chat; `partial` means a cap stopped the search. An older page never asks. |

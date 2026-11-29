@@ -57,6 +57,14 @@ export const DISALLOWED = [
   // block its turn and survives a restart (docs/plans/0.3.0/answer-choices.md); nobody else may ask.
   'AskUserQuestion',
 ];
+/**
+ * A result's `user_message_uuids` lists at most this many messages (sdk.d.ts): Claude Code 2.1.332 kept
+ * the first 64 of 71 folded into one turn. Past it the turn's `command_lifecycle` 'started' frames say
+ * which messages it took up.
+ */
+export const CONSUMED_LIST_CAP = 64;
+/** The smallest auto-compact window Claude Code takes (sdk.d.ts: modelSettings.autoCompactWindow, "at least 100000"). */
+const MIN_AUTO_COMPACT_WINDOW = 100_000;
 /** What Claude Code writes when the session to resume no longer exists (seen in Claude Code 2.1.331). */
 export const MISSING_SESSION = /No conversation found with session ID/;
 const STDERR_KEEP = 4_000;
@@ -165,6 +173,12 @@ export class ClaudeSession implements Session {
   private turnError: string | undefined;
   private turnApiError: string | undefined;
   private context = 0;
+  /**
+   * Ids of our messages Claude Code reported taken up (`command_lifecycle` state 'started', with the
+   * msg_lifecycle_v1 capability; not in the SDK's types, read defensively) since the last result: the
+   * ones the current turn consumed, also those past CONSUMED_LIST_CAP.
+   */
+  private started = new Set<string>();
   /** A compaction asked for with compact(): the id of its `/compact` message, and how to settle it. */
   private compacting: { id: string; resolve: () => void; reject: (e: Error) => void } | null = null;
 
@@ -201,6 +215,11 @@ export class ClaudeSession implements Session {
       allowedTools: [`mcp__${MCP_NAME}`],
       disallowedTools: DISALLOWED,
       includePartialMessages: true,
+      // The lead's window while automatic tidying is on (SessionSpec.memoryWindow): Claude Code then
+      // compacts it by itself mid-turn near the window's end. Only at launch: a change through
+      // applyFlagSettings did not move the threshold (getContextUsage, Claude Code 2.1.332). A window
+      // larger than the model's own is cut to it by Claude Code (seen with a 200k model).
+      ...(s.memoryWindow ? { settings: { autoCompactWindow: Math.max(MIN_AUTO_COMPACT_WINDOW, Math.round(s.memoryWindow)) } } : {}),
       thinking: { type: 'adaptive', display: 'summarized' },
       // Lean agents load only Masthead's own tools, not the person's connectors.
       strictMcpConfig: s.lean,
@@ -459,8 +478,12 @@ export class ClaudeSession implements Session {
         this.result(r);
         return;
       }
-      default:
+      default: {
+        // Per message: queued, started (taken up by a turn, also folded into a running one), completed.
+        const l = m as unknown as { type?: string; command_uuid?: unknown; state?: unknown };
+        if (l.type === 'command_lifecycle' && l.state === 'started' && typeof l.command_uuid === 'string') this.started.add(l.command_uuid);
         return;
+      }
     }
   }
 
@@ -489,6 +512,8 @@ export class ClaudeSession implements Session {
 
   private result(m: Record<string, any>): void {
     const c = this.compacting;
+    const started = [...this.started];
+    this.started.clear();
     if (c && (m.local_command === 'compact' || (Array.isArray(m.user_message_uuids) && m.user_message_uuids.includes(c.id)) || m.user_message_uuid === c.id)) {
       this.compacting = null;
       if (typeof m.total_cost_usd === 'number') this.ev.usage({ costUsd: m.total_cost_usd });
@@ -508,7 +533,10 @@ export class ClaudeSession implements Session {
         ? [m.user_message_uuid]
         : [];
     if (named.length > 0) this.namesConsumed = true;
-    const consumed = named.length > 0 || this.namesConsumed ? named : null;
+    // A full list may have left messages out: those the turn took up count too (or the agent would stay
+    // busy for ever and Masthead never see its turn end: a lead that folded 105 reports into one turn).
+    const all = named.length >= CONSUMED_LIST_CAP ? [...new Set([...named, ...started])] : named;
+    const consumed = all.length > 0 || this.namesConsumed ? all : null;
     if (typeof m.total_cost_usd === 'number') this.ev.usage({ costUsd: m.total_cost_usd });
     let error = this.turnError;
     const interrupted = this.interrupted;

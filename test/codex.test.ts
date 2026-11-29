@@ -2,12 +2,12 @@
 // echo's conformance suite, then each mapping on its own. No Codex CLI is needed.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CodexBackend, type CodexOptions } from '../server/backends/codex/index.ts';
-import { nativeAgentTools, parseLogin, parseVersion, promptTools, versionAtLeast, withoutMultiAgent } from '../server/backends/codex/cli.ts';
+import { nativeAgentTools, parseLogin, parseVersion, prepareCatalog, promptTools, versionAtLeast, withoutMultiAgent } from '../server/backends/codex/cli.ts';
 import { FAKE_PNG, FakeAppServer, FakeCodex, type FakeCodexOptions } from '../server/backends/codex/testing/fake-app-server.ts';
 import type { PermissionAnswer, PermissionAsk, ToolDef } from '../server/backends/types.ts';
 import { Recorder, runConformance, spec } from './backend-conformance.ts';
@@ -44,6 +44,16 @@ test('codex cli helpers: version, login, catalogue, tool list', () => {
   const names = promptTools([{ type: 'additional_tools', tools: [{ type: 'namespace', name: 'collaboration', tools: [{ type: 'function', name: 'spawn_agent', parameters: {} }] }, { type: 'function', name: 'exec', parameters: {} }] }]);
   assert.deepEqual(names, ['collaboration', 'collaboration.spawn_agent', 'exec']);
   assert.deepEqual(nativeAgentTools(names), ['collaboration', 'collaboration.spawn_agent']);
+});
+
+test('codex catalogue: written whole by renaming a finished copy (doctor and a running app-server share it)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mh-catalog-'));
+  const run = async () => ({ code: 0, stdout: JSON.stringify({ models: [{ slug: 'a', multi_agent_version: 'v2' }] }), stderr: '' });
+  const first = await prepareCatalog(run, '/x/codex', {}, dir);
+  const again = await prepareCatalog(run, '/x/codex', {}, dir);
+  assert.equal(again.file, first.file);
+  assert.deepEqual(readdirSync(dir), ['model-catalog.json'], 'no temporary copy is left beside it');
+  assert.deepEqual((JSON.parse(readFileSync(first.file, 'utf8')) as { models: Array<{ slug: string; multi_agent_version: unknown }> }).models, [{ slug: 'a', multi_agent_version: null }]);
 });
 
 test('codex detect: available, signed in, catalogue checked with debug prompt-input', async () => {
