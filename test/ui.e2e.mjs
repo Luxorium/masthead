@@ -975,7 +975,24 @@ try {
         await page.locator('.backdrop').dispatchEvent('click').catch(() => {});
         await page.waitForTimeout(150);
       }
-      await mbox.click();
+      // Scroll away from the newest reply while the question card takes up room in the dock.
+      const scroll = page.locator('main .scroll');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('main .scroll');
+        return el && el.scrollHeight - el.clientHeight >= 80;
+      });
+      await scroll.evaluate((el) => (el.scrollTop = 0));
+      const jump = page.getByRole('button', { name: 'Jump to latest' });
+      await jump.waitFor({ state: 'visible' });
+      const separated = await jump.evaluate((el) => {
+        const transcript = document.querySelector('main .scroll').getBoundingClientRect();
+        const box = document.querySelector('.composer textarea').getBoundingClientRect();
+        const button = el.getBoundingClientRect();
+        return button.top >= transcript.top && button.bottom <= transcript.bottom && button.bottom <= box.top;
+      });
+      check(`Jump to latest stays inside the transcript and above the message box at ${w}px`, separated);
+      await mbox.click({ timeout: 5_000 });
+      check(`the message box can receive a click with Jump to latest visible at ${w}px`, (await jump.isVisible()) && (await mbox.evaluate((el) => el === document.activeElement)));
       await mbox.pressSequentially('/');
       await commands.waitFor({ timeout: 10_000 }).catch(() => {});
       const m = await page.evaluate(() => {

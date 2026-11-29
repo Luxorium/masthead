@@ -125,58 +125,69 @@
   }
 </script>
 
-<div class="scroll" bind:this={scroller} onscroll={onScroll}>
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="column" onclick={handleCopyClick}>
-    {#if items.length === 0 && !draft && agent && agent.status !== 'running' && agent.status !== 'queued'}
-      <p class="muted center">{T.empty.nothingYet}</p>
-    {/if}
-
-    {#if start > 0 || moreOnServer}
-      <button class="earlier" onclick={showEarlier} disabled={!!(agent && store.pages[agent.id]?.loading)}>
-        {earlierCount > 0 ? T.transcript.earlier(earlierCount) : T.transcript.earlierMore}
-      </button>
-    {/if}
-
-    {#each visible as item (key(item))}
-      <!-- Off-screen items are skipped by layout and paint (content-visibility), except tool lines,
-           whose negative margins need them to stay in normal flow. -->
-      <div class="item" class:cv={item.kind !== 'tool'} class:highlight={highlighted === item.id} data-item={item.id}>
-      {#if item.kind === 'user'}
-        <UserItem {item} />
-      {:else if item.kind === 'text'}
-        <TextItem {item} {agent} />
-      {:else if item.kind === 'thinking'}
-        <ThinkingItem {item} />
-      {:else if item.kind === 'tool' && askQuestions(item)}
-        <QuestionItem {item} questions={askQuestions(item)!} />
-      {:else if item.kind === 'tool'}
-        <ToolItem {item} />
-      {:else if item.kind === 'inbound'}
-        <InboundItem {item} />
-      {:else if item.kind === 'notice'}
-        <NoticeItem {item} />
+<div class="transcript">
+  <div class="scroll" bind:this={scroller} onscroll={onScroll}>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="column" onclick={handleCopyClick}>
+      {#if items.length === 0 && !draft && agent && agent.status !== 'running' && agent.status !== 'queued'}
+        <p class="muted center">{T.empty.nothingYet}</p>
       {/if}
-      </div>
-    {/each}
 
-    {#if draft}
-      <DraftView {draft} />
-    {/if}
+      {#if start > 0 || moreOnServer}
+        <button class="earlier" onclick={showEarlier} disabled={!!(agent && store.pages[agent.id]?.loading)}>
+          {earlierCount > 0 ? T.transcript.earlier(earlierCount) : T.transcript.earlierMore}
+        </button>
+      {/if}
 
-    {#if agent && !draft && store.convId !== null}
-      <StatusLine {agent} {toolRunning} />
-    {/if}
-    {#if store.creating}
-      <div class="working"><span class="dot running"></span>{T.composer.starting}</div>
-    {/if}
+      {#each visible as item (key(item))}
+        <!-- Off-screen items are skipped by layout and paint (content-visibility), except tool lines,
+             whose negative margins need them to stay in normal flow. -->
+        <div class="item" class:cv={item.kind !== 'tool'} class:highlight={highlighted === item.id} data-item={item.id}>
+        {#if item.kind === 'user'}
+          <UserItem {item} />
+        {:else if item.kind === 'text'}
+          <TextItem {item} {agent} />
+        {:else if item.kind === 'thinking'}
+          <ThinkingItem {item} />
+        {:else if item.kind === 'tool' && askQuestions(item)}
+          <QuestionItem {item} questions={askQuestions(item)!} />
+        {:else if item.kind === 'tool'}
+          <ToolItem {item} />
+        {:else if item.kind === 'inbound'}
+          <InboundItem {item} />
+        {:else if item.kind === 'notice'}
+          <NoticeItem {item} />
+        {/if}
+        </div>
+      {/each}
+
+      {#if draft}
+        <DraftView {draft} />
+      {/if}
+
+      {#if agent && !draft && store.convId !== null}
+        <StatusLine {agent} {toolRunning} />
+      {/if}
+      {#if store.creating}
+        <div class="working"><span class="dot running"></span>{T.composer.starting}</div>
+      {/if}
+    </div>
   </div>
+  {#if !pinned}
+    <button class="jump" onclick={toBottom} aria-label={T.transcript.jump}>↓</button>
+  {/if}
 </div>
-{#if !pinned}
-  <button class="jump" onclick={toBottom} aria-label={T.transcript.jump}>↓</button>
-{/if}
 
 <style>
+  /* The jump button follows the scroll area as cards and the composer resize the dock. */
+  .transcript {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+  }
   .scroll {
     flex: 1;
     min-height: 0;
@@ -255,7 +266,7 @@
   .jump {
     position: absolute;
     left: 50%;
-    bottom: 120px;
+    bottom: 12px;
     width: 36px;
     height: 36px;
     border-radius: 50%;
