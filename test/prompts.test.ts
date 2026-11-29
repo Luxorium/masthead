@@ -140,7 +140,9 @@ test('tools: spawn_agent warns when the level below runs light; read_archive rea
 test('prompts: the scratch folder line appears only when the folder is given', () => {
   assert.doesNotMatch(lead(), /temporary folder/);
   assert.match(lead({}, { tmpDir: '/data/tmp/c1' }), /Your temporary folder is \/data\/tmp\/c1 \(\$TMPDIR\)/);
-  assert.match(lead({}, { tmpDir: '/data/tmp/c1', tmpIsEnv: false }), /Your temporary folder is \/data\/tmp\/c1, private/, 'a shared process (Codex): no $TMPDIR claim');
+  const sharedProcessPrompt = lead({}, { tmpDir: '/data/tmp/c1', tmpIsEnv: false });
+  assert.match(sharedProcessPrompt, /Your temporary folder is \/data\/tmp\/c1\./);
+  assert.doesNotMatch(sharedProcessPrompt, /\$TMPDIR/, 'a shared process has no per-agent environment');
 });
 
 test('tools: wait_for_news for every agent (the lead too), up to 900 s; no background clause where the program reports none', async () => {
