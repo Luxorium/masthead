@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { addLevel, copyOf, fitEffort, problems, removeLevel, usableProfiles, withModel } from '../src/lib/settings/logic.ts';
+import type { TeamProfile } from '../../shared/protocol.ts';
+import { addLevel, askPrograms, copyOf, fitEffort, levelNote, mixed, problems, programsUsed, removeLevel, usable, usableProfiles, withModel, withProgram } from '../src/lib/settings/logic.ts';
 import { readBackends } from '../src/lib/settings/types.ts';
-import { backends, claude, codex } from './settings-fixtures.ts';
+import { askWords } from '../src/lib/text.ts';
+import { backends, claude, codex, mixedTeam } from './settings-fixtures.ts';
+
+/** A Codex main assistant with Claude Code helpers. */
+const reverse = (): TeamProfile => ({ ...codex(), id: 'rev', label: 'Reverse', builtIn: false, tiers: [codex().tiers[0]!, { ...claude().tiers[1]!, id: 'rev:1' }] });
+const shape = (p: TeamProfile) => p.tiers.map((t) => `${t.backend}/${t.model}/${t.label}/${t.effort}`);
 
 describe('team settings logic', () => {
   it('usable teams are those whose program is ready', () => {
@@ -21,7 +27,9 @@ describe('team settings logic', () => {
     expect(out[0]).toBe('Give the team a name.');
     expect(out.some((x) => /Level 2 uses .* no longer offers/.test(x))).toBe(true);
     expect(out.some((x) => /level 3 does not offer that thinking time/.test(x))).toBe(true);
-    expect(out.some((x) => /Level 2 has 0 helpers at a time/.test(x))).toBe(true);
+    expect(out).toContain('On level 2, none can work at once, so the levels after it would never start. Remove them or allow at least 1.');
+    p.tiers[2]!.max = 99;
+    expect(problems(p, [p], b)).toContain('On level 3, from 0 to 12 can work at once.');
     const named = claude();
     named.label = 'codex';
     expect(problems(named, [named, codex()], b)).toContain('Another team already has this name.');
@@ -31,6 +39,70 @@ describe('team settings logic', () => {
     const p = claude();
     p.tiers.push({ ...codex().tiers[0]!, id: 'y' });
     for (const text of problems(p, [p], backends(false))) expect(text).not.toMatch(/\b(tier|lead|effort|sub-agent)\b/i);
+  });
+
+  it('a team can start when its main assistant’s program is ready, whatever its helper levels use', () => {
+    expect(usable(mixedTeam(), backends(false))).toBe(true);
+    expect(usable(reverse(), backends(false))).toBe(false);
+    expect(usable(reverse(), backends())).toBe(true);
+    expect(usable({ ...claude(), tiers: [] }, backends())).toBe(false);
+    // A program not reported yet counts as not ready.
+    expect(usable(claude(), [])).toBe(false);
+  });
+
+  it('allows levels on different programs; only the main assistant’s program must be ready to save', () => {
+    expect(problems(mixedTeam(), [mixedTeam()], backends())).toEqual([]);
+    expect(problems(mixedTeam(), [mixedTeam()], backends(false))).toEqual([]);
+    expect(problems(reverse(), [reverse()], backends(false))).toEqual(['Codex is not ready on this computer, so this team cannot start yet.']);
+  });
+
+  it('notes a helper level whose program is not ready', () => {
+    const note = 'Codex is not ready on this computer, so helpers on this level cannot start. The rest of the team works.';
+    expect(levelNote(mixedTeam(), 1, backends(false))).toBe(note);
+    expect(levelNote(mixedTeam(), 1, backends())).toBeUndefined();
+    // Not on the main assistant (the team cannot start at all), nor for a program not reported yet.
+    expect(levelNote(reverse(), 0, backends(false))).toBeUndefined();
+    expect(levelNote(mixedTeam(), 1, backends().slice(0, 1))).toBeUndefined();
+    expect(levelNote(mixedTeam(), 5, backends(false))).toBeUndefined();
+  });
+
+  it('knows which teams mix programs and every program the teams use', () => {
+    expect(mixed(mixedTeam())).toBe(true);
+    expect(mixed(claude())).toBe(false);
+    expect(programsUsed([claude(), codex(), mixedTeam()])).toEqual(['claude-code', 'codex']);
+    expect(programsUsed([reverse()])).toEqual(['codex', 'claude-code']);
+    expect(programsUsed([])).toEqual([]);
+  });
+
+  it('moves one level, or the whole team, to another program', () => {
+    const b = backends();
+    // One level: its model is the program's at its place, the thinking time fitted to it.
+    const one = withProgram(claude(), 1, 'codex', b, false);
+    expect(shape(one)).toEqual(['claude-code/claude-fable-5-2/Fable 5.2/xhigh', 'codex/gpt-6-luna/GPT-6-Luna/high']);
+    // The whole team: every level, each to the model at its place.
+    expect(shape(withProgram(claude(), 0, 'codex', b, true))).toEqual(['codex/gpt-6.2-astra/GPT-6.2-Astra/xhigh', 'codex/gpt-6-luna/GPT-6-Luna/high']);
+    // Following the main assistant again: only the levels on another program move.
+    expect(shape(withProgram(one, 0, 'claude-code', b, true))).toEqual(['claude-code/claude-fable-5-2/Fable 5.2/xhigh', 'claude-code/claude-opus-5-5/Opus 5.5/high']);
+    // Past the end of the program's list: its last model. A name the person gave stays.
+    const three = addLevel(claude(), b);
+    three.tiers[2]!.label = 'Checker';
+    expect(shape(withProgram(three, 2, 'codex', b, false))[2]).toBe('codex/gpt-6-luna/Checker/medium');
+    // A program with no model list leaves the model to be chosen.
+    expect(withProgram(claude(), 1, 'codex', backends(false), false).tiers[1]!.model).toBe('');
+  });
+
+  it('names the programs whose own settings “As set in …” follows', () => {
+    const b = backends();
+    expect(askPrograms([claude()], b)).toEqual(['Claude Code']);
+    expect(askPrograms([codex()], b)).toEqual(['Codex']);
+    expect(askPrograms([claude(), mixedTeam()], b)).toEqual(['Claude Code', 'Codex']);
+    expect(askPrograms([{ ...claude(), tiers: claude().tiers.map((t) => ({ ...t, backend: 'fake' })) }], b)).toEqual([]);
+    expect([askWords('inherit', []), askWords('inherit', [], true)]).toEqual(['As set in Claude Code', 'Claude Code settings']);
+    expect([askWords('inherit', ['Claude Code']), askWords('inherit', ['Claude Code'], true)]).toEqual(['As set in Claude Code', 'Claude Code settings']);
+    expect([askWords('inherit', ['Codex']), askWords('inherit', ['Codex'], true)]).toEqual(['As set in Codex', 'Codex settings']);
+    expect([askWords('inherit', ['Claude Code', 'Codex']), askWords('inherit', ['Claude Code', 'Codex'], true)]).toEqual(['As set in each program', 'Each program’s settings']);
+    // The other choices do not depend on the programs.
+    expect([askWords('default', ['Codex']), askWords('acceptEdits', ['Codex'], true)]).toEqual(['Always ask', 'Ask except edits']);
   });
 
   it('adds, removes and copies levels', () => {

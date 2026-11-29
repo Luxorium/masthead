@@ -1,0 +1,6 @@
+{"id":"b67bcfd0-eee2-4a79-98db-b1e3b2f3bc98","ts":1795927587713,"kind":"user","text":"Call the tool spawn_agent with input {\"title\":\"claude helper\",\"task\":\"Reply with exactly the word fruit\"}"}
+{"id":"tool-tool-afdbb30a-0949-405e-a257-83b43cb7e3fe","ts":1795927587739,"kind":"tool","name":"mcp__masthead__spawn_agent","input":{"title":"claude helper","task":"Reply with exactly the word fruit"},"done":false}
+{"id":"tool-tool-afdbb30a-0949-405e-a257-83b43cb7e3fe","ts":1795927587739,"kind":"tool","name":"mcp__masthead__spawn_agent","done":true,"result":"Started Opus 5.5 agent \"bravo\" (claude helper) at low effort. Its report will arrive as a message when it finishes.","isError":false}
+{"id":"74916d84-c3af-466a-a52c-1fb2b63c033e","ts":1795927587785,"kind":"inbound","via":"report","from":"bravo","text":"fruit","status":"done"}
+{"id":"d22de987-bc9b-48ed-b78a-b84de7cc08f1","ts":1795927587845,"kind":"text","text":"Tool result: Started Opus 5.5 agent \"bravo\" (claude helper) at low effort. Its report will arrive as a message when it finishes.\n\nfruit"}
+{"id":"9f149999-8cba-487f-af13-38a8fe61f289","ts":1795927587907,"kind":"text","text":"Fake reply: <agent-report from=\"bravo\" tier=\"opus\" status=\"done\">"}

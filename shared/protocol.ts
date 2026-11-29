@@ -184,6 +184,11 @@ export interface Settings {
   maxRunMinutes: number;
   /** Folder a new conversation starts in. */
   defaultCwd: string;
+  /**
+   * The person answered the one-time notice about teams whose second level leaves out connected
+   * services (the default before 0.2.1, kept in saved teams). Missing: not answered yet (0.3.0).
+   */
+  leanNoticeDone?: boolean;
 }
 
 export const MAX_PER_TIER = 12;
@@ -224,6 +229,11 @@ export interface AgentInfo {
   task: string;
   status: AgentStatus;
   model: string;
+  /**
+   * The agent program it runs on (a backend id such as `claude-code` or `codex`), fixed when it is
+   * created, as `model` is. Missing in data from before 0.3.0: filled in when the conversation loads.
+   */
+  backend?: string;
   effort: Effort;
   createdAt: number;
   endedAt?: number;
@@ -390,6 +400,8 @@ export interface ImageAttachment {
 export interface RateLimitNotice {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   type?: string;
+  /** The agent program that reported it (a backend id); missing in notices from before 0.3.0. */
+  backend?: string;
   utilization?: number;
   resetsAt?: number;
 }

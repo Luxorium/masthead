@@ -41,7 +41,7 @@ before they act:
 
 | Choice | Meaning |
 |---|---|
-| **As set in Claude Code** | Follows your own Claude Code settings (the default) |
+| **As set in Claude Code** | Follows your own Claude Code settings (the default). It reads **As set in Codex** when your teams use only Codex, and **As set in each program** when they use both |
 | **Always ask** | Asks before anything that needs permission |
 | **Ask, except for file edits** | Edits files in the folder without asking |
 | **Decide automatically** | Lets the program decide what is safe |

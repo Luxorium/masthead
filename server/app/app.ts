@@ -34,18 +34,27 @@ import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
 /** A browser tab connected to the server. */
 export type { Client } from './clients.js';
 
+/** One usage window of one program: two programs may both have, say, a five-hour window. */
+export function usageKey(n: RateLimitNotice): string {
+  return `${n.backend ?? ''}|${n.type ?? ''}`;
+}
+
 /**
  * The usage notices saved by an earlier run (`{ version: 1, notices }`), without those whose window has
- * already reset (their figures no longer hold). A missing or unreadable file is no notices.
+ * already reset (their figures no longer hold). A missing or unreadable file is no notices. A notice
+ * saved before 0.3.0 does not say its program: Codex's window ids are `<limit>:<span>`, Claude Code's
+ * are plain names.
  */
 export function loadUsage(file: string, now = Date.now()): RateLimitNotice[] {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; notices?: unknown };
     if (raw.version !== 1 || !Array.isArray(raw.notices)) return [];
-    return raw.notices.filter(
-      (n): n is RateLimitNotice =>
-        !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
-    );
+    return raw.notices
+      .filter(
+        (n): n is RateLimitNotice =>
+          !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
+      )
+      .map((n) => (typeof n.backend === 'string' && n.backend ? n : { ...n, backend: (n.type ?? '').includes(':') ? 'codex' : 'claude-code' }));
   } catch {
     return [];
   }
@@ -99,7 +108,7 @@ export class App implements ConversationHost {
     this.lastRestart = opts.restartReason ?? null;
     // The latest usage notice of each kind, kept across restarts so a new tab has them at once.
     this.usageFile = opts.usageFile !== undefined ? opts.usageFile : opts.store ? null : join(DATA_DIR, 'usage.json');
-    if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(n.type ?? '', n);
+    if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(usageKey(n), n);
     // Agents' temporary folders: the real one for a real start; tests pass their own, or none.
     this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : scratchRoot(process.platform, process.env, HOME, DATA_DIR);
     this.remote = opts.remote ?? null;
@@ -161,9 +170,18 @@ export class App implements ConversationHost {
 
   // ---- ConversationHost ----
 
-  /** The backend a tier runs on, if it can be used now. */
-  backend(tier: string): Backend | undefined {
-    return this.registry.get(findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
+  /** Backend `backendId` (an agent's own program), else the one tier `tier` names, if it can be used now. */
+  backend(tier: string, backendId?: string): Backend | undefined {
+    return this.registry.get(backendId ?? findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
+  }
+
+  /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
+  backendProblem(backendId: string): string | undefined {
+    return this.registry.get(backendId) ? undefined : this.registry.unavailableReason(backendId);
+  }
+
+  backendLabel(backendId: string): string {
+    return this.registry.label(backendId);
   }
 
   /** After detection: add generated team profiles (the Codex team when Codex is usable). */
@@ -234,7 +252,7 @@ export class App implements ConversationHost {
   }
 
   rateLimit(notice: RateLimitNotice): void {
-    this.usage.set(notice.type ?? '', notice);
+    this.usage.set(usageKey(notice), notice);
     const file = this.usageFile;
     if (file) this.safely('usage notices', () => writeFileAtomic(file, JSON.stringify({ version: 1, notices: [...this.usage.values()] })));
     this.broadcast({ t: 'rate_limit', notice });

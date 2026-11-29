@@ -121,6 +121,8 @@ Each pending request is shown as a card (`web/src/lib/PermissionCard.svelte`) ab
 
 The settings choose the permission mode in plain words (the text is in `web/src/lib/text.ts`); with bypass selected the page warns that every agent can run any command and change any file without asking.
 
+`inherit` leaves the choice to each program's own settings, so the page names the programs the saved teams run on (`askWords()` in `text.ts`, fed by `askPrograms()` in `web/src/lib/settings/logic.ts`, which leaves out the test program): "As set in Claude Code" when every team runs on Claude Code (or no program is known), "As set in Codex" when every team runs on Codex, and "As set in each program" when the teams use more than one (0.3.0). The short form under the message box is "Claude Code settings", "Codex settings" or "Each program’s settings". Before 0.3.0 it always said "As set in Claude Code".
+
 ## Masthead's own tools skip the person
 
 Masthead's team tools (`send_message`, `spawn_agent`, …) never reach the person. Claude Code shows them as `mcp__masthead__…` and `canUseTool` allows them at once; Codex calls them as dynamic tools, which need no approval. They only act on the team, and every call is checked by the `Conversation` (see [Team rules](Team-Rules.md)).
