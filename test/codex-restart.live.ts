@@ -2,6 +2,8 @@
 // app-server, found through /proc, so Linux only) while one agent is working and other agents are idle.
 // Checks: the server is started again, the working agent gets one notice and carries on, idle agents get
 // nothing and reopen their thread when next used, and none of the server's own output reaches a chat.
+// Then a second end (SIGKILL, as a crash) while a lead works with two messages steered into its turn: the
+// one Codex had taken in is not sent again after the reopen, the one it had not kept is sent exactly once.
 // Not part of `npm test` (real, small Codex usage). Run:
 //   MASTHEAD_CODEX=/usr/bin/codex node --import tsx test/codex-restart.live.ts
 // Every tier uses MASTHEAD_CODEX_MODEL (default gpt-6-luna) at low effort with bypassPermissions (no cards),
@@ -12,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App } from '../server/app/app.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
+import { spawnAppServer as realSpawn, type AppServerProcess } from '../server/backends/codex/cli.ts';
 import type { SessionEvents, SessionSpec } from '../server/backends/types.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
@@ -33,11 +36,48 @@ const check = (name: string, ok: boolean) => {
 // Masthead's own log: only its first line is printed here (the app-server's last output that follows it
 // is kept out of this output too).
 const serverLog: string[] = [];
+
+/** Every JSON-RPC request Masthead sent an app-server, with its answer: to see what a reopen was told and sent. */
+const rpc: Array<{ pid: number | undefined; at: number; id: unknown; method: string; params: any; result?: any }> = [];
+function tap(proc: AppServerProcess): AppServerProcess {
+  const write = proc.stdin.write.bind(proc.stdin) as (chunk: unknown, ...rest: unknown[]) => boolean;
+  (proc.stdin as { write: unknown }).write = (chunk: unknown, ...rest: unknown[]) => {
+    for (const line of String(chunk).split('\n')) {
+      try {
+        const m = JSON.parse(line);
+        if (typeof m.method === 'string' && m.id !== undefined) rpc.push({ pid: proc.pid, at: Date.now(), id: m.id, method: m.method, params: m.params });
+      } catch {
+        // not one whole message
+      }
+    }
+    return write(chunk, ...rest);
+  };
+  let buf = '';
+  proc.stdout.on('data', (d: Buffer | string) => {
+    buf += String(d);
+    let n: number;
+    while ((n = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, n);
+      buf = buf.slice(n + 1);
+      try {
+        const m = JSON.parse(line);
+        if (m.method === undefined && m.id !== undefined) {
+          const req = rpc.find((r) => r.pid === proc.pid && r.id === m.id && r.result === undefined);
+          if (req) req.result = m.result ?? { error: m.error };
+        }
+      } catch {
+        // not protocol output
+      }
+    }
+  });
+  return proc;
+}
 const registry = new BackendRegistry({
   claude: { path: null, version: null },
   codex: {
     path: CODEX,
     dataDir,
+    spawnAppServer: (path, args, env) => tap(realSpawn(path, args, env)),
     log: (line) => {
       serverLog.push(line);
       log('[masthead log]', line.split('\n')[0]!.replace(/ Its last output:.*$/, ''), line.includes('Its last output:') ? `(+ ${line.length - line.indexOf('Its last output:')} chars of the server's output)` : '');
@@ -110,6 +150,30 @@ function groupMembers(pgrp: number): string[] {
   return out;
 }
 
+/**
+ * Kills this process's own app-server, and nothing else (checked twice: a child of this process, running
+ * CODEX app-server). `paused`: it is first paused (SIGSTOP) and this runs, so what it writes stays unread.
+ */
+function killOwnAppServer(signal: 'SIGTERM' | 'SIGKILL', paused?: () => void): { target: { pid: number }; killAt: number } {
+  const own = ownAppServers();
+  log('own app-server(s) before the kill:', own.map((p) => `pid ${p.pid} ppid ${p.ppid} cmd ${p.cmd.slice(0, 2).join(' ')}`).join('; ') || 'none', `- this process is pid ${process.pid}`);
+  if (own.length !== 1) throw new Error(`expected exactly one own app-server, found ${own.length}; refusing to kill`);
+  const target = own[0]!;
+  // Read again just before the kill: still ours, still the app-server.
+  const again = ownAppServers().find((p) => p.pid === target.pid);
+  if (!again || again.ppid !== process.pid || again.cmd[0] !== CODEX || again.cmd[1] !== 'app-server') throw new Error(`pid ${target.pid} is not this process's ${CODEX} app-server; refusing to kill`);
+  killedPgrp = again.pgrp;
+  if (paused) {
+    process.kill(target.pid, 'SIGSTOP');
+    log(`paused own app-server pid ${target.pid} (SIGSTOP)`);
+    paused();
+  }
+  const killAt = Date.now();
+  process.kill(target.pid, signal);
+  log(`KILL sent ${signal} to own app-server pid ${target.pid} (parent ${again.ppid} = this process) at +${((killAt - t0) / 1000).toFixed(1)}s`);
+  return { target, killAt };
+}
+
 const LEAK = ['codex app-server exited', 'ERROR', '\u001b[', 'WARN'];
 const STOPPED = /Codex stopped unexpectedly/;
 
@@ -175,18 +239,7 @@ try {
   const leadA = leadOf(convA)!;
   log(`A: lead ${leadA.name} (${leadA.tier}) is ${leadA.status}; helper ${helper.name} (${helper.tier}) is ${helper.status}, running its sleep command`);
 
-  // Kill this process's own app-server, and nothing else.
-  const own = ownAppServers();
-  log('own app-server(s) before the kill:', own.map((p) => `pid ${p.pid} ppid ${p.ppid} cmd ${p.cmd.slice(0, 2).join(' ')}`).join('; ') || 'none', `- this process is pid ${process.pid}`);
-  if (own.length !== 1) throw new Error(`expected exactly one own app-server, found ${own.length}; refusing to kill`);
-  const target = own[0]!;
-  // Read again just before the kill: still ours, still the app-server.
-  const again = ownAppServers().find((p) => p.pid === target.pid);
-  if (!again || again.ppid !== process.pid || again.cmd[0] !== CODEX || again.cmd[1] !== 'app-server') throw new Error(`pid ${target.pid} is not this process's ${CODEX} app-server; refusing to kill`);
-  killedPgrp = again.pgrp;
-  const killAt = Date.now();
-  process.kill(target.pid, 'SIGTERM');
-  log(`KILL sent SIGTERM to own app-server pid ${target.pid} (parent ${again.ppid} = this process) at +${((killAt - t0) / 1000).toFixed(1)}s`);
+  const { target, killAt } = killOwnAppServer('SIGTERM');
 
   // A new app-server, a child of this process.
   await until('a new app-server', () => ownAppServers().some((p) => p.pid !== target.pid), 60_000);
@@ -226,16 +279,60 @@ try {
   const bNotices2 = itemsOf(convB).filter((x) => x.item.kind === 'notice' && x.item.ts > killAt);
   check('B still has no notice after reopening', bNotices2.length === 0);
 
+  // Phase 2: messages steered into a working lead's turn, then a crash (SIGKILL).
+  const dirC = join(dir, 'chat-c');
+  mkdirSync(dirC);
+  const fromC = msgs.length;
+  app.handle(client, {
+    t: 'send',
+    convId: null,
+    cwd: dirC,
+    profile: 'codex',
+    text: 'This is a wiring test; follow it literally. Run the shell command `sleep 5; echo FIRST`. When it has finished, run the shell command `sleep 30; echo SECOND`. Then reply with what both printed and every word I ask you to add.',
+  } as never);
+  await until('conversation C is created', () => !!convOf(fromC));
+  const convC = convOf(fromC)!;
+  const leadC = () => leadOf(convC);
+  const runningC = (cmd: string) => itemsOf(convC, leadC()?.id).some((x) => x.item.kind === 'tool' && !x.item.done && JSON.stringify(x.item.input ?? '').includes(cmd));
+  await until("C's lead runs sleep 5", () => runningC('sleep 5'), 120_000);
+  app.handle(client, { t: 'send', convId: convC, text: 'Also add the word KIWI to your reply.' } as never);
+  await until("C's lead runs sleep 30 (so it has taken KIWI in)", () => runningC('sleep 30'), 120_000);
+  // MELON is steered in while the app-server is paused, then it is killed: the request stays in the pipe,
+  // so Codex never reads it (a message it loses). KIWI, taken in before the second command, it keeps.
+  // (Steered in the same tick as a plain SIGKILL, Codex still read and kept it.)
+  const kill2 = killOwnAppServer('SIGKILL', () => app!.handle(client, { t: 'send', convId: convC, text: 'Also add the word MELON to your reply.' } as never));
+  const melonWentOut = rpc.some((r) => r.at <= kill2.killAt && r.method === 'turn/steer' && /MELON/.test(JSON.stringify(r.params)));
+  log('C: the MELON steer was written to the app-server before the kill:', melonWentOut);
+  const resumeC = () => rpc.find((r) => r.at > kill2.killAt && r.method === 'thread/resume' && r.params?.initialTurnsPage && r.result);
+  const carryC = () => rpc.find((r) => r.at > kill2.killAt && r.method === 'turn/start' && r.params?.threadId === resumeC()?.params?.threadId);
+  await until("C's turn is carried on", () => !!carryC(), 120_000);
+  const pageParams = resumeC()!.params.initialTurnsPage;
+  // The user messages in Codex's own record of the cut-off turn, as the reopen read them.
+  const users = ((resumeC()!.result.initialTurnsPage?.data ?? []) as any[]).flatMap((t) => t.items ?? []).filter((i: any) => i.type === 'userMessage').map((i: any) => `${i.clientId ?? '-'}:${JSON.stringify(i.content)}`);
+  const carried = JSON.stringify(carryC()!.params.input);
+  const count = (text: string, word: string) => text.split(word).length - 1;
+  log('C: the reopen asked for', JSON.stringify(pageParams), '- user messages in Codex\'s record:', users.map((u) => u.slice(0, 80)).join(' | '));
+  log('C: the carried-on turn was sent:', carried.slice(0, 700));
+  check('Codex had kept the first steered message (KIWI) in the cut-off turn', users.some((u) => /KIWI/.test(u)));
+  check('Codex had not kept the second steered message (MELON)', !users.some((u) => /MELON/.test(u)));
+  check('the kept steered message is not sent again after the reopen', !/KIWI/.test(carried));
+  check('the lost steered message is sent again exactly once (after its "sent again" note when it had gone out)', count(carried, 'Also add the word MELON') === 1 && (!melonWentOut || carried.indexOf('sent again') < carried.indexOf('MELON')));
+  await until("C's lead finishes", () => leadC()?.status === 'idle', 240_000);
+  const replyC = itemsOf(convC, leadC()?.id).filter((x) => x.item.kind === 'text').map((x) => x.item.text as string).at(-1) ?? '';
+  log("C's final reply:", replyC.slice(0, 300));
+  const cNotices = itemsOf(convC).filter((x) => x.item.kind === 'notice' && STOPPED.test(x.item.text));
+  check("C's chat got exactly one 'Codex stopped unexpectedly' notice", cNotices.length === 1);
+
   // None of the server's own output in any transcript.
   const leaks: string[] = [];
-  for (const conv of [convA, convB])
+  for (const conv of [convA, convB, convC])
     for (const x of itemsOf(conv)) {
       const texts = [x.item.text, x.item.result].filter((t): t is string => typeof t === 'string');
-      for (const w of LEAK) if (texts.some((t) => t.includes(w))) leaks.push(`${conv === convA ? 'A' : 'B'} ${x.item.kind} item contains ${JSON.stringify(w)}`);
+      for (const w of LEAK) if (texts.some((t) => t.includes(w))) leaks.push(`${conv === convA ? 'A' : conv === convB ? 'B' : 'C'} ${x.item.kind} item contains ${JSON.stringify(w)}`);
     }
   for (const l of leaks) log('leak:', l);
   check("no transcript holds the app-server's log text", leaks.length === 0);
-  for (const conv of [convA, convB]) log(`${conv === convA ? 'A' : 'B'} agents:`, agentsOf(conv).map((a) => `${a.name}:${a.tier}:${a.status}`).join(' '));
+  for (const conv of [convA, convB, convC]) log(`${conv === convA ? 'A' : conv === convB ? 'B' : 'C'} agents:`, agentsOf(conv).map((a) => `${a.name}:${a.tier}:${a.status}`).join(' '));
   check('Masthead logged the end', serverLog.some((l) => /ended unexpectedly/.test(l)));
 } catch (e) {
   log('FAILED:', (e as Error).message);

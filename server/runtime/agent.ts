@@ -1049,7 +1049,8 @@ export class Agent {
 
   /**
    * Compacts the agent's memory between pieces of work (the team's "compact" step). It is not a turn:
-   * no turnEnded, no turn counted, the run text and the report debt untouched, and the status the
+   * no turnEnded, no turn counted here (a backend that runs it as a turn of its own, as Codex does,
+   * counts it with turnCounted), the run text and the report debt untouched, and the status the
    * conversation shows is not changed. An agent without a process has its session resumed quietly
    * (holding a slot meanwhile) and closed again afterwards. Messages delivered meanwhile go out after,
    * led by `note` if the compaction succeeded (who the agent is and what it owes).

@@ -78,7 +78,7 @@ New in 0.3.0. A helper (never the lead) whose memory is full compacts on its own
 
 It is skipped, and tried again at its next safe point, when automatic tidying is off, the helper is archived or has no session yet, it is already compacting (`Agent.compacting`), it has background commands running, 3 compactions are already running in the conversation (it never queues for a place), its own compaction failed less than 10 minutes ago (`helperFailed`, kept in memory only), or a team tidy in `compacting` still has it in `pending`. And of course when its memory is not full.
 
-`Agent.compact()` itself refuses during a turn, with a message unanswered or with a start pending, so a helper is never compacted mid-turn. Reports are not touched: a helper's report is sent when its turn ends, before any compaction; a compaction changes no report debt and no status (apart from `queued` above) and counts no turn.
+`Agent.compact()` itself refuses during a turn, with a message unanswered or with a start pending, so a helper is never compacted mid-turn. Reports are not touched: a helper's report is sent when its turn ends, before any compaction; a compaction leaves report debt and status as they were (apart from `queued` above). Codex counts its own compaction turn, as in [Compacting memory](#compacting-memory).
 
 Each own compaction adds a run to the history with trigger `helper-memory`, the reason "bravo's memory is at 230k tokens" (or "… N% full"), and `compacted: [bravo]` or `failed: [{ name: 'bravo', why }]`.
 
@@ -178,7 +178,7 @@ In the [state machine](State-Machine.md) an archived agent has `archived: true` 
 - The lead, if still running (usually in the turn that called `compact_team`), is waited for: `runCompact()` stops and the lead's turn end starts it again, also a turn end that was interrupted or failed (0.3.0).
 - Otherwise `compactAgent()` calls `Agent.compact({ note })` ([server/runtime/agent.ts](Source-Runtime.md)), with [the compaction note](#the-compaction-note) for a helper, which calls the backend session's `compact()` ([Backend interface](Backend-Interface.md)). An agent without a process has its session resumed quietly for this and closed again. An agent with no session yet counts as done. A failure is recorded in `failed` with its reason, for example "This agent program cannot compact its memory."
 
-Compaction is not a turn: no report, no status change (a finished helper given work meanwhile shows `queued`), and messages that arrive meanwhile are delivered afterwards (a helper's next message led by the compaction note).
+Compaction leaves report debt and status as they were (a finished helper given work meanwhile shows `queued`). New messages wait until compaction finishes. A helper sees the compaction note before its next message. Codex runs a requested compaction as its own turn and uses `turnCounted()` to add it to the agent’s turn count.
 
 ## The summary notice
 

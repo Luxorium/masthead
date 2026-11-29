@@ -150,16 +150,25 @@ Masthead asking (another program stopped it, or the computer ran out of memory),
 again within a few seconds:
 
 - An agent that was working gets this notice, and is asked to carry on where it was. For a helper,
-  the main chat shows the same line with the helper's name. Something it
-  had sent shortly before may be sent to it again, with a note to check before repeating work.
+  the main chat shows the same line with the helper's name. A message sent to the agent shortly
+  before, which Codex had not kept, is sent to it again, with a note to check before repeating work.
 - A permission card that was open goes away; the agent asks again if it still needs to.
 - Agents that were not working are told nothing; they pick up again the next time they are needed.
+- If you pressed **Stop** just before, or while Codex is being started again, the agent stops and is
+  not asked to carry on. If you sent a message to the main assistant while Codex was restarting,
+  that message stays in the chat and goes into its context for the next turn.
 
 "Codex stopped again while this agent was working" means it stopped a second time during the same
 piece of work: the agent is not asked to carry on twice, so send it a message to carry on. "Kept
-stopping when Masthead started it again" means Codex stopped three times within two minutes, so
-Masthead stopped trying; check that `codex` works in a terminal, then send a message to try again.
-Scripts that stop programs by name (for example `pkill -f codex`) also stop Masthead's Codex.
+stopping when Masthead started it again" means Codex stopped, or failed to start again, three times
+within two minutes, so Masthead stopped trying; check that `codex` works in a terminal, then send a
+message to try again. Scripts that stop programs by name (for example `pkill -f codex`) also stop
+Masthead's Codex.
+
+"Codex could not be started. Masthead's log has the details." means a Codex command Masthead runs
+before starting it failed. Run `codex` in a terminal to see whether it works. Masthead's log is in
+the system journal on Linux (`journalctl --user -u masthead`), in `~/Library/Logs/Masthead/masthead.log`
+on macOS, or in the terminal where you ran `masthead serve`.
 
 ### "Masthead needs Claude Code to work"
 
