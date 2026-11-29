@@ -981,8 +981,10 @@ try {
         const el = document.querySelector('main .scroll');
         return el && el.scrollHeight - el.clientHeight >= 80;
       });
-      await scroll.evaluate((el) => (el.scrollTop = 0));
       const jump = page.getByRole('button', { name: 'Jump to latest' });
+      await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await jump.waitFor({ state: 'hidden' });
+      await scroll.evaluate((el) => (el.scrollTop = 0));
       await jump.waitFor({ state: 'visible' });
       const separated = await jump.evaluate((el) => {
         const transcript = document.querySelector('main .scroll').getBoundingClientRect();
