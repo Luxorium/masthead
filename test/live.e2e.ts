@@ -265,7 +265,6 @@ try {
   check('the lead received the choice', new RegExp(`FRUIT=\\s*${pick}`, 'i').test(leadText()));
   check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
 
-<<<<<<< HEAD
   log('--- 11. "don\'t ask again": offered in plain words, for this session only, and honoured; another command still asks');
   const bash = (r: PermissionRequest) => (r.toolName === 'Bash' ? String((r.input as { command?: unknown }).command ?? '') : '');
   const standingAsks: PermissionRequest[] = [];
@@ -320,8 +319,8 @@ try {
   check('the denied command was not tried again', rmAsks.length === 1 && existsSync(join(dir, 'standing-b.txt')));
   check('the agent did what the note said', /KIWI-NOTE/.test(afterNote));
   check('the note shows once in the chat', (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'notice' && i.text === `You declined and said: “${NOTE}”`).length === 1);
-=======
-  log('--- 11. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
+
+  log('--- 12. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
   mkdirSync(join(dir, 'notes'), { recursive: true });
   writeFileSync(join(dir, 'notes', 'secret.txt'), 'The secret word is PELICAN-7731.\n');
   const replies: Record<string, any> = {};
@@ -357,7 +356,6 @@ try {
   const readTools = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').slice(toolsBefore).map((i) => (i as { name: string }).name);
   log(`tools in the @ turn: ${readTools.join(', ') || 'none'}`);
   check('@path is expanded by Claude Code: the lead knew the file without reading it', /PELICAN-7731/.test(leadText()) && !readTools.some((n) => /^(Read|Bash|Grep|Glob)$/.test(n)));
->>>>>>> fb4fcc9
 
   log('usage\n  ' + all().map((a) => `${a.name}: ctx ${a.usage.context} out ${a.usage.output} $${a.usage.costUsd.toFixed(4)} turns ${a.usage.turns}`).join('\n  '));
   check('usage was recorded', all().filter((a) => a.usage.turns > 0).every((a) => a.usage.context > 0 && a.usage.output > 0));
