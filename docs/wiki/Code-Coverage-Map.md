@@ -77,6 +77,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/service/systemd.ts` | [Service](Source-Service.md): [systemd.ts](Source-Service.md#systemdts) | [Platforms](Platforms.md#background-service) |
 | `server/service/laststop.ts` | [Service](Source-Service.md#laststopts) | |
 | `server/service/scratch.ts` | [Service](Source-Service.md#scratchts) | [Security model](Security-Model.md#in-short-how-masthead-stays-safe) |
+| `server/service/scratch-size.ts` | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) | [Service](Source-Service.md#scratchts) |
 | `server/service/usage.ts` | [Service](Source-Service.md#usagets) | |
 | `server/service/taskscheduler.ts` | [Service](Source-Service.md): [taskscheduler.ts](Source-Service.md#taskschedulerts) | [Platforms](Platforms.md#background-service) |
 | `server/service/types.ts` | [Service](Source-Service.md) | [Platforms](Platforms.md#background-service) |
@@ -248,6 +249,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/restart.test.ts` | [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart) | [Tests](Source-Tests.md) |
 | `test/review-restart.test.ts` | [Runtime](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Tests](Source-Tests.md) |
 | `test/scratch-app.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scratchts) |
+| `test/scratch-size.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) |
 | `test/restart.live.ts` | [Live tests](Live-Tests.md#claude-code-testrestartlivets) | [Restarting the app](Walkthrough-Restarting-the-App.md) |
 | `test/settings.live.ts` | [Live tests](Live-Tests.md#claude-code-testsettingslivets) | |
 

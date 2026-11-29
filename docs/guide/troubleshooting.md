@@ -22,6 +22,7 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 | **Temporary folder** | A `[WARN]` when `/tmp` is a small or nearly full memory disk (tmpfs). Agents now keep their scratch files in Masthead's own folder, but other programs may still fill `/tmp`. |
 | **SDK private binary** | A `[WARN]`, not a failure: an unused private copy of Claude Code was installed with Masthead. Harmless, but you can reinstall without it: run the install command from [Installing Masthead](installing.md) again (it includes `--os=none --cpu=none`). |
 | **Keep awake** | The tool that keeps the computer awake was not found, so it may sleep while agents work. On Linux: "Install systemd (systemd-inhibit), or keep the computer awake yourself". See [Keeping the computer awake](keeping-awake.md). |
+| **Scratch folders** | How much the agents' scratch folders hold (their temporary files and browser profiles), and the three largest chats. A `[WARN]` past 5 GB. A chat's folder goes when you delete the chat, and when Masthead starts once the chat has been idle 7 days; delete chats you no longer need, or remove a chat's folder (the fix line names where they are) when none of its agents is working. |
 
 ## Common problems
 

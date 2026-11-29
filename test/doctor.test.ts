@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, type Check, type DoctorDeps } from '../server/doctor.ts';
+import { doctor, doctorExitCode, formatChecks, SCRATCH_WARN_BYTES, sdkBinaryPackage, systemDoctorFs, type Check, type DoctorDeps } from '../server/doctor.ts';
 import type { ServiceManager, ServiceStatus } from '../server/service/types.ts';
 import { VERSION } from '../shared/protocol.ts';
 
@@ -183,4 +183,45 @@ test('doctor: says whether the computer can be kept awake, as a warning at most'
   assert.ok(none.warn);
   assert.equal(doctorExitCode(await doctor(deps({ awakeTool: () => ({ cmd: 'caffeinate', found: false }) }))), 0);
   assert.equal(byName(await doctor(deps()), 'Keep awake'), undefined, 'not checked when no probe is given');
+});
+
+test('doctor: says how much the scratch folders hold, warning past the limit', async () => {
+  const MB = 1024 ** 2;
+  const usage = (total: number, partial = false) => ({
+    root: '/k/scratch',
+    total,
+    chats: [
+      { id: '3f2a9c1e-0000-4000-8000-000000000001', bytes: 900 * MB },
+      { id: '7b1d0a22-0000-4000-8000-000000000002', bytes: 200 * MB },
+      { id: '9c3e4f10-0000-4000-8000-000000000003', bytes: 50 * MB },
+      { id: 'aaaaaaaa-0000-4000-8000-000000000004', bytes: 1 * MB },
+    ],
+    partial,
+  });
+  assert.equal(byName(await doctor(deps()), 'Scratch'), undefined, 'not checked when no probe is given');
+  assert.equal(byName(await doctor(deps({ scratch: () => null })), 'Scratch'), undefined, 'no line without a scratch folder');
+  assert.equal(byName(await doctor(deps({ scratch: () => { throw new Error('boom'); } })), 'Scratch'), undefined);
+
+  const checks = await doctor(deps({ scratch: () => usage(1229 * MB) }));
+  assert.equal(checks.at(-1)!.name, 'Scratch folders', 'the last line');
+  const ok = byName(checks, 'Scratch');
+  assert.ok(ok.ok && !ok.warn);
+  assert.equal(ok.detail, '1.2 GB in 4 chats; largest: 3f2a9c1e 900 MB, 7b1d0a22 200 MB, 9c3e4f10 50 MB');
+  const empty = byName(await doctor(deps({ scratch: () => ({ root: '/k/scratch', total: 0, chats: [], partial: false }) })), 'Scratch');
+  assert.ok(empty.ok && !empty.warn);
+  assert.equal(empty.detail, 'empty');
+  const one = byName(await doctor(deps({ scratch: () => ({ root: '/k/scratch', total: 3 * MB, chats: [{ id: 'abc', bytes: 3 * MB }], partial: false }) })), 'Scratch');
+  assert.equal(one.detail, '3 MB in 1 chat; largest: abc 3 MB');
+
+  const big = await doctor(deps({ scratch: () => usage(SCRATCH_WARN_BYTES) }));
+  const warn = byName(big, 'Scratch');
+  assert.ok(warn.ok && warn.warn, 'large scratch folders never fail doctor');
+  assert.equal(warn.detail, '5.0 GB in 4 chats; largest: 3f2a9c1e 900 MB, 7b1d0a22 200 MB, 9c3e4f10 50 MB: large');
+  assert.match(warn.fix!, /idle 7 days/);
+  assert.match(warn.fix!, /from \/k\/scratch when no agent of it is working/);
+  assert.equal(doctorExitCode(big), 0);
+  assert.ok(!byName(await doctor(deps({ scratch: () => usage(SCRATCH_WARN_BYTES - 1) })), 'Scratch').warn);
+
+  const partial = byName(await doctor(deps({ scratch: () => usage(1229 * MB, true) })), 'Scratch');
+  assert.match(partial.detail, /^at least 1\.2 GB in 4 chats; largest: 3f2a9c1e 900 MB/);
 });

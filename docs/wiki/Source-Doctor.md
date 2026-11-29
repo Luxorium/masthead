@@ -10,10 +10,11 @@
 |---|---|
 | `Check` | `{ name, ok, warn?, detail, fix? }`. `warn` means "ok, but worth a look". |
 | `DoctorFs` | `stat(path)` (`{ isDirectory, mode }`, or null when missing; `mode` is only read off Windows) and `writable(path)`. |
-| `DoctorDeps` | `platform`, `nodeVersion`, `findClaude()`, `paths: { configDir, dataDir, secretFile }`, `fs`, `port`, `probe(port)` (`'free' \| 'ours' \| 'other'`), `service?` (a `ServiceManager` or null), `sdkBinary()`, `awakeTool?()` (`{ cmd, found }`), `isPrivate?(file)` (Windows: whether only the current user can reach the file, read with icacls; `isPrivate()` in `server/transport/auth.ts`), `serviceUsage?()` (Linux: the running service's `{ memoryBytes, children }` or null, `serviceUsage()` in `server/service/usage.ts`), `totalMemory?` (`os.totalmem()`), `tmp?()` (Linux: `{ path, fstype, size, free }` of `/tmp` or null, `tmpInfo()` in `usage.ts`). `main.ts` passes `serviceUsage` and `tmp` only on Linux (`main.ts:172-173`). |
+| `DoctorDeps` | `platform`, `nodeVersion`, `findClaude()`, `paths: { configDir, dataDir, secretFile }`, `fs`, `port`, `probe(port)` (`'free' \| 'ours' \| 'other'`), `service?` (a `ServiceManager` or null), `sdkBinary()`, `awakeTool?()` (`{ cmd, found }`), `isPrivate?(file)` (Windows: whether only the current user can reach the file, read with icacls; `isPrivate()` in `server/transport/auth.ts`), `serviceUsage?()` (Linux: the running service's `{ memoryBytes, children }` or null, `serviceUsage()` in `server/service/usage.ts`), `totalMemory?` (`os.totalmem()`), `tmp?()` (Linux: `{ path, fstype, size, free }` of `/tmp` or null, `tmpInfo()` in `usage.ts`), `scratch?()` (what the conversations' scratch folders hold, `{ root, total, chats, partial }` or null, [`scratchUsage()`](#scratch-folder-sizes-serverservicescratch-sizets)). `main.ts` passes `serviceUsage` and `tmp` only on Linux (`main.ts:174-175`), `scratch` on every platform. |
 | `MIN_NODE` | `22`. |
 | `MEMORY_WARN_SHARE` | `0.5`: the service using half the RAM or more is a warning. |
 | `TMP_SMALL_BYTES`, `TMP_FREE_SHARE` | 2 GiB and `0.2`: a tmpfs `/tmp` smaller than 2 GiB, or with less than a fifth of it free, is a warning. |
+| `SCRATCH_WARN_BYTES` | 5 GiB: scratch folders holding this much or more together are a warning. |
 | `formatBytes(n)` | `<n> GB` with one decimal from 1 GiB up, else whole `MB` (binary units). |
 | `systemDoctorFs` | The real `DoctorFs`: `statSync` and `accessSync(path, W_OK)`, both turning errors into null / false. |
 
@@ -34,6 +35,7 @@
 | 9 | `Temporary folder` (only with `tmp`, and only when `/tmp` is a `tmpfs` of known size) | `/tmp is in memory (tmpfs): <free> free of <size>` | smaller than 2 GiB (`: small`) or less than 20 % free (`: nearly full`, which wins when both) | | ``Masthead's agents use their own scratch folders on disk; other programs still use /tmp. Remove what you no longer need from /tmp, or make it larger (systemctl edit tmp.mount, Options=size=...).`` |
 | 10 | `SDK private binary` | `not installed (Masthead runs your own Claude Code)` | `<dir> holds an unused private copy of Claude Code` | | `Reinstall without it: npm i -g --os=none --cpu=none <release tarball URL>`, the URL from `releaseTarball(VERSION)`: `https://github.com/Luxorium/masthead/releases/download/v<version>/luxorium-masthead-<version>.tgz` (npm ignores `--omit=optional` for a global install) |
 | 11 | `Keep awake` (only when `awakeTool` is given) | `<cmd> holds off idle sleep while agents work` | no tool on this platform; tool not on `PATH` (the computer may sleep while agents work) | | Linux only: `Install systemd (systemd-inhibit), or keep the computer awake yourself` |
+| 12 | `Scratch folders` (only with `scratch`, and when the scratch root exists; a probe that throws drops the line) | `<total> in <n> chat(s); largest: <id> <size>, …`: the three largest chats, each id cut to its first 8 characters; `at least <total>` when the walk stopped at its limit; `empty` with no chats and nothing in the root | total ≥ 5 GiB: the detail plus `: large` | | ``Scratch folders go with their chat, and at start for chats idle 7 days. Delete chats you no longer need, or remove a chat's folder from <root> when no agent of it is working.`` (the 7 is `SCRATCH_MAX_AGE_DAYS`) |
 
 Notes:
 
@@ -42,6 +44,18 @@ Notes:
 - `sdkBinaryPackage(platform, arch, resolve)` resolves `@anthropic-ai/claude-agent-sdk` and then, from it, `@anthropic-ai/claude-agent-sdk-<platform>-<arch>` or its `-musl` variant, returning the package folder or null. Masthead never runs that copy; it runs the person's own `claude`. The check is a warning only.
 - Lines 8 and 9 (new in 0.2.1, `doctor.ts:188-226`) are left out rather than shown as OK when they do not apply, so on macOS and Windows, and on a Linux without a running service or with `/tmp` on disk, the list is two lines shorter. Neither ever fails. Scratch folders: [server/service](Source-Service.md#scratchts).
 - `awakeTool` in `main.ts` uses `awakeCommand(process.platform, process.pid)` and `onPath()` ([Keep awake](Source-Service.md#keep-awake-awakets)).
+- Line 12 is left out when there is no scratch root yet. It never fails. `main.ts` passes `scratch: () => scratchUsage(scratchRoot(process.platform, process.env, HOME, DATA_DIR))`, the same root the app uses ([server/service](Source-Service.md#scratchts)).
+
+## Scratch folder sizes (server/service/scratch-size.ts)
+
+`scratchUsage(root, { maxEntries?, maxMs?, now? })` returns `{ root, total, chats, partial }`, or null when `root` does not exist, is not a folder or cannot be read. It only reads.
+
+- Each folder directly in `root` is one chat (`id` is the folder name); a file directly in `root` counts toward `total` only. `chats` is sorted largest first (ties by id).
+- A size is the sum of `lstat().size` of the regular files. Symbolic links count 0 and are never entered, a chat folder that is itself a link included (it is not listed as a chat). `root` itself is read with `statSync`, so it may be a link to another disk. Folders that cannot be read are skipped.
+- The walk is iterative (a stack, no recursion) and reads each folder one entry at a time (`opendirSync`), so neither a deep nor a very wide folder is a problem.
+- It stops after `maxEntries` entries (`USAGE_MAX_ENTRIES`, 200 000) or `maxMs` milliseconds (`USAGE_MAX_MS`, 3000, timed with `now`, default `Date.now`), whichever comes first, and sets `partial`: the figures are then "at least".
+
+Tests: `test/scratch-size.test.ts`.
 
 ## Output and exit code
 
