@@ -165,6 +165,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/tools.ts` | [Web Front End](Source-Web-Front-End.md#toolsts) |  |
 | `web/src/lib/diff.ts` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
 | `web/src/lib/transcript/DiffView.svelte` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
+| `web/src/lib/visible.ts` | [Web Components](Source-Web-Components.md#visiblets) |  |
 | `web/src/lib/transcript/DraftView.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/InboundItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/NoticeItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
@@ -184,6 +185,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/diff.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/diff-view.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/visible.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/find-components.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/find-export.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
