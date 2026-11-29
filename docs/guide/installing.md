@@ -2,45 +2,66 @@
 
 [Back to the guide](README.md)
 
-Masthead installs with three commands once Node.js and Claude Code are in place. It takes about five
-minutes in all. They download Masthead and its checksum file from its
-[release page](https://github.com/Luxorium/masthead/releases/tag/v0.2.0), check that the download is
-intact, and install it only if it is. Below they are called "the install commands"; the steps further
-down say where to type them. Each set downloads two files into the folder the terminal is in; you may
-delete them afterwards.
+Download the `.tgz` and `SHA256SUMS` from the same GitHub release. The commands below download
+both files into the current folder, check the checksum of the package, and install it if the
+checksum matches. You can delete both files after installing.
 
-<!-- The file name is the package name @luxorium/masthead plus the version. For a new version change
-the version in these commands, in README.md and in docs/guide/installing.md. -->
-Linux:
+The examples use **0.2.0**, the latest stable release. To try a beta, choose a release marked
+**Pre-release** and replace the `version` value with its version number, without the leading
+`v` (for example, `0.2.1-beta.1`). Use a folder where you can save the two downloads.
+[Latest stable release](https://github.com/Luxorium/masthead/releases/latest) ·
+[All releases](https://github.com/Luxorium/masthead/releases)
 
-```sh
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/luxorium-masthead-0.2.0.tgz
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS && npm install -g --os=none --cpu=none ./luxorium-masthead-0.2.0.tgz
-```
+By default npm 12 blocks direct installs from GitHub download URLs with `EALLOWREMOTE`. These
+commands give npm a verified local file. [npm configuration](https://docs.npmjs.com/cli/v12/using-npm/config/#allow-remote)
 
-macOS:
+## Download and install on Linux
 
 ```sh
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/luxorium-masthead-0.2.0.tgz
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/SHA256SUMS
-shasum -a 256 -c --ignore-missing SHA256SUMS && npm install -g --os=none --cpu=none ./luxorium-masthead-0.2.0.tgz
+version=0.2.0
+package="luxorium-masthead-$version.tgz"
+release="https://github.com/Luxorium/masthead/releases/download/v$version"
+curl -fLO "$release/$package" &&
+  curl -fLO "$release/SHA256SUMS" &&
+  awk -v file="$package" '$2 == file' SHA256SUMS | sha256sum -c &&
+  npm install -g --os=none --cpu=none "./$package"
 ```
 
-The check prints `luxorium-masthead-0.2.0.tgz: OK` before npm starts. If it prints anything else
-(such as `FAILED`), nothing is installed: run the commands again.
+## Download and install on macOS
 
-Windows (PowerShell):
+```sh
+version=0.2.0
+package="luxorium-masthead-$version.tgz"
+release="https://github.com/Luxorium/masthead/releases/download/v$version"
+curl -fLO "$release/$package" &&
+  curl -fLO "$release/SHA256SUMS" &&
+  awk -v file="$package" '$2 == file' SHA256SUMS | shasum -a 256 -c &&
+  npm install -g --os=none --cpu=none "./$package"
+```
+
+On Linux and macOS, the checksum command prints the file name followed by `OK`. If a download or
+checksum check fails, npm does not run. Check the version number and try again.
+
+## Download and install on Windows
+
+Paste the whole block into PowerShell.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -OutFile luxorium-masthead-0.2.0.tgz https://github.com/Luxorium/masthead/releases/download/v0.2.0/luxorium-masthead-0.2.0.tgz
-Invoke-WebRequest -UseBasicParsing -OutFile SHA256SUMS https://github.com/Luxorium/masthead/releases/download/v0.2.0/SHA256SUMS
-if (Select-String -Quiet -SimpleMatch (Get-FileHash luxorium-masthead-0.2.0.tgz).Hash SHA256SUMS) { npm.cmd install -g --os=none --cpu=none .\luxorium-masthead-0.2.0.tgz } else { "The checksum does not match: download the file again." }
+& {
+    $version = '0.2.0'
+    $package = "luxorium-masthead-$version.tgz"
+    $release = "https://github.com/Luxorium/masthead/releases/download/v$version"
+    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -OutFile $package "$release/$package"
+    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -OutFile SHA256SUMS "$release/SHA256SUMS"
+    $pattern = '^([0-9a-f]{64}) [ *]' + [regex]::Escape($package) + '$'
+    $entry = Select-String -Path SHA256SUMS -Pattern $pattern -ErrorAction Stop
+    $actual = (Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash
+    if (@($entry).Count -ne 1 -or $entry.Matches[0].Groups[1].Value -ne $actual) {
+        throw 'The checksum does not match. Check the version and download the files again.'
+    }
+    npm.cmd install -g --os=none --cpu=none ".\$package"
+}
 ```
-
-Why not `npm install -g` with the address of the file: npm 12 refuses to install from a web address
-(it stops with `EALLOWREMOTE`), so the file is downloaded first. That works with every npm, and lets
-you check it.
 
 > Masthead has been checked on Linux and on a real Windows 11 PC. On macOS it is built and tested
 > automatically but has not yet been tried by a person on a real Mac. If something goes wrong,
@@ -59,7 +80,7 @@ you check it.
    - `irm https://claude.ai/install.ps1 | iex`
    - `winget install Anthropic.ClaudeCode`
 3. Run `claude` once and follow the steps to sign in. Then close it.
-4. Install Masthead: paste the Windows install commands above into PowerShell and press Enter.
+4. Install Masthead: follow the [Windows download steps](#download-and-install-on-windows).
    They call `npm.cmd` rather than `npm` for the reason given in the next step.
 5. Run `masthead.cmd`. Your browser opens on Masthead, already signed in.
    In PowerShell type `masthead.cmd`, not `masthead`: stock Windows PowerShell refuses npm's
@@ -75,7 +96,7 @@ you check it.
 2. Install Claude Code, for example `brew install --cask claude-code`
    (other ways: [Claude Code setup](https://code.claude.com/docs/en/setup)).
 3. Open **Terminal**, run `claude` once and follow the steps to sign in. Then close it.
-4. Install Masthead: paste the macOS install commands above into Terminal and press Enter.
+4. Install Masthead: follow the [macOS download steps](#download-and-install-on-macos).
 5. Run `masthead`. Your browser opens on Masthead, already signed in.
 6. Optional: to start Masthead each time you log in, run `masthead service install`.
    Remove it again with `masthead service uninstall`.
@@ -85,7 +106,7 @@ you check it.
 1. Install Node.js 22 or newer from your distribution (or [nodejs.org](https://nodejs.org)).
 2. Install Claude Code ([setup](https://code.claude.com/docs/en/setup)).
 3. Run `claude` once in a terminal and follow the steps to sign in. Then close it.
-4. Install Masthead: paste the Linux install commands above into a terminal and press Enter.
+4. Install Masthead: follow the [Linux download steps](#download-and-install-on-linux).
    If npm says it has no permission, your Node.js is installed for the whole system; see
    [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally),
    or use the script under "Installing from source".

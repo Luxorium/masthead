@@ -11,18 +11,13 @@ How Masthead is installed, built, checked and tested on Linux, macOS and Windows
 
 ## Installing from a release
 
-Each release's `.tgz` is attached to its GitHub release by `.github/workflows/release.yml` ([CI](Source-CI.md#the-release-workflow)); nothing is published to the npm registry. `package.json` keeps `"private": true`, and the name `@luxorium/masthead` (and so the tarball's file name) is a placeholder until the person decides. The install commands in `docs/guide/installing.md` download the tarball and the release's `SHA256SUMS`, check the sum, and install the file only if it matches. On Linux:
-
-```sh
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/luxorium-masthead-0.2.0.tgz
-curl -fLO https://github.com/Luxorium/masthead/releases/download/v0.2.0/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS && npm install -g --os=none --cpu=none ./luxorium-masthead-0.2.0.tgz
-masthead service install      # start at login (optional)
-masthead doctor               # one line per check, exit 1 if something is wrong
-masthead                      # open the page, signed in
-```
-
-macOS checks with `shasum -a 256 -c --ignore-missing SHA256SUMS`; Windows PowerShell downloads with `Invoke-WebRequest -OutFile`, compares `Get-FileHash` with `SHA256SUMS` and calls `npm.cmd` (the guide has the exact lines). The addresses are the ones in `docs/guide/installing.md`. npm is never given the address itself: npm 12 refuses it (`EALLOWREMOTE`; its `allow-remote` setting defaults to `none`, seen with npm 12.2.3), while a local tarball still installs (`allow-file` defaults to `all`).
+The release workflow attaches a `.tgz` and `SHA256SUMS` to each GitHub release.
+`package.json` keeps `"private": true` and supplies the package name `@luxorium/masthead`.
+The [install guide](../guide/installing.md) gives commands for each platform and explains how to
+choose the latest stable release or a pre-release. The commands verify the named tarball's checksum
+and give npm its local path. npm 12 defaults to `allow-remote=none` and `allow-file=all`.
+[Release workflow](Source-CI.md#the-release-workflow) ·
+[npm configuration](https://docs.npmjs.com/cli/v12/using-npm/config/#allow-remote)
 
 `--os=none --cpu=none` skips the Agent SDK's private Claude Code binary, which Masthead never runs: no platform package matches the operating system and processor "none". npm ignores `--omit=optional` for a global install (seen with npm 11.19.1 on Windows and 12.2.3 on Linux) ([Build configuration](Source-Build-Config.md#optional-packages)).
 
