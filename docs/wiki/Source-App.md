@@ -115,8 +115,8 @@ Returns true for the types it handles. The comment says these come from the loca
   - **`restore_agent`** (`convId`, `agentId`): `conv.restoreAgent(agentId)`.
   - **`auto_compact`** (`convId`, `on`): `conv.setAutoCompact(on)`; a non-boolean `on` is `invalid` ("Say on or off.").
   - **`archive_items`** (`convId`, `agentId`, `before?`, `limit?`): like `items`, paged when `limit` is given, and only for an agent with `info.archived` set (`not_found` "That agent is not archived here." otherwise). Replies `{t:'archive_items', convId, agentId, items, cursor?, more?}`.
-- **`search`** (`query`, `ref?`, 0.3.0): the chat list's search in the text of saved chats. Calls `searchChats(this.searchSource(), query)` ([search.ts](#searching-saved-chats-searchts)); a `query` that is not a string is taken as `''`, which finds nothing. Replies to this tab only with `{t:'search_results', ref?, hits, partial}`; `ref` is echoed when it is a string, cut to 80 characters. The `read` role may send it. Nothing about it is logged (the comment says so, and test "search: the app answers `search` from saved chats, for a read-only device too, and logs nothing of it" checks every `console` method).
-  - **`searchSource()`** gives `searchChats` the chats in `this.conversations`, newest `meta.updatedAt` first, each with its agents' ids: the lead (`meta.leadId`) first, then the others by `createdAt`. Archived helpers are included. `items(convId, agentId, limit)` is `store.readItems(convId, agentId, {limit}).items`, the newest page of the transcript file.
+- **`search`** (`query`, `ref?`, 0.3.0): the chat list's search in the text of saved chats. `runSearches()` calls `searchChats` ([search.ts](#searching-saved-chats-searchts)); a `query` that is not a string is taken as `''`, which finds nothing. Replies to this tab only with `{t:'search_results', ref?, hits, partial}`; `ref` is echoed when it is a string, cut to 80 characters. The `read` role may send it. Search terms and snippets are not logged. The app runs one search at a time across clients; a newer request replaces that client's pending request and cancels its current one. Disconnect also cancels it.
+  - **`searchSource()`** supplies chats in `this.conversations`, newest `meta.updatedAt` first, each with its agents' ids: the lead (`meta.leadId`) first, then the others by `createdAt`. Archived helpers are included. `store.searchItems()` uses a search-specific asynchronous reader, rather than the ordinary transcript page reader.
 
 ### `/compact` and the compaction hooks
 
@@ -178,14 +178,14 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 
 `server/app/search.ts` (0.3.0) answers the `search` message above: which saved chats have the typed words in their messages. It is read-only, with no index and no cache: each request reads the newest part of each transcript from disk, and writes nothing. The page side is [MessageHits](Source-Web-Components.md#messagehitssvelte) and `find.queueTextSearch()` ([find.svelte.ts](Source-Web-Components.md#findsveltets)).
 
-`SearchSource` is what it reads through (`chats()` and `items(convId, agentId, limit)`, which may throw), so tests pass a fake. `searchChats(source, query, limits?, now?)` returns `{hits, partial}`; a hit is `{convId, agentId, itemId, snippet}`.
+`SearchSource` supplies the chats and asynchronously reads each agent's items. `searchChats` returns `{hits, partial}`; a hit is `{convId, agentId, itemId, snippet}`. The bounded reader reads backwards in 64 KiB chunks, up to 2 MiB per transcript, without seeking older tool input; incomplete reads report `partial`.
 
 - **The term:** `query` trimmed, cut to `queryChars`, lower-cased. Under 2 characters: no hits, `partial: false`, and nothing is read.
 - **Matching:** the term is split at white space; a message matches when its lower-cased text `includes` every word, in any order (as the title filter in `filter.ts` does for titles). Plain text, any case, no patterns (`.*` or `[a]` are just characters). Accents are not folded, unlike the title filter. The snippet is placed around the first word.
 - **What is searched:** the text of `user` (the person's messages, answers to question cards included), `text` (agent answers) and `inbound` (tasks, reports and messages between agents) items. Not `thinking`, `tool`, `notice` or any other kind.
 - **Order:** chats as `chats()` gives them (newest first). Within a chat, each agent in turn (main agent first); within an agent, from the newest item back. The first match ends that chat: one hit per chat, the newest matching message of the first agent that has one.
-- **Snippet:** `snippetAround(text, at, length, size?)`: about `snippetChars` characters around the match, starting roughly a third of the way before it, white space collapsed to single spaces so it is one line, with `…` at a cut end. It never splits a surrogate pair.
-- **Failures:** a `chats()` that throws gives no hits with `partial: true`; an `items()` that throws (a damaged file) skips that agent and the search goes on.
+- **Snippet:** `snippetAround(text, at, length, size?)`: about `snippetChars` characters, with at most eight characters before the match, white space collapsed to single spaces so it is one line, with `…` at a cut end. It never splits a surrogate pair.
+- **Failures:** a `chats()` that throws gives no hits with `partial: true`; an `items()` failure marks the search partial and skips that agent.
 - **Logging:** none. The term and the snippets are never logged.
 
 `SEARCH_LIMITS`, the caps per request. Hitting any of them stops the search and returns what was found with `partial: true`:
@@ -195,7 +195,7 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 | `results` | 20 | Chats in the answer. Reaching 20 counts as partial, even if no more would match. |
 | `itemsPerTranscript` | 400 | Newest items read from each agent's transcript; older ones are not searched. |
 | `transcripts` | 300 | Transcripts read per request (one per agent, in the order above). |
-| `ms` | 250 | Time before the answer is sent with what was found so far (checked before each transcript). |
+| `ms` | 250 | Best-effort deadline, checked during reads and matching. An operating-system I/O operation can finish after the deadline. |
 | `queryChars` | 200 | Longest search term taken. |
 | `snippetChars` | 120 | Characters of message text taken for a snippet (more only when the term is longer), before white space is collapsed and the `…` marks are added. |
 

@@ -365,14 +365,14 @@ export interface CompactState {
   auto: boolean;
   /** Why it started, for the lead and the summary ("the team has 16 finished helpers"). */
   reason?: string;
-  /** The lead has had a turn since being asked; if it ends another without choosing, nothing is archived. */
-  askedAnswered?: boolean;
   keep: CompactKeep[];
   /** Names of the helpers to archive (proposed) or archived (later phases). */
   archive: string[];
   note: string;
   /** Names of agents still to compact their memory. */
   pending: string[];
+  /** Agents whose compaction completed, preserved across restarts. */
+  compacted?: string[];
   /** Agents whose compaction failed or was skipped, with why. */
   failed: CompactFailure[];
   startedAt: number;

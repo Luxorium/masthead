@@ -130,6 +130,10 @@ describe('chatMarkdown', () => {
     expect(chatMarkdown(base([text('x'), text('y')]))).not.toMatch(/\n{3,}/);
   });
 
+  it('keeps trailing spaces in message text', () => {
+    expect(chatMarkdown(base([text('first line  \nsecond line  '), user('next')]))).toContain('first line  \nsecond line  \n\n## You');
+  });
+
   it('closeFences: only a matching, long enough, bare fence closes', () => {
     expect(closeFences('```\na\n```')).toBe('```\na\n```');
     expect(closeFences('```\na\n~~~')).toBe('```\na\n~~~\n```');

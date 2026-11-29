@@ -34,11 +34,11 @@ export const RETRY_AFTER_MS = 10 * 60_000;
 /** How long to wait for systemd to record why a scope ended. */
 export const OUTCOME_WAIT_MS = 2_000;
 /**
- * Run inside the new scope just before the agent program: says "go" on fd 3 (so Masthead knows the scope
- * exists), closes fd 3 and becomes the program. systemd-run exits with an error, without "go", when it
+ * Run inside the new scope just before the agent program: says "go" on fd 3, waits for Masthead's
+ * acknowledgement, closes fd 3 and becomes the program. systemd-run exits without "go" when it
  * cannot make the scope; then the program is started the old way (backends/scoped.ts).
  */
-export const GO_SCRIPT = 'printf go >&3; exec "$0" "$@" 3>&-';
+export const GO_SCRIPT = 'printf "go\\n" >&3 && IFS= read -r ack <&3 && [ "$ack" = go ] && exec "$0" "$@" 3>&-';
 
 export interface ScopeDeps {
   /** Runs a command to its end; never rejects. */
@@ -383,6 +383,13 @@ export class AgentScopes {
   /** systemd-run failed or was slow: the program was started the old way. Said once; scopes rest for a while. */
   failedStart(run: RunScope, why: string): void {
     this.forget(run);
+    if (run.unit) {
+      const unit = run.unit;
+      this.stopUnit(unit);
+      // A timed-out systemd-run may still have a StartTransientUnit request in flight. Retry after
+      // the request has had time to settle, even if keeping programs across restarts is enabled.
+      this.deps.later?.(STOP_TIMEOUT_S * 1000, () => this.stopUnit(unit));
+    }
     this.suspendedUntil = this.deps.now() + RETRY_AFTER_MS;
     if (this.toldFailure) return;
     this.toldFailure = true;
@@ -482,6 +489,7 @@ export class AgentScopes {
     for (const u of e.leftovers) this.stopUnit(u);
     e.leftovers.clear();
     e.keptUntil = null;
+    e.kept = false;
   }
 
   /** `systemctl --user stop`, then `reset-failed` so a scope stopped by timeout or memory does not linger. */

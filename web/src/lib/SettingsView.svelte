@@ -98,11 +98,10 @@
           </label>
         {/if}
         {#if 'compactTokens' in s}
-          <!-- Only used while automatic tidying is on, so it is greyed out when that is off. -->
           {@const tokens = s.compactTokens ?? DEFAULT_COMPACT_TOKENS}
           <label class="mode">
             <span>{T.compact.tokens}</span>
-            <select value={tokens} disabled={s.autoCompact === false} onchange={(e) => store.updateSettings((n) => (n.compactTokens = Number(e.currentTarget.value)))}>
+            <select value={tokens} onchange={(e) => store.updateSettings((n) => (n.compactTokens = Number(e.currentTarget.value)))}>
               {#each COMPACT_TOKENS.includes(tokens) ? COMPACT_TOKENS : [...COMPACT_TOKENS, tokens].sort((a, b) => a - b) as n (n)}<option value={n}>{tokensLabel(n)}</option>{/each}
             </select>
             <small>{T.compact.tokensHelp}</small>

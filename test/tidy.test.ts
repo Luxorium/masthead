@@ -11,7 +11,7 @@ import { Conversation, type ConversationHost } from '../server/core/conversation
 import { Scheduler } from '../server/core/scheduler.ts';
 import { DEFAULT_COMPACT_TOKENS, Limiter, programWindow, withRun } from '../server/core/tidy.ts';
 import { FakeBackend } from '../server/backends/fake/index.ts';
-import type { Agent } from '../server/runtime/agent.ts';
+import { Agent } from '../server/runtime/agent.ts';
 import { defaultSettings, loadSettings, sanitizeSettings } from '../server/settings/settings.ts';
 import type { CompactRun, Item } from '../shared/protocol.ts';
 
@@ -105,6 +105,29 @@ test('tidy: a report reaching a lead mid-turn starts tidying for the helper coun
   assert.equal(t.conv.meta.compactHistory?.length, 1);
   assert.equal(t.conv.meta.compactHistory![0]!.outcome, 'done');
   assert.ok(t.conv.meta.compactHistory![0]!.archived.length >= 9);
+});
+
+test('tidy: Stop all does not start a tidy when stopping helpers crosses the threshold', async () => {
+  const t = team({ clock: true, slowMs: 600 });
+  try {
+    await finished(t, 9);
+    t.conv.userSend('Count slowly please', undefined);
+    t.conv.spawn(t.conv.lead, 'slow helper', 'Count slowly please', undefined);
+    await t.wait('both assistants working', () => t.conv.lead.status === 'running' && t.byName('kilo').status === 'running');
+    t.conv.stopAll();
+    t.clock.t += 2 * 60_000;
+    t.clock.fn?.();
+    await tick();
+    assert.equal(t.conv.meta.compact, undefined);
+    await t.wait('lead stops', () => !t.conv.lead.busy);
+    assert.equal(t.conv.meta.compact, undefined);
+    const lead = t.sessionsOf(t.conv.lead)[0]!;
+    assert.equal(lead.received.some((m) => /Call compact_team/.test(t.textOf(m.content))), false);
+    t.conv.userSend('Reply with exactly the word RESUME', undefined);
+    await t.wait('tidy resumes after new work', () => t.conv.meta.compact?.phase === 'done');
+  } finally {
+    t.conv.shutdown();
+  }
 });
 
 test('tidy: a full memory does not start a tidy while the lead is mid-turn; its turn end does', async () => {
@@ -203,6 +226,48 @@ test('helper memory: a finished helper with a full memory compacts before its ne
   assert.equal(run.trigger, 'helper-memory');
   assert.deepEqual(run.compacted, ['bravo']);
   assert.match(run.reason ?? '', /bravo's memory is (at 2\d\dk tokens|\d+% full)/);
+});
+
+test('helper memory: a command keeps its leading slash, and the next ordinary message gets the reminder', async () => {
+  const t = team();
+  try {
+    t.conv.spawn(t.conv.lead, 'big', '[[memory 250k]] Reply with exactly the word ONE', undefined);
+    const bravo = t.byName('bravo');
+    await t.wait('first report', () => t.reports('alpha', 'bravo').length === 1);
+    t.conv.userSend('/settings', undefined, bravo.id);
+    await t.wait('command delivered', () => t.sessionsOf(bravo).some((s) => s.received.some((m) => m.content === '/settings')));
+    await t.wait('command finished', () => bravo.status === 'done');
+    t.conv.userSend('Reply with exactly the word TWO', undefined, bravo.id);
+    await t.wait('reminder delivered', () => t.sessionsOf(bravo).some((s) => s.received.some((m) =>
+      t.textOf(m.content).startsWith('[Masthead compacted your memory.') && t.textOf(m.content).endsWith('TWO'))));
+  } finally {
+    t.conv.shutdown();
+  }
+});
+
+test('helper memory: a silent compaction times out and delivers the waiting job through a new process', async () => {
+  const t = team();
+  const timeout = Agent.compactionTimeoutMs;
+  Agent.compactionTimeoutMs = 50;
+  try {
+    t.conv.spawn(t.conv.lead, 'big', '[[memory 250k]] Reply with exactly the word ONE', undefined);
+    const bravo = t.byName('bravo');
+    await t.wait('first report', () => t.reports('alpha', 'bravo').length === 1);
+    const open = t.backend.open.bind(t.backend);
+    t.backend.open = (...args) => {
+      const session = open(...args);
+      if (args[0].resume === bravo.sessionId) session.compact = () => new Promise(() => {});
+      return session;
+    };
+    t.conv.message(t.conv.lead, 'bravo', 'Reply with exactly the word TWO');
+    await t.wait('new job reports', () => t.reports('alpha', 'bravo').length === 2);
+    assert.match(t.textOf((t.reports('alpha', 'bravo')[1]!.item as { text: string }).text), /TWO/);
+    assert.equal(t.sessionsOf(bravo).length, 3);
+    assert.match(t.conv.meta.compactHistory?.at(-1)?.failed[0]?.why ?? '', /Compaction took more than/);
+  } finally {
+    Agent.compactionTimeoutMs = timeout;
+    t.conv.shutdown();
+  }
 });
 
 test('helper memory: a helper that waits on its own helper compacts through its live process; the child\'s report comes after, once', async () => {

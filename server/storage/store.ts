@@ -5,7 +5,7 @@ import { CONVERSATIONS_DIR } from '../paths.js';
 import { writeFileAtomic } from './atomic.js';
 import { BlobStore, blobsOf } from './blobs.js';
 import { FORMAT, migrateConversation } from './migrate.js';
-import { mergeLines, readPage, withoutRepeatedInput, type Page } from './transcript.js';
+import { mergeLines, readPage, readSearchItems, withoutRepeatedInput, type Page } from './transcript.js';
 
 /** What is kept on disk for one agent besides its transcript. */
 export interface StoredAgent {
@@ -173,6 +173,11 @@ export class Store {
   /** One page of a transcript, newest first; see readPage. */
   readItems(convId: string, agentId: string, opts: { before?: number | null; limit: number }): Page<Item> {
     return readPage<Item>(this.itemsFile(convId, agentId), opts);
+  }
+
+  /** Bounded, asynchronous transcript read for chat search. */
+  searchItems(convId: string, agentId: string, limit: number, deadline: number): Promise<{ items: Item[]; partial: boolean }> {
+    return readSearchItems(this.itemsFile(convId, agentId), limit, deadline);
   }
 
   /** Every blob any item of the conversation refers to, for garbage collection. */

@@ -1263,7 +1263,6 @@ test('auto: cool-down — not again until 10 more helpers have finished', async 
   endTurn(conv, conv.lead);
   assert.equal(conv.meta.compact!.id, first, '9 more is not enough');
   await finish(1);
-  endTurn(conv, conv.lead);
   assert.notEqual(conv.meta.compact!.id, first);
   assert.equal(conv.meta.compact!.phase, 'asked');
 });
@@ -1331,7 +1330,6 @@ test('auto: /compact with tidying on skips the card; a lead that ignores the req
   const t = await autoTeam(3);
   t.conv.startCompact('');
   endTurn(t.conv, t.conv.lead); // the turn that reads the request
-  endTurn(t.conv, t.conv.lead); // and one more without choosing
   assert.equal(t.conv.meta.compact!.phase, 'cancelled');
   assert.equal(notices(t.items, 'alpha', /did not choose who to keep/).length, 1);
   assert.equal([...t.conv.agents.values()].some((a) => a.info.archived !== undefined), false);
@@ -1373,6 +1371,24 @@ test('compact: helpers compact three at a time, the lead last; progress counts e
   assert.equal(order.at(-1), conv.lead.name, 'the lead last');
   assert.equal(order.length, 6);
   assert.equal(conv.meta.compact!.phase, 'done');
+});
+
+test('compact: a helper that joins during a tidy is absent from its completed history', async () => {
+  const { conv } = await autoTeam(3);
+  const bravo = [...conv.agents.values()].find((a) => a.name === 'bravo')!;
+  bravo.sessionId = 'old-session';
+  let release!: () => void;
+  bravo.compact = () => new Promise((resolve) => { release = () => resolve({ ok: true }); });
+  conv.startCompact('');
+  conv.compactTeam(conv.lead, [{ name: 'bravo', why: 'needed' }], '');
+  await tick();
+  conv.spawn(conv.lead, 'new task', 'task', undefined);
+  const newcomer = [...conv.agents.values()].at(-1)!;
+  newcomer.sessionId = 'new-session';
+  release();
+  await tick();
+  assert.equal(conv.meta.compact?.phase, 'done');
+  assert.deepEqual(conv.meta.compactHistory?.at(-1)?.compacted, ['bravo', 'alpha']);
 });
 
 test('compact: the lead, inside the turn that called compact_team, compacts when that turn ends', async () => {

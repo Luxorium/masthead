@@ -777,7 +777,8 @@ export class Store {
     const page = this.pages[agentId];
     if (!this.convId || !page || !page.more || page.loading) return;
     page.loading = true;
-    this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    if (this.agents[agentId]?.archived) this.request({ t: 'archive_items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    else this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
   }
 
   newConversation(): void {

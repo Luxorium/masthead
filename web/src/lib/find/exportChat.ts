@@ -59,7 +59,7 @@ export function closeFences(text: string): string {
 }
 
 function block(text: string): string {
-  return closeFences(text.replace(/\r\n?/g, '\n')).replace(/^\n+|\s+$/g, '');
+  return closeFences(text.replace(/\r\n?/g, '\n')).replace(/^\n+|\n+$/g, '');
 }
 
 function quote(text: string): string {
