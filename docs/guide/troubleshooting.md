@@ -83,9 +83,9 @@ On Linux, when Masthead runs as the service, Settings has **Keep agents’ progr
 Masthead restarts**. With it on, browsers, servers and other programs an agent (a helper or the main
 assistant) left running are kept through a restart or update, for that agent: until it finishes, its chat is deleted, you press
 **Stop all**, or 6 hours pass without it being woken. The agents themselves still
-stop and are woken as usual. With it off (the default) a restart stops everything, as before. Either
-way, the next time an agent gets a message it is told in one short line whether its programs are
-still running or were stopped.
+stop and are woken as usual. With it off (the default) a restart stops everything, as before. A helper
+the restart cut off, and the main assistant when it is asked to carry on, are told in one short line
+whether the programs they had left running are still running or were stopped.
 
 ### A helper "Stopped because it ran out of memory"
 

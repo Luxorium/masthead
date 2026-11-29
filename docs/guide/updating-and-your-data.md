@@ -48,8 +48,8 @@ browser a helper signed in to a website with. On Linux, when Masthead runs as th
 later), you can keep those instead: in Settings, turn on **Keep agents’ programs running when
 Masthead restarts**. They are then kept for the agent that started them, until it finishes, its chat
 is deleted, you press **Stop all**, or 6 hours pass without it being woken. The agents themselves
-still stop during the restart; when one gets its next message it is told in one short line whether
-its programs are still running. The setting is off by default, and it is not shown on macOS, on
+still stop during the restart; one whose programs were kept is told so in one short line with its
+next message. The setting is off by default, and it is not shown on macOS, on
 Windows, or when you start Masthead yourself in a terminal: there a restart always stops them.
 
 New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
