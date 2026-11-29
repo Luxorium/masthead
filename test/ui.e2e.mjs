@@ -524,7 +524,7 @@ try {
     const loaded = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].some((i) => i.complete && i.naturalWidth > 0), sel);
     await page.locator('textarea').fill('[[image]] Reply with exactly the word pic');
     await page.locator('textarea').press('Enter');
-    await page.locator('.tool-images img').first().waitFor({ timeout: 30_000 });
+    await page.locator('.tool-images img').first().scrollIntoViewIfNeeded({ timeout: 30_000 });
     await page.waitForFunction(() => [...document.querySelectorAll('.tool-images img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10_000 }).catch(() => {});
     check('a picture from a tool shows as a thumbnail', await loaded('.tool-images img'));
     const thumb = page.locator('.tool-images .thumb').first();
@@ -534,6 +534,18 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.viewer').waitFor({ state: 'detached' });
     check('Escape closes the picture and focus returns to the thumbnail', await thumb.evaluate((el) => el === document.activeElement));
+    // The tool viewer returns focus to its thumbnail, so this transcript can be scrolled away from
+    // the newest message. Scroll to each sent message before checking its lazy-loaded thumbnails.
+    const sentPicturesLoaded = async (message, count) => {
+      await page.locator('.user .bubble', { hasText: message }).scrollIntoViewIfNeeded({ timeout: 10_000 });
+      return page.waitForFunction(({ message, count }) => {
+        const bubble = [...document.querySelectorAll('.user .bubble')].find((el) => el.textContent.includes(message));
+        const imgs = [...(bubble?.querySelectorAll('.thumbs img') ?? [])];
+        return imgs.length === count && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      }, { message, count }, { timeout: 10_000 }).then(() => true, () => false);
+    };
+    const pickedMessage = 'Reply with exactly the word seen';
+    const pastedAndDroppedMessage = 'Reply with exactly the word both';
     // Upload: a small PNG attached in an existing chat is uploaded at once and shown in the sent message.
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
     await page.locator('.composer input[type=file]').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: png });
@@ -542,15 +554,11 @@ try {
       return t && !t.classList.contains('busy');
     }, null, { timeout: 10_000 });
     check('an attached picture uploads before sending', (await page.locator('.composer .thumb.bad').count()) === 0);
-    await page.locator('textarea').fill('Reply with exactly the word seen');
+    await page.locator('textarea').fill(pickedMessage);
     await page.locator('textarea').press('Enter');
-    await page.locator('.user .bubble', { hasText: 'Reply with exactly the word seen' }).waitFor({ timeout: 10_000 });
-    await page.locator('.user .thumbs img').first().waitFor({ timeout: 10_000 }).catch(() => {});
-    await page.waitForFunction(() => [...document.querySelectorAll('.user .thumbs img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10_000 }).catch(() => {});
-    check('the sent picture shows in the message', await loaded('.user .thumbs img'));
+    check('the sent picture shows in the message', await sentPicturesLoaded(pickedMessage, 1));
     await page.screenshot({ path: `${shots}/5b-pictures-${scheme}.png` });
     // Paste: a clipboard paste of a PNG into the message box adds it like the picker does.
-    const before = await page.locator('.user .thumbs img').count();
     const putFile = (kind) =>
       page.evaluate(([b64, kind]) => {
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -600,18 +608,15 @@ try {
       return new Promise((done) => requestAnimationFrame(() => done(!ev.defaultPrevented && !document.querySelector('.composer.dragging'))));
     });
     check('dragging text over the box leaves it to the browser', textDrag);
-    await page.locator('textarea').fill('Reply with exactly the word both');
+    await page.locator('textarea').fill(pastedAndDroppedMessage);
     await page.locator('textarea').press('Enter');
-    await page.locator('.user .bubble', { hasText: 'Reply with exactly the word both' }).waitFor({ timeout: 10_000 });
-    await page.waitForFunction((k) => [...document.querySelectorAll('.user .thumbs img')].filter((i) => i.complete && i.naturalWidth > 0).length >= k + 2, before, { timeout: 10_000 }).catch(() => {});
-    check('the pasted and dropped pictures show in the sent message', (await page.locator('.user .thumbs img').count()) >= before + 2 && (await loaded('.user .thumbs img')));
+    check('the pasted and dropped pictures show in the sent message', await sentPicturesLoaded(pastedAndDroppedMessage, 2));
     check('the composer is empty again after sending', (await page.locator('.composer .thumb').count()) === 0);
     await page.waitForFunction(() => !document.querySelector('.working'), null, { timeout: 30_000 }).catch(() => {});
     // Reload: the sent pictures and the tool's picture come back from disk and still load.
     const toolBefore = await page.locator('.tool-images img').count();
-    const sentBefore = await page.locator('.user .thumbs img').count();
     await page.reload();
-    await page.locator('.user .thumbs img').first().waitFor({ timeout: 15_000 }).catch(() => {});
+    check('after a reload every sent picture is still there and loads', (await sentPicturesLoaded(pickedMessage, 1)) && (await sentPicturesLoaded(pastedAndDroppedMessage, 2)));
     const allLoaded = (sel) => page.waitForFunction((q) => {
       const imgs = [...document.querySelectorAll(q)];
       return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0);
@@ -621,7 +626,7 @@ try {
       const groups = page.locator('.tool-group summary, .tools summary, .tool summary');
       for (let i = 0; i < (await groups.count()); i++) await groups.nth(i).click().catch(() => {});
     }
-    check('after a reload every sent picture is still there and loads', (await page.locator('.user .thumbs img').count()) === sentBefore && (await allLoaded('.user .thumbs img')));
+    await page.locator('.tool-images img').first().scrollIntoViewIfNeeded({ timeout: 10_000 });
     check("after a reload the tool's picture is still there and loads", (await page.locator('.tool-images img').count()) === toolBefore && (await allLoaded('.tool-images img')));
     // A message bubble keeps its spaces; a thumbnail must still be exactly as tall as its picture.
     const snug = await page.evaluate(() => [...document.querySelectorAll('.thumbs .thumb')].every((b) => b.getBoundingClientRect().height - b.querySelector('img').getBoundingClientRect().height <= 2));
