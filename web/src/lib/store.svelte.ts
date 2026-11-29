@@ -16,7 +16,7 @@ import type {
 import type { ApprovalSummary, Capability, ClientMsgV2, ServerMsgV2 } from '../../../shared/protocol-v2.ts';
 import { deviceToken, forgetDevice, forgetDeviceToken, isRemoteDevice, saveDeviceToken, whoami, type DeviceRole } from './signin.ts';
 import { dropCandidate, idFromHash, keepCandidate, serverUp, storedKey, takeKey } from './signin.ts';
-import { limitKey, settingsPatch, worstLimit } from './state/pure.ts';
+import { limitKey, settingsPatch, usageKey, worstLimit } from './state/pure.ts';
 import { T } from './text.ts';
 
 /** What the composer holds for one conversation and agent: text and attached images. */
@@ -86,7 +86,7 @@ export class Store {
   });
   /** True between sending the first message of a new conversation and the server creating it. */
   creating = $state(false);
-  /** The latest notice per usage-limit type. */
+  /** The latest notice per program and usage-limit window (usageKey). */
   usage = $state<Record<string, RateLimitNotice>>({});
   /** Why the page cannot connect at all: no key in this browser, or the server keeps refusing it. */
   /**
@@ -459,7 +459,7 @@ export class Store {
     this.settings = state.settings;
     this.conversations = state.conversations;
     this.pending = state.pending ?? [];
-    this.usage = Object.fromEntries((state.usage ?? []).map((n) => [n.type ?? '', n]));
+    this.usage = Object.fromEntries((state.usage ?? []).map((n) => [usageKey(n), n]));
     this.creating = false;
     this.pendingRef = null;
     if (!this.newCwd) this.newCwd = state.settings.defaultCwd;
@@ -580,7 +580,7 @@ export class Store {
         return;
       case 'rate_limit':
         // The banner (rateLimit) is derived from usage, so it follows the worst window known.
-        if (m.notice) this.usage[m.notice.type ?? ''] = m.notice;
+        if (m.notice) this.usage[usageKey(m.notice)] = m.notice;
         return;
       case 'dirs':
         this.dirs = { path: m.path, parent: m.parent, entries: m.entries, error: m.error };

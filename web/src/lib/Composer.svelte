@@ -4,11 +4,11 @@
   import AnswerMarker from './transcript/AnswerMarker.svelte';
   import { profileById, tierClass } from './tiers.ts';
   import ProfileChip from './settings/ProfileChip.svelte';
-  import { usableProfiles } from './settings/logic.ts';
+  import { askPrograms, usableProfiles } from './settings/logic.ts';
   import { readBackends } from './settings/types.ts';
   import { MAX_PICK_BYTES, MAX_UPLOAD_BYTES, shrinkIfLarge, toBase64, uploadImage } from './images.ts';
   import { shortPath, store } from './store.svelte.ts';
-  import { T } from './text.ts';
+  import { askWords, T } from './text.ts';
   import { ui } from './ui.svelte.ts';
 
   const MAX_IMAGES = 8;
@@ -44,6 +44,8 @@
           : T.composer.reply(leadName),
   );
   const teams = $derived(store.settings ? usableProfiles(store.settings.profiles, readBackends(store.backends)) : []);
+  /** The programs the teams run on, for "As set in …" (the `inherit` way of asking). */
+  const askFrom = $derived(askPrograms(store.settings?.profiles ?? [], readBackends(store.backends)));
   /** The very first chat: say once what the folder means. */
   const firstChat = $derived(isNew && store.conversations.length === 0);
 
@@ -291,7 +293,7 @@
         <b>{modelLabel(store.lead?.model ?? first?.model ?? '')}</b> {T.effort[store.lead?.effort ?? (store.settings.autoEffort ? 'low' : (first?.effort ?? 'low'))]}
       {/if}
       <span class="sep">·</span>
-      {T.settings.askShort[store.settings.permissionMode]}
+      {askWords(store.settings.permissionMode, askFrom, true)}
     </span>
   {/if}
 </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -18,9 +18,10 @@ import { serviceUsage, tmpInfo } from './service/usage.js';
 import { statusSummary } from './service/common.js';
 import { Awake, awakeCommand } from './service/awake.js';
 import { lastStopNotice, takeLastStop } from './service/laststop.js';
-import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs } from './doctor.js';
+import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, teamsFromSettings } from './doctor.js';
 import { findClaude } from './backends/claude/env.js';
-import { CONFIG_DIR } from './paths.js';
+import { CONFIG_DIR, SETTINGS_FILE } from './paths.js';
+import { CodexBackend } from './backends/codex/index.js';
 
 // Masthead approves its own tools ahead of the permission callback on purpose; the SDK's notice about that is noise here.
 const emitWarning = process.emitWarning.bind(process);
@@ -171,6 +172,16 @@ async function doctorCommand(p: number): Promise<void> {
     isPrivate: (file) => isPrivate(file),
     ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo() } : {}),
     totalMemory: totalmem(),
+    // The teams as saved (read only: doctor never rewrites the settings) and the programs they use,
+    // detected the way the server does at start.
+    teams: () => {
+      try {
+        return teamsFromSettings(JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')));
+      } catch {
+        return teamsFromSettings(null);
+      }
+    },
+    detectProgram: async (id) => (id === 'codex' ? new CodexBackend().detect() : null),
     awakeTool: () => {
       const c = awakeCommand(process.platform, process.pid);
       return { cmd: c?.cmd ?? null, found: c ? onPath(c.cmd, process.env, process.platform, existsSync) : false };

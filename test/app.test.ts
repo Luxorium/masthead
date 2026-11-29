@@ -284,7 +284,8 @@ test('app: usage notices survive a restart (a new tab has them at once); reset w
   second.handle({ send: (m) => void got.push(m) }, { t: 'hello' });
   const state = got.at(-1);
   assert.ok(state?.t === 'state');
-  assert.deepEqual(state.state.usage, [{ status: 'allowed_warning', type: 'five_hour', utilization: 0.9, resetsAt: soon }], 'the window that already reset is gone');
+  // Written without a program (as 0.2.1 did), it is read as Claude Code's: a plain window name.
+  assert.deepEqual(state.state.usage, [{ status: 'allowed_warning', type: 'five_hour', utilization: 0.9, resetsAt: soon, backend: 'claude-code' }], 'the window that already reset is gone');
   second.shutdown();
   writeFileSync(usageFile, '{"version":1,"notices":"x"}');
   assert.deepEqual(loadUsage(usageFile), []);
