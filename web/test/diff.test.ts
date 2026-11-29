@@ -43,9 +43,19 @@ describe('parseUnified', () => {
   it('reads hunks as Codex sends them, a first hunk at the top without a gap line', () => {
     expect(flat(parseUnified('@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n'))).toEqual([' one', '-two', '+TWO', ' three']);
   });
-  it('marks later hunks with the line they start at, and skips headers and "No newline" notes', () => {
+  it('marks later hunks with the line they start at, and skips headers', () => {
     const text = '--- a/x\n+++ b/x\n@@ -10,2 +12,2 @@\n a\n-b\n+c\n\\ No newline at end of file\n@@ -40 +42 @@\n-d\n+e';
     expect(flat(parseUnified(text))).toEqual(['@12', ' a', '-b', '+c', '@42', '-d', '+e']);
+  });
+  it('keeps CRLF and explicit missing line breaks on the appropriate side', () => {
+    expect(parseUnified('@@ -1 +1 @@\n-before\r\n+after\n\\ No newline at end of file\n')).toEqual([
+      { kind: 'del', text: 'before', ending: 'crlf' },
+      { kind: 'add', text: 'after', ending: 'none' },
+    ]);
+    expect(parseUnified('@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n')).toEqual([
+      { kind: 'del', text: 'before', ending: 'none' },
+      { kind: 'add', text: 'after' },
+    ]);
   });
   it('keeps a blank context line that lost its leading space, and an odd hunk header as a plain gap', () => {
     expect(flat(parseUnified('@@ -1,3 +1,3 @@\n a\n\n-b\n@@ odd @@\n+c'))).toEqual([' a', ' ', '-b', '@?', '+c']);
@@ -68,6 +78,15 @@ describe('fileChanges: Claude Code', () => {
     const [f] = fileChanges('Edit', { file_path: '/w/a.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nB2\nc', replace_all: true })!;
     expect(f).toMatchObject({ path: '/w/a.ts', action: 'edit', added: 2, removed: 1, binary: false, hidden: 0, everyMatch: true });
     expect(flat(f!.lines)).toEqual([' a', '-b', '+B', '+B2', ' c']);
+  });
+  it('keeps line terminators when text changes in the same Edit', () => {
+    const [f] = fileChanges('Edit', { file_path: '/w/a', old_string: 'same\r\nbefore\n', new_string: 'same\nafter' })!;
+    expect(f!.lines).toEqual([
+      { kind: 'del', text: 'same', ending: 'crlf' },
+      { kind: 'del', text: 'before' },
+      { kind: 'add', text: 'same' },
+      { kind: 'add', text: 'after', ending: 'none' },
+    ]);
   });
   it('draws a Write as all added lines', () => {
     const [f] = fileChanges('Write', { file_path: '/w/new.md', content: '# Title\n\nText\n' })!;

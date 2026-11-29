@@ -842,8 +842,7 @@ export class App implements ConversationHost {
     if (msg.decision === 'deny') {
       p.resolve({ decision: 'deny', message: (typeof msg.message === 'string' && msg.message.trim()) || 'The person declined this.' });
     } else if (p.request.kind === 'question') {
-      const answers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(msg.answers ?? {})) if (typeof v === 'string') answers[k] = v;
+      const answers = Object.fromEntries(Object.entries(msg.answers ?? {}).filter(([, answer]) => typeof answer === 'string'));
       p.resolve({ decision: 'allow', answers });
     } else if (msg.decision === 'always' && p.request.canAlways) {
       p.resolve({ decision: 'always' });

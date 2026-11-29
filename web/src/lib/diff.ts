@@ -18,8 +18,9 @@ import { hasHidden } from './visible.ts';
 /**
  * One drawn line. `cut` is [characters left out before the text, characters left out after it] when the
  * line was too long; `ws` marks one of a −/+ pair that differs only in spaces or tabs.
+ * `ending` marks a CRLF or missing line break.
  */
-export type DiffText = { kind: 'add' | 'del' | 'same'; text: string; cut?: [number, number]; ws?: true };
+export type DiffText = { kind: 'add' | 'del' | 'same'; text: string; cut?: [number, number]; ws?: true; ending?: 'crlf' | 'none' };
 /** A drawn line, or a gap: a jump between parts of a file; `at` is the line it resumes at. */
 export type DiffLine = DiffText | { kind: 'gap'; at: number | null };
 
@@ -65,9 +66,9 @@ const MAX_CELLS = 1_000_000;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-const same = (text: string): DiffLine => ({ kind: 'same', text });
-const add = (text: string): DiffLine => ({ kind: 'add', text });
-const del = (text: string): DiffLine => ({ kind: 'del', text });
+const same = (text: string): DiffText => ({ kind: 'same', text });
+const add = (text: string): DiffText => ({ kind: 'add', text });
+const del = (text: string): DiffText => ({ kind: 'del', text });
 
 /** Lines of a text: \n or \r\n, and a final newline does not make an extra empty line. */
 export function splitLines(s: string): string[] {
@@ -94,7 +95,7 @@ export function looksBinary(s: string): boolean {
  * Line diff of two texts' lines: the common start and end are kept as they are, the middle is a longest
  * common subsequence (removed lines before added ones), or when too big "all removed, then all added".
  */
-export function lineDiff(a: string[], b: string[]): DiffLine[] {
+export function lineDiff(a: string[], b: string[]): DiffText[] {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -103,14 +104,14 @@ export function lineDiff(a: string[], b: string[]): DiffLine[] {
     endA--;
     endB--;
   }
-  const out: DiffLine[] = [];
+  const out: DiffText[] = [];
   for (let i = 0; i < start; i++) out.push(same(a[i]!));
   middle(a.slice(start, endA), b.slice(start, endB), out);
   for (let i = endA; i < a.length; i++) out.push(same(a[i]!));
   return out;
 }
 
-function middle(a: string[], b: string[], out: DiffLine[]): void {
+function middle(a: string[], b: string[], out: DiffText[]): void {
   const n = a.length;
   const m = b.length;
   if (n === 0 || m === 0 || (n + 1) * (m + 1) > MAX_CELLS) {
@@ -147,13 +148,17 @@ function middle(a: string[], b: string[], out: DiffLine[]): void {
 }
 
 /**
- * Unified-diff hunks as lines. Headers before the first hunk (---, +++, diff, index) are skipped, and so
- * is "\ No newline at end of file". A first hunk that starts at the top gets no gap line.
+ * Unified-diff hunks as lines. Headers before the first hunk (---, +++, diff, index) are skipped.
+ * A first hunk that starts at the top gets no gap line. The EOF marker belongs to the preceding line.
  */
 export function parseUnified(text: string): DiffLine[] {
   const out: DiffLine[] = [];
+  const rows = text.split('\n');
+  if (rows.at(-1) === '') rows.pop();
   let inHunk = false;
-  for (const line of splitLines(text)) {
+  for (const raw of rows) {
+    const crlf = raw.endsWith('\r');
+    const line = crlf ? raw.slice(0, -1) : raw;
     if (line.startsWith('@@')) {
       inHunk = true;
       const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
@@ -162,11 +167,18 @@ export function parseUnified(text: string): DiffLine[] {
     }
     if (!inHunk && /^(---|\+\+\+|diff |index )/.test(line)) continue;
     const c = line[0];
-    if (c === '+') out.push(add(line.slice(1)));
-    else if (c === '-') out.push(del(line.slice(1)));
-    else if (c === ' ') out.push(same(line.slice(1)));
-    else if (c === '\\') continue;
-    else out.push(same(line));
+    if (c === '\\') {
+      const previous = out.at(-1);
+      if (line === '\\ No newline at end of file' && previous && previous.kind !== 'gap') {
+        // A CR before the patch's own line break is literal text on a line without a terminator.
+        if (previous.ending === 'crlf') previous.text += '\r';
+        previous.ending = 'none';
+      }
+      continue;
+    }
+    const row = c === '+' ? add(line.slice(1)) : c === '-' ? del(line.slice(1)) : same(c === ' ' ? line.slice(1) : line);
+    if (crlf) row.ending = 'crlf';
+    out.push(row);
   }
   const first = out[0];
   if (first?.kind === 'gap' && first.at !== null && first.at <= 1) out.shift();
@@ -265,6 +277,19 @@ export function onlyChange(before: string, after: string): OnlyChange {
   return 'endings';
 }
 
+/** Compare the original line terminators when an edit affects content and line endings. */
+function editLines(before: string, after: string, left: string[], right: string[]): DiffText[] {
+  const missingBreak = before !== '' && after !== '' && before.endsWith('\n') !== after.endsWith('\n');
+  if (!missingBreak && !before.includes('\r\n') && !after.includes('\r\n')) return lineDiff(left, right);
+
+  const withEndings = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return lineDiff(withEndings(before), withEndings(after)).map((line) => {
+    if (line.text.endsWith('\r\n')) return { ...line, text: line.text.slice(0, -2), ending: 'crlf' };
+    if (line.text.endsWith('\n')) return { ...line, text: line.text.slice(0, -1) };
+    return missingBreak ? { ...line, ending: 'none' } : line;
+  });
+}
+
 /** A whole text as added (or removed) lines. */
 function whole(path: string, action: FileAction, text: string, as: 'add' | 'del', extra: Partial<FileDiff> = {}): FileDiff {
   if (looksBinary(text)) return finish(path, action, [], true, extra);
@@ -306,9 +331,13 @@ export function fileChanges(tool: string, input: unknown): FileDiff[] | null {
       if (path === undefined || (before === undefined && after === undefined)) return null;
       const extra: Partial<FileDiff> = i.replace_all === true ? { everyMatch: true } : {};
       if (looksBinary(before ?? '') || looksBinary(after ?? '')) return [finish(path, 'edit', [], true, extra)];
-      const lines = lineDiff(splitLines(before ?? ''), splitLines(after ?? ''));
-      if (lines.every((l) => l.kind === 'same')) extra.only = onlyChange(before ?? '', after ?? '');
-      return [finish(path, 'edit', lines, false, extra)];
+      const left = splitLines(before ?? '');
+      const right = splitLines(after ?? '');
+      if (left.length === right.length && left.every((line, index) => line === right[index])) {
+        extra.only = onlyChange(before ?? '', after ?? '');
+        return [finish(path, 'edit', left.map(same), false, extra)];
+      }
+      return [finish(path, 'edit', editLines(before ?? '', after ?? '', left, right), false, extra)];
     }
     case 'Write': {
       const path = str(i.file_path);

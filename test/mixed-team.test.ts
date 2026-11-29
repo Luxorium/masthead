@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { App, loadUsage, type Client } from '../server/app/app.ts';
 import { FakeBackend } from '../server/backends/fake/index.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
 import type { BackendInfo, ToolDef } from '../server/backends/types.ts';
 import { defaultSettings, loadSettings, sanitizeSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
-import type { AgentInfo, Item, ServerMsg, Settings, TeamProfile, TierSpec } from '../shared/protocol.ts';
+import type { AgentInfo, CompactRun, Item, ServerMsg, Settings, TeamProfile, TierSpec } from '../shared/protocol.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'v0.2.1');
 
@@ -208,6 +208,67 @@ test('mixed team: Codex signed out later: the person is told what to do; agents 
   while (!notices().length && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(notices(), [full]);
   app.shutdown();
+});
+
+/** A mix chat whose Codex helper has finished `task`; then Codex signs out and the person messages the helper. */
+async function helperAfterSignOut(t: TestContext, task: string) {
+  const full = 'Codex is not signed in. Run `codex login`.';
+  const s = await setup();
+  t.after(() => s.app.shutdown());
+  s.app.handle(s.client, { t: 'send', convId: null, profile: 'mix', text: 'Reply with exactly the word HI' });
+  await s.until('the lead answers', () =>
+    s.agents().some((a) => a.parentId === null && a.status === 'idle' && s.items(a.id).some((i) => i.kind === 'text')),
+  );
+  const convId = s.convIds()[0]!;
+  // Call the lead's tool directly so only the helper interprets the fake's [[memory]] instruction.
+  const tools = s.f.claude.sessions.at(-1)!.spec.tools;
+  await toolOf(tools, 'spawn_agent')!.run({ title: 'leaf', task });
+  await s.until('the helper finishes', () => s.agents().some((a) => a.parentId !== null && a.status === 'done') && s.agents().find((a) => a.parentId === null)?.status === 'idle');
+  const helper = s.agents().find((a) => a.parentId !== null)!;
+  (s.f.codex as unknown as { detected: Partial<BackendInfo> }).detected = { available: false, signedIn: false, error: full };
+  await s.registry.detectAll();
+  s.app.handle(s.client, { t: 'send', convId, agentId: helper.id, text: 'Reply with exactly the word AGAIN' });
+  await s.until('its start fails', () => s.items(helper.id).some((i) => i.kind === 'notice' && i.level === 'error'));
+  // The lead's own read_archive tool, as the lead's program would call it.
+  const readArchive = (input: Record<string, unknown>) => toolOf(s.f.claude.sessions.at(-1)!.spec.tools, 'read_archive')!.run(input);
+  return { s, full, brief: 'Codex is not available on this computer.', convId, helper, readArchive };
+}
+
+test('mixed team: read_archive of a helper whose start failed gives agents the short reason; the person\'s notice keeps the step', async (t) => {
+  const { s, full, brief, helper, readArchive } = await helperAfterSignOut(t, 'Reply with exactly the word fruit');
+  assert.ok(s.items(helper.id).some((i) => i.kind === 'notice' && i.text === full), 'the person\'s notice is unchanged');
+  const text = await readArchive({ name: helper.name });
+  assert.ok(text.includes(`(${brief})`), text);
+  assert.doesNotMatch(text, /codex login/);
+  assert.match(await readArchive({ name: helper.name, search: 'Run' }), /No lines/);
+});
+
+test('mixed team: a helper\'s compaction that cannot start: the read_archive index says the short reason, the Team panel\'s history the full one', async (t) => {
+  const { s, full, brief, convId, helper, readArchive } = await helperAfterSignOut(t, '[[memory 250k]] Reply with exactly the word fruit');
+  const history = () => (s.got.filter((m) => m.t === 'compact').at(-1) as { history?: CompactRun[] } | undefined)?.history ?? [];
+  await s.until('the failed compaction is in the history', () => history().some((r) => r.failed.length > 0));
+  assert.deepEqual(history().at(-1)!.failed, [{ name: helper.name, why: full, brief }], 'the page gets the full reason (and ignores brief)');
+  const index = await readArchive({});
+  assert.ok(index.includes(`not compacted: ${helper.name} (${brief})`), index);
+  assert.doesNotMatch(index, /codex login/);
+  const settings = s.app.settings();
+  s.app.shutdown();
+  const store = new Store(join(s.dir, 'c'));
+  const saved = store.loadAll().find((conversation) => conversation.meta.id === convId);
+  assert.deepEqual(saved?.meta.compactHistory?.at(-1)?.failed, [{ name: helper.name, why: full, brief }]);
+  const app = new App({ store, settings, settingsFile: join(s.dir, 's.json'), registry: s.registry });
+  t.after(() => app.shutdown());
+  const before = s.f.claude.sessions.length;
+  app.connect(s.client);
+  app.handle(s.client, { t: 'send', convId, text: 'Reply with exactly the word RELOADED' });
+  await s.until('the lead reopens', () => s.f.claude.sessions.length > before);
+  const restoredArchive = toolOf(s.f.claude.sessions.at(-1)!.spec.tools, 'read_archive')!;
+  const restoredIndex = await restoredArchive.run({});
+  assert.ok(restoredIndex.includes(`not compacted: ${helper.name} (${brief})`), restoredIndex);
+  assert.doesNotMatch(restoredIndex, /codex login/);
+  const restoredChat = await restoredArchive.run({ name: helper.name });
+  assert.ok(restoredChat.includes(brief), restoredChat);
+  assert.doesNotMatch(restoredChat, /codex login/);
 });
 
 test('mixed team: agents keep their program when a level moves; new chats use the new one', async () => {

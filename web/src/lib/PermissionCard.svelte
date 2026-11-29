@@ -128,7 +128,7 @@
   }
 
   function submitAnswers() {
-    const answers: Record<string, string> = {};
+    const answers = new Map<string, string>();
     (request.questions ?? []).forEach((q, qi) => {
       const parts = [...(picked[qi] ?? [])];
       const free = (other[qi] ?? '').trim();
@@ -136,10 +136,11 @@
       const answer = parts.join(', ');
       // Claude Code's AskUserQuestion takes answers keyed by question text (sdk-tools.d.ts), so two
       // questions with the same text share one entry: both answers are kept, in order, separated by " | ".
-      answers[q.question] = q.question in answers ? `${answers[q.question]} | ${answer}` : answer;
+      const previous = answers.get(q.question);
+      answers.set(q.question, previous === undefined ? answer : `${previous} | ${answer}`);
     });
     refocus();
-    store.answer(request.id, 'allow', answers);
+    store.answer(request.id, 'allow', Object.fromEntries(answers));
   }
 </script>
 

@@ -303,7 +303,8 @@ export type Item =
       text: string;
       status?: AgentStatus;
     })
-  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string });
+  /** brief (0.3.0): what agents read instead of `text` (read_archive), when `text` carries the person's steps. */
+  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string; brief?: string });
 
 /** An item before the transcript gives it an id and a time. */
 export type NewItem = Item extends infer T ? (T extends Item ? Omit<T, 'id' | 'ts'> & { id?: string } : never) : never;
@@ -373,7 +374,7 @@ export interface CompactState {
   /** Names of agents still to compact their memory. */
   pending: string[];
   /** Agents whose compaction failed or was skipped, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
   startedAt: number;
   /** What set it off (0.3.0; missing in older files). */
   trigger?: CompactTrigger;
@@ -398,7 +399,14 @@ export interface CompactRun {
   archived: string[];
   compacted: string[];
   /** Agents that could not be compacted, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
+}
+
+/** An agent not compacted: `why` for the person (the Team panel); `brief` (0.3.0), when set, for agents (read_archive). */
+export interface CompactFailure {
+  name: string;
+  why: string;
+  brief?: string;
 }
 
 export interface QuestionOption {

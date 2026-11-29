@@ -11,6 +11,7 @@ import {
   effortRank,
   type AgentInfo,
   type BlobRef,
+  type CompactFailure,
   type CompactKeep,
   type CompactState,
   type CompactTrigger,
@@ -915,7 +916,7 @@ export class Conversation implements AgentHost, TeamActions {
       case 'pauseRuntime': // held messages are kept here (`held`) until the pause ends
         return;
       case 'notice':
-        agent.addItem({ kind: 'notice', level: f.level ?? 'info', text: f.text });
+        agent.addItem({ kind: 'notice', level: f.level ?? 'info', text: f.text, ...(f.brief ? { brief: f.brief } : {}) });
         return;
       case 'end':
         this.toldWaiting.delete(agent.id);
@@ -1356,7 +1357,7 @@ export class Conversation implements AgentHost, TeamActions {
       const active = () => (this.meta.compact?.phase === 'compacting' ? this.meta.compact : null);
       const leadName = this.lead.name;
       const inFlight = new Set<string>();
-      const finish = (name: string, failed: { name: string; why: string } | undefined) => {
+      const finish = (name: string, failed: CompactFailure | undefined) => {
         const now = active();
         if (!now) return; // cancelled meanwhile
         this.setCompact({ ...now, pending: now.pending.filter((n) => n !== name), failed: failed ? [...now.failed, failed] : now.failed });
@@ -1389,23 +1390,26 @@ export class Conversation implements AgentHost, TeamActions {
   }
 
   /** One agent's compaction: undefined when done (or nothing to do), else why not. */
-  private async compactOne(name: string): Promise<{ name: string; why: string } | undefined> {
+  private async compactOne(name: string): Promise<CompactFailure | undefined> {
     const a = this.find(name);
     if (!a || this.archivedAgent(a)) return undefined;
     if (a.status === 'running' || a.status === 'queued' || (a.busy && !this.isLead(a))) return { name, why: 'still working' };
-    const r = await this.compactAgent(a);
-    return r.ok ? undefined : { name, why: r.error ?? 'compaction failed' };
+    return this.compactAgent(a);
   }
 
   /** Compactions running or waiting in this conversation: TIDY_PARALLEL at once, team tidies and helpers' own together. */
   private readonly compactions = new Limiter(TIDY_PARALLEL);
 
   /** Runs one agent's compaction in turn with the others; a helper hears afterwards who it is and what it owes. */
-  private compactAgent(a: Agent): Promise<{ ok: boolean; error?: string }> {
-    const compact = (a as { compact?: (o?: { note?: string }) => Promise<{ ok: boolean; error?: string }> }).compact;
-    if (!compact) return Promise.resolve({ ok: false, error: 'this agent program cannot compact its memory' });
+  private async compactAgent(a: Agent): Promise<CompactFailure | undefined> {
     const note = this.isLead(a) ? undefined : this.compactNote(a);
-    return this.compactions.run(() => compact.call(a, note ? { note } : undefined)).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) }));
+    try {
+      const result = await this.compactions.run(() => a.compact(note ? { note } : undefined));
+      if (result.ok) return undefined;
+      return { name: a.name, why: result.error ?? 'compaction failed', ...(result.brief ? { brief: result.brief } : {}) };
+    } catch (e) {
+      return { name: a.name, why: String((e as Error)?.message ?? e) };
+    }
   }
 
   /** Put before a compacted helper's next message, once: the summary may have dropped who it works for. */
@@ -1455,11 +1459,11 @@ export class Conversation implements AgentHost, TeamActions {
     if (!memory.full) return;
     const started = this.now();
     const reason = `${a.name}'s memory is ${memory.words}`;
-    void this.compactAgent(a).then((r) => {
-      if (r.ok) this.helperFailed.delete(a.id);
-      else this.helperFailed.set(a.id, this.now());
+    void this.compactAgent(a).then((failure) => {
+      if (failure) this.helperFailed.set(a.id, this.now());
+      else this.helperFailed.delete(a.id);
       if (this.closed) return;
-      this.addRun({ at: started, ms: Math.max(0, this.now() - started), trigger: 'helper-memory', reason, outcome: 'done', archived: [], compacted: r.ok ? [a.name] : [], failed: r.ok ? [] : [{ name: a.name, why: r.error ?? 'compaction failed' }] });
+      this.addRun({ at: started, ms: Math.max(0, this.now() - started), trigger: 'helper-memory', reason, outcome: 'done', archived: [], compacted: failure ? [] : [a.name], failed: failure ? [failure] : [] });
     });
   }
 
@@ -1552,7 +1556,7 @@ export class Conversation implements AgentHost, TeamActions {
       else if (i.kind === 'text') out.push(`${a.name}: ${i.text}`);
       else if (i.kind === 'inbound') out.push(`[${i.via} from ${i.from}] ${i.text}`);
       else if (i.kind === 'tool') out.push(`[tool ${i.name}] ${JSON.stringify(i.input).slice(0, 200)}${i.result ? ` -> ${i.result.slice(0, 300)}` : ''}`);
-      else if (i.kind === 'notice') out.push(`(${i.text})`);
+      else if (i.kind === 'notice') out.push(`(${i.brief ?? i.text})`);
     }
     return out.flatMap((l) => l.split('\n'));
   }

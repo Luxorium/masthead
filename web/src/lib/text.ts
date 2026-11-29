@@ -645,6 +645,7 @@ export const T = {
       removesBreak: 'Removes the line break at the end.',
       nothing: 'No change.',
     },
+    lineEnding: { crlf: 'CRLF', none: 'No line break' },
     spaces: 'Some lines differ only in spaces or tabs. In those lines · is a space and → is a tab.',
     /** A failed or denied change on its closed line: what it would have done (several files). */
     changeFiles: (n: number) => `Change ${n} files`,

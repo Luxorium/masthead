@@ -126,6 +126,19 @@ test('ask: the card opens, the lead is idle meanwhile, and a click goes to the l
   app.shutdown();
 });
 
+test('ask: question text can match a property on Object.prototype', async (t) => {
+  const { app, local, pending, items, start } = setup();
+  t.after(() => app.shutdown());
+  const conv = await start('Reply with exactly the word HI');
+  const options = [{ label: 'Teal' }, { label: 'Red' }];
+  conv.ask(conv.lead, [{ question: 'constructor', options }, { question: '__proto__', options }]);
+  const card = pending()[0]!;
+  app.handle(local, { t: 'permission', requestId: card.id, decision: 'allow', answers: { constructor: 'Teal', ['__proto__']: 'Red' } });
+  const answer = items(conv.meta.id, conv.lead.id).at(-1);
+  assert.equal(answer?.kind, 'user');
+  assert.equal(answer.text, 'constructor → Teal\n__proto__ → Red');
+});
+
 test('ask: several questions with multi-select and typed text', async () => {
   const { app, pending, items, start } = setup();
   const conv = await start('[[ask-several]]');
