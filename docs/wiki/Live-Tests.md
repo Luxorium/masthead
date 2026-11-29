@@ -37,10 +37,11 @@ Each live run's work folder is removed when everything passed and kept, with its
 6. **Settings change, then a resume whose session file is gone** (the file is deleted on purpose): one fresh session, the message answered.
 7. **Automatic effort switched back** restarts the process on the same session, with no second fresh start.
 8. **`/compact`** ([Compact team](Compact-Team.md)): the lead chooses which finished helpers to keep with `compact_team`; the rest are archived and every kept agent compacts, the lead last, right after the turn that called `compact_team`. Checks: helpers archived, the lead never archived, the summary notice says the lead's memory was compacted ("compacted the memory of 1 that stays", no "Not compacted: alpha"), then a further turn: `send_message` to an archived helper is refused and `read_archive` lists it. Passed on 2026-11-27 (26 checks, about 90 s).
+10. **The lead asks with `ask_person`** (0.3.0; the file numbers it 10 and has no step 9): the lead is asked to use the tool for "Which fruit?" with Apple and Banana, then end its turn and reply `FRUIT=` with the answer. The stand-in client does not answer `ask_person` cards itself (it allows every other request). Checks: the card has the question and both options; the lead is idle, not working, while the card is open; after the answer is sent with `{t:'permission'}`, the person's stored message carries the choice in `answers`, the lead replies with it, and Claude Code's own `AskUserQuestion` was never used. Not run for this page.
 
 Finally it checks that usage (context and output) was recorded for every agent that ran a turn, logs each agent's usage and cost, and prints `finished all passed` (or `WITH FAILURES`) with the work folder. Exit code 1 on any failure or time-out.
 
-**Cost and time:** real Claude usage at Haiku prices for every agent in all eight scenarios. Not run for this page, so no current timing is given.
+**Cost and time:** real Claude usage at Haiku prices for every agent in all nine scenarios. Not run for this page, so no current timing is given.
 
 ## Codex: `test/codex.live.ts`
 
@@ -56,6 +57,7 @@ Finally it checks that usage (context and output) was recorded for every agent t
 2. `App` in a temp folder `masthead-codex-team-…`; `backendsDetected()` adds the team; a settings update sets **every tier of the `codex` profile to `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`) at low effort**, with automatic effort off.
 3. Sends a new conversation with `profile: 'codex'` asking the lead to spawn "leaf" (reply PINEAPPLE) and pass its report on; waits up to 240 s.
 4. Checks: the leaf ran on the second Codex tier (`codex:1`) and finished; its report reached the lead; the lead passed it on.
+5. (0.3.0) In the same conversation the lead is asked to use `ask_person` (a dynamic tool on Codex) for "Which fruit?" with Apple and Banana and end its turn; waits up to 180 s for the card and an idle lead. Checks: the card has the question and two options; the lead is idle and nothing is working while it is open; after the answer, the lead's reply has `FRUIT=` and the choice (another 180 s at most). Not run for this page.
 
 Afterwards it shuts the app down, disposes the registry and deletes every thread it created with `codex delete --force`. Exit 1 on failure.
 

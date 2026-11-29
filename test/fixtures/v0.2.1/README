@@ -1,0 +1,4 @@
+A conversation as Masthead 0.2.1-beta.1 saved it (format 2), made by that version's own code
+(`git archive v0.2.1-beta.1`) on the fake backend: a first message, a helper's report, the program's
+own question card answered, and an approved shell command. The folder path was replaced with
+/home/person/project. Loaded by test/ask.test.ts ("a real 0.2.1 conversation loads").

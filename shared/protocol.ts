@@ -253,7 +253,14 @@ interface ItemBase {
 
 /** One entry in an agent's transcript as the app shows it. */
 export type Item =
-  | (ItemBase & { kind: 'user'; text: string; /** 0.1.x: a count; 0.2.0: the stored images. */ images?: number | BlobRef[] })
+  | (ItemBase & {
+      kind: 'user';
+      text: string;
+      /** 0.1.x: a count; 0.2.0: the stored images. */
+      images?: number | BlobRef[];
+      /** 0.3.0: the person answered the lead's ask_person card; `text` says the same in words. */
+      answers?: QuestionAnswer[];
+    })
   | (ItemBase & { kind: 'text'; text: string })
   | (ItemBase & { kind: 'thinking'; text: string })
   | (ItemBase & {
@@ -354,6 +361,26 @@ export interface Question {
   header?: string;
   options: QuestionOption[];
   multiSelect?: boolean;
+}
+
+/** One answer to a question the lead asked with ask_person, as stored on the person's message. */
+export interface QuestionAnswer {
+  question: string;
+  answer: string;
+}
+
+/** Masthead's own question tool (server/core/tools.ts), as Claude Code (MCP) and Codex (dynamic tool) name it. */
+export const ASK_TOOL = 'ask_person';
+export function isAskTool(name: string): boolean {
+  return name === ASK_TOOL || name === `mcp__masthead__${ASK_TOOL}`;
+}
+
+/** A question the lead asked with ask_person that is still open (saved with the conversation). */
+export interface OpenAsk {
+  id: string;
+  agentId: string;
+  questions: Question[];
+  ts: number;
 }
 
 export interface PermissionRequest {

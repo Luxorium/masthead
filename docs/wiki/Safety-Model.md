@@ -40,7 +40,7 @@ Full table: [State machine](State-Machine.md).
 
 Each backend is told to hide its own team features, so work cannot start outside Masthead's tiers, limits and team map.
 
-**Claude Code** (`server/backends/claude/session.ts`). Every session gets `disallowedTools: DISALLOWED`, plus `AskUserQuestion` for every agent except the lead (`SessionSpec.canAskPerson` is false for every non-lead):
+**Claude Code** (`server/backends/claude/session.ts`). Every session gets `disallowedTools: DISALLOWED`, the same list for every agent:
 
 | Tools | Why they are off |
 |---|---|
@@ -48,15 +48,15 @@ Each backend is told to hide its own team features, so work cannot start outside
 | `SendMessage`, `ListAgents` | Its own agent messaging; Masthead's `send_message` and `list_agents` go through `Conversation`. |
 | `EnterPlanMode`, `ExitPlanMode`, `EnterWorktree`, `ExitWorktree`, `ScheduleWakeup` | Built-in tools "that would bypass Masthead's own team, or that it has no screen for" (comment on `DISALLOWED`). |
 | `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`, `PushNotification` | "Ways to start work later or elsewhere, outside the team: scheduling, remote runs, other projects, phone pushes." |
-| `AskUserQuestion` (all but the lead) | Only the lead talks to the person. A sub-agent asks its parent with `send_message`. |
+| `AskUserQuestion` (everyone, since 0.3.0) | The lead asks the person with Masthead's own `ask_person` team tool, the same on every backend; it does not block the turn and survives a restart (comment on `DISALLOWED`). Only the lead has that tool; a sub-agent asks its parent with `send_message`. |
 
-**Codex** (`server/backends/codex/`). Codex's sub-agent tools (`collaboration.*`, `spawn_agent`, `wait_agent`, …) are removed through its model catalogue (`multi_agent_version` set to null, `server/backends/codex/cli.ts`), and the features `multi_agent`, `multi_agent_v2`, `goals` and `image_generation` are switched off per thread (`config()`). Detection checks the rendered prompt for such tools; if any remain, Codex is marked unusable: "Codex's own sub-agent tools could not be switched off (…), so a Codex team could break the team rules." As a last fallback, a native sub-agent Codex starts anyway is stopped and the agent told to use `spawn_agent` and `send_message`. A non-lead's `request_user_input` is answered empty without reaching the person.
+**Codex** (`server/backends/codex/`). Codex's sub-agent tools (`collaboration.*`, `spawn_agent`, `wait_agent`, …) are removed through its model catalogue (`multi_agent_version` set to null, `server/backends/codex/cli.ts`), and the features `multi_agent`, `multi_agent_v2`, `goals` and `image_generation` are switched off per thread (`config()`). Detection checks the rendered prompt for such tools; if any remain, Codex is marked unusable: "Codex's own sub-agent tools could not be switched off (…), so a Codex team could break the team rules." As a last fallback, a native sub-agent Codex starts anyway is stopped and the agent told to use `spawn_agent` and `send_message`. A non-lead's `request_user_input` is answered empty without reaching the person (in Masthead's threads Codex does not call it at all; see [Codex backend](Source-Backend-Codex.md#approvals-and-questions)).
 
 Skills: Masthead does not filter the person's skills. A skill that tells an agent to use one of the tools above finds it switched off.
 
 ## 4. Team tools run inside the server
 
-The team tools (`send_message`, `list_agents`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`) are defined once by `teamToolDefs()` as backend-neutral `ToolDef`s; Claude Code gets them as an in-process MCP server named `masthead`, Codex as dynamic tools. Each tool calls a `TeamActions` method that `Conversation` implements, so **every start, message, stop and effort change goes through `Conversation`**, which applies the rules on this page.
+The team tools (`send_message`, `list_agents`, `read_archive`, `compact_team`, `ask_person`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`) are defined once by `teamToolDefs()` as backend-neutral `ToolDef`s; Claude Code gets them as an in-process MCP server named `masthead`, Codex as dynamic tools. Each tool calls a `TeamActions` method that `Conversation` implements, so **every start, message, stop and effort change goes through `Conversation`**, which applies the rules on this page.
 
 - The Claude backend allows these calls without asking the person (`canUseTool()` returns allow for `mcp__masthead__…`; `allowedTools` lists `mcp__masthead`). They can only act on the team, under the checks here.
 - Tool arguments are described with JSON Schema (lengths in section 9); each `run()` reads only strings and known effort levels.
@@ -69,8 +69,8 @@ The backends differ in what they can ask (`BackendCaps` in `server/backends/type
 
 | Backend | `permissions` | "Always allow" | Questions to the person | Notes |
 |---|---|---|---|---|
-| Claude Code | `callback` | yes, when Claude Code offers rules | yes (lead only) | Every tool call Claude Code wants approved reaches Masthead through `canUseTool`. |
-| Codex | `callback` | yes | yes (lead only) | Command, file-change and permission requests reach Masthead (`approvalsReviewer: 'user'`). |
+| Claude Code | `callback` | yes, when Claude Code offers rules | lead only, through `ask_person` (`AskUserQuestion` is off) | Every tool call Claude Code wants approved reaches Masthead through `canUseTool`. |
+| Codex | `callback` | yes | lead only, through `ask_person` (`request_user_input` is handled but not called in Masthead's threads) | Command, file-change and permission requests reach Masthead (`approvalsReviewer: 'user'`). |
 | Fake (tests only) | `callback` | yes | yes | Selected only with `MASTHEAD_BACKEND=fake` and `MASTHEAD_ALLOW_FAKE=1`; the page can never choose it. |
 
 The "Permissions" setting (`settings.permissionMode`) is passed in `SessionSpec.permissionMode`, and each backend maps it:
@@ -85,7 +85,7 @@ The "Permissions" setting (`settings.permissionMode`) is passed in `SessionSpec.
 
 With `bypassPermissions`, **every agent can run any command and change any file the person can, with no approval.** The modes belong to the backends; Masthead passes the choice on. The mode is read when a session opens.
 
-An approval that is never answered waits for ever: `App.askPermission()` has no timeout. It ends when the person answers, the backend aborts the request (`signal`), the agent is stopped (`cancelPermissions()`: "The agent was stopped."), or Masthead shuts down ("Masthead is shutting down."). While it is open the run-time clock is stopped (section 9) and the agent shows the wait reason `approval`.
+An approval that is never answered waits for ever: `App.askPermission()` has no timeout. It ends when the person answers, the backend aborts the request (`signal`), the agent is stopped (`cancelPermissions()`: "The agent was stopped."), or Masthead shuts down ("Masthead is shutting down."). While it is open the run-time clock is stopped (section 9) and the agent shows the wait reason `approval`. The lead's `ask_person` question is not such an approval: nothing waits on it, the lead is idle while it is open, and a stop or shutdown leaves it open (see [Permissions and questions](Permissions-and-Questions.md)).
 
 ## 6. Stopping
 

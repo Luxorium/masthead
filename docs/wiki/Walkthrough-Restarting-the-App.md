@@ -41,6 +41,7 @@ sequenceDiagram
    - a stored live status is corrected: the lead to `idle`; any other agent to `stopped` with `CLOSED_WHILE_WORKING`. This is what row 27 (`Restored`) of the machine describes; the shell does it directly on the stored statuses and never sends `Restored`;
    - the person's stop marks (`stoppedByPerson`) are set on the machine state of each agent that still exists. `st(agent)` creates a state from the agent's status the first time it is asked: `initial(lead)`, then the phase from the status (an end status becomes `ended` with that kind and error), `owesReport` from the agent. Other agents get their state the same way when they are first touched;
    - the message counter (`agentMessages`) is read back, clamped to 0–1000;
+   - the lead's open `ask_person` question (`ask`) and the `askDismissed` flag are read back (`restoreAsk()`); the `App` constructor then shows that question's card again (`askOpened()`);
    - `afterRestart()` (line 310) runs deferred with `queueMicrotask`, because the app keeps items only for a conversation it has registered, which happens after `restore()` returns. It is described in [The lead's turn after a restart](#the-leads-turn-after-a-restart) below.
    - Then `resumeCompact()` carries on with a team compaction that was under way.
    Unless `afterRestart()` gives the lead a turn, nothing is started, no slot is taken, and no timer runs.
@@ -90,13 +91,14 @@ The lead messages `bravo` with `send_message`. `message()` checks that the perso
 - **The task of an agent that never started.** An agent still `queued` at shutdown has no session yet. Its task is saved as `seed` (`Agent.pendingSeed` → `toStored()`) and restored, so if it is woken later its new session begins with the original task, followed by the new message.
 - **What the restart cut off** (`meta.leadCut`, `meta.restartResent`, the helpers' `CLOSED_WHILE_WORKING` error): each is acted on once, as above.
 - **Stop marks and the message counter** (`stoppedByPerson`, `agentMessages` in `StoredConversation`): agents still cannot wake an agent the person stopped, and the message limit carries on where it was.
+- **The lead's open question** (`ask`, 0.3.0): `App.shutdown()` does not deny it, so its card comes back and its answer still reaches the lead; a question closed without an answer still gives the lead its one note (`askDismissed`).
 
 ## What does not survive
 
 - **Work in progress.** Sub-agents that were working are `stopped`, and nobody owes a report (`owesReport: false`). When an agent later wakes one, it owes a report again only if its parent can receive one: the lead always can; any other parent only while it is live. A woken agent whose parent is also stopped reports to nobody and answers only with `send_message`.
 - **Machine state.** `AgentState` is not saved except for the stop marks: holds (children, answers, background work, pauses, approvals), the pause count, run clocks and `liveSince` start fresh.
 - **Waits for an answer** and **usage-limit pauses**: memory only. A paused agent is treated like any other agent stopped while working; messages held for it are lost.
-- **Open approval requests** (denied at shutdown) and **live drafts**.
+- **Open approval requests** (denied at shutdown; the lead's `ask_person` question is not one of them) and **live drafts**.
 - **Processes and slots**: nothing runs until something is delivered.
 
 What was not verified by running: written from the code and the unit tests ("restart: …" and "conversation: restore resets agents that were working" in `test/conversation.test.ts`, `test/storage.test.ts`, and the R1, R4 and "review 2/3" tests in `test/restart.test.ts`); the app was not restarted for this page.

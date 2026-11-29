@@ -6,6 +6,7 @@ import type { BackendCaps, JSONSchema, ToolDef } from '../backends/types.js';
 import { EFFORTS, type Effort, type Tier } from '../../shared/protocol.js';
 import type { Agent } from '../runtime/agent.js';
 import { withArticle } from './prompts.js';
+import { askToolDef } from './ask.js';
 
 /** What the tools can do; implemented by the conversation. Every method returns the text the agent sees. */
 export interface TeamActions {
@@ -25,6 +26,8 @@ export interface TeamActions {
   readArchive?(viewer: Agent, name?: string, page?: number, search?: string): string;
   /** Agents of this tier run without the person's connected services (TierSpec.lean). */
   lean?(tier: Tier): boolean;
+  /** ask_person (the lead only): shows the questions to the person; their answer comes later as their message. */
+  ask?(agent: Agent, questions: unknown): string;
   /** The agent's backend capabilities; all on when the conversation does not say. */
   caps?(agent: Agent): Pick<BackendCaps, 'efforts'> | undefined;
 }
@@ -83,6 +86,11 @@ export function teamToolDefs(agent: Agent, team: TeamActions): ToolDef[] {
       ),
       (a) => propose(agent, Array.isArray(a.keep) ? (a.keep as Array<{ name?: unknown; why?: unknown } | string>).map((k) => (typeof k === 'string' ? { name: k, why: '' } : { name: s(k?.name), why: s(k?.why) })) : [], s(a.note)),
     );
+  }
+
+  if (isLead && team.ask) {
+    const ask = team.ask.bind(team);
+    defs.push(askToolDef((questions) => ask(agent, questions)));
   }
 
   if (child) {

@@ -18,6 +18,8 @@ import {
   type Effort,
   type ImageAttachment,
   type Item,
+  type OpenAsk,
+  type QuestionAnswer,
   type RateLimitNotice,
   type Settings,
   type Tier,
@@ -29,6 +31,7 @@ import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
+import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
 import { rememberTeam } from '../settings/settings.js';
 
 /** What a conversation needs from the app around it. */
@@ -61,6 +64,10 @@ export interface ConversationHost {
   restartReason?(): string | null | undefined;
   /** Saves the conversation at once (not after the usual short delay): once-only marks must survive a crash loop. */
   saveNow?(conv: Conversation): void;
+  /** The lead asked the person with ask_person (also called for a question restored at start): show its card. */
+  askOpened?(conv: Conversation, ask: OpenAsk): void;
+  /** That question closed without the card being answered (replaced, or the person wrote instead): remove its card. */
+  askClosed?(conv: Conversation, id: string): void;
 }
 
 /** Suggest compacting the team once, past this many finished helpers… */
@@ -290,6 +297,7 @@ export class Conversation implements AgentHost, TeamActions {
     }
     const sent = stored.agentMessages;
     if (typeof sent === 'number' && Number.isFinite(sent)) conv.agentMessages = Math.min(MAX_AGENT_MESSAGES, Math.max(0, Math.trunc(sent)));
+    conv.restoreAsk(stored);
     const lost = conv.adoptTeam();
     // Deferred: the app only keeps items of a conversation it has registered, which happens after this returns.
     queueMicrotask(() => {
@@ -439,6 +447,7 @@ export class Conversation implements AgentHost, TeamActions {
       agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}) })),
       stoppedByPerson: [...this.states].filter(([id, st]) => st.stoppedByPerson && this.agents.has(id)).map(([id]) => id),
       agentMessages: this.agentMessages,
+      ...this.storedAsk(),
     };
   }
 
@@ -531,10 +540,11 @@ export class Conversation implements AgentHost, TeamActions {
   // ---- the person ----
 
   /** A message typed by the person, to the lead or straight to another agent. */
-  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[]): void {
+  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[], answers?: QuestionAnswer[]): void {
     const target = (agentId && this.agents.get(agentId)) || this.lead;
     if (this.meta.title === 'New conversation' && target === this.lead && text.trim()) this.meta.title = titleFrom(text);
-    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}) });
+    if (target === this.lead) this.personWroteToLead();
+    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}), ...(answers?.length ? { answers } : {}) });
     if (this.archivedAgent(target)) {
       target.addItem({ kind: 'notice', level: 'error', text: `"${target.name}" is archived. Restore it from the archived helpers to message it.` });
       return;
@@ -884,6 +894,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Delivers a message from an agent or from Masthead; held while the recipient is paused at a usage limit. */
   private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead'): void {
+    if (agent === this.lead) content = this.withAskNote(content);
     this.apply(agent, { type: 'Input', from });
     if (this.st(agent).holds.pause) {
       const list = this.held.get(agent.id) ?? [];
@@ -1346,6 +1357,76 @@ export class Conversation implements AgentHost, TeamActions {
   }
 
   // ---- TeamActions: what the agents' tools do ----
+
+  // ---- the lead's questions to the person (ask_person; server/core/ask.ts) ----
+
+  /** The open ask_person question, if any: one per conversation, saved with it. */
+  private openAsk: OpenAsk | null = null;
+  /** The person closed the lead's question without answering; the next delivery to the lead says so once. */
+  private askDismissed = false;
+
+  /** The open question, for the app to show its card (also after a restart). */
+  openQuestion(): OpenAsk | null {
+    return this.openAsk;
+  }
+
+  /** ask_person: opens the question (replacing an open one) and returns at once. */
+  ask(agent: Agent, raw: unknown): string {
+    if (!this.isLead(agent)) return 'Error: only the lead can ask the person.';
+    const questions = readQuestions(raw);
+    if (typeof questions === 'string') return questions;
+    if (this.openAsk) this.host.askClosed?.(this, this.openAsk.id);
+    this.openAsk = { id: randomUUID(), agentId: agent.id, questions, ts: this.now() };
+    this.askDismissed = false;
+    this.host.askOpened?.(this, this.openAsk);
+    this.host.metaChanged(this);
+    return ASK_SHOWN;
+  }
+
+  /** The person answered the card (answers keyed by question text): it goes to the lead as their message. */
+  answerAsk(id: string, given: Record<string, unknown>): void {
+    const ask = this.openAsk;
+    if (!ask || ask.id !== id) return;
+    this.openAsk = null;
+    const { text, answers } = answerMessage(ask.questions, given);
+    this.userSend(text, undefined, undefined, undefined, answers);
+  }
+
+  /** The person closed the card without answering: no turn starts; the lead hears of it with its next message. */
+  dismissAsk(id: string): void {
+    if (!this.openAsk || this.openAsk.id !== id) return;
+    this.openAsk = null;
+    this.askDismissed = true;
+    this.lead.addItem({ kind: 'notice', level: 'info', text: ASK_CLOSED_NOTICE });
+    this.host.metaChanged(this);
+  }
+
+  /** Anything the person sends the lead answers its question in their own words: the card goes. */
+  private personWroteToLead(): void {
+    if (this.openAsk) {
+      this.host.askClosed?.(this, this.openAsk.id);
+      this.openAsk = null;
+    }
+    this.askDismissed = false;
+  }
+
+  /** What an agent or Masthead sends the lead, with a line on its question when there is one to give. */
+  private withAskNote(content: string): string {
+    if (this.openAsk) return `${ASK_STILL_OPEN}\n\n${content}`;
+    if (!this.askDismissed) return content;
+    this.askDismissed = false;
+    this.host.metaChanged(this);
+    return `${ASK_CLOSED}\n\n${content}`;
+  }
+
+  private storedAsk(): Pick<StoredConversation, 'ask' | 'askDismissed'> {
+    return { ...(this.openAsk ? { ask: this.openAsk } : {}), ...(this.askDismissed ? { askDismissed: true } : {}) };
+  }
+
+  private restoreAsk(stored: StoredConversation): void {
+    this.openAsk = readOpenAsk(stored.ask, this.meta.leadId);
+    this.askDismissed = !this.openAsk && stored.askDismissed === true;
+  }
 
   autoEffort(): boolean {
     return this.host.settings().autoEffort;

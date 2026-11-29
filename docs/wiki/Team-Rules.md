@@ -100,7 +100,7 @@ The person can type to any agent directly (`userSend()` with an `agentId`); the 
 
 ## Who may ask the person
 
-Only the lead talks to the person. The runtime opens each session with `canAskPerson: this.isLead` (`launch()` in `server/runtime/agent.ts`), so only the lead of any profile may ask; the Claude backend then disallows `AskUserQuestion`, and the Codex backend answers such a request with no answers. Sub-agents' prompt says "You cannot ask the person anything. If you are blocked, ask "X" with send_message and wait: true." Tool approval requests are separate: any agent's tool use can raise one; see [Safety model](Safety-Model.md).
+Only the lead talks to the person. It asks with the team tool `ask_person`, which `teamToolDefs()` gives to the lead only and `Conversation.ask()` checks again; it returns at once, the person sees a card, and their answer arrives as their message ([Permissions and questions](Permissions-and-Questions.md)). Since 0.3.0 Claude Code's own `AskUserQuestion` is disallowed for every agent. The runtime still opens each session with `canAskPerson: this.isLead` (`launch()` in `server/runtime/agent.ts`): the Codex backend answers a non-lead's `request_user_input` with no answers. Sub-agents' prompt says "You cannot ask the person anything. If you are blocked, ask "X" with send_message and wait: true." Tool approval requests are separate: any agent's tool use can raise one; see [Safety model](Safety-Model.md).
 
 ## Stopping
 

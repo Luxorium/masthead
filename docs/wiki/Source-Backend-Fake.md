@@ -42,7 +42,9 @@ Written `[[name]]` or `[[name arg]]`, lowercase. Durations need a unit, `<n>ms` 
 |---|---|
 | `[[think]]` / `[[think text]]` | A thinking draft and `thinking()` ("Thinking about it." by default). |
 | `[[image]]` | A `Screenshot` tool call whose result carries a 1×1 PNG (`FAKE_PNG`); replies "I took a screenshot." |
-| `[[question]]` | A question to the person (`AskUserQuestion`, title "A question for you", "Which colour?" with teal / red); replies `COLOUR=<answer>` (`(no answer)` when none), or "Permission denied." on a deny. A session with `canAskPerson: false` replies "I may not ask the person." without asking. |
+| `[[question]]` | A question to the person (`AskUserQuestion`, title "A question for you", "Which colour?" with teal / red); replies `COLOUR=<answer>` (`(no answer)` when none), or "Permission denied." on a deny. A session with `canAskPerson: false` replies "I may not ask the person." without asking. This is the program's own blocking question; the fake does not apply Claude Code's `DISALLOWED` list. |
+| `[[ask]]` | The lead asks with Masthead's own `ask_person`: a `tool` step whose input is the first of `FAKE_ASK` (`script.ts`): "Which colour?" with Teal ("Calm and cool"), Red, Amber. The tool runs through the session's `ToolDef` like any team tool; on success the reply is "I asked you." (the lead ends its turn, as the tool says), on an `Error:` result "Tool result: …". An agent without the tool (any non-lead) gets "The tool ask_person does not exist." |
+| `[[ask-several]]` | As `[[ask]]` with both `FAKE_ASK` questions: "Which colour?" and "Which sizes?" (Small, Medium, Large, `multiSelect`). |
 | `[[background]]` / `[[background 200ms]]` | Starts a background task (default `backgroundMs`, 50 ms), replies "Started a background task (bg-…).". When it ends: an updated `background()` set, then a turn the backend starts by itself. |
 | `[[background-silent]]` | As above, but when it ends only `background()` is sent; no turn follows. |
 | `[[limit]]` / `[[limit 60s]]` | `rateLimit({ status: 'rejected', type: 'five_hour', utilization: 1, resetsAt: now in seconds + the duration })` (default 60 s), and the message's steps stop with error "You've hit your usage limit." and `apiError: 'rate_limit'`. |
@@ -57,19 +59,19 @@ Order of steps for one message: markers in the order written, then compact, tool
 - `detect()`: available, `version: 'fake-1'`, `signedIn: true`. `models()`: copies of `FAKE_MODELS` (`fake-large`, all levels, 200,000 context, default; `fake-small`, low to high, 100,000) or `opts.models`.
 - Options: `stepMs` (default 0, so unit tests run fast), `slowMs` (150), `backgroundMs` (50).
 - `sessions`: every session opened, for tests to inspect.
-- `stored`: session id → `{ lastWord }`, standing in for a CLI's session files. `forget(id)` (line 91) deletes one, as if its file were removed.
+- `stored`: session id → `{ lastWord }`, standing in for a CLI's session files. `forget(id)` (line 92) deletes one, as if its file were removed.
 
 ## `FakeSession` (`index.ts`)
 
 | Behaviour | Detail |
 |---|---|
-| Start (`boot`, line 133) | In a microtask, from the constructor. A resume of an id not in `stored` → `exited({ failure: 'No session found with id …', sessionMissing: true })` and `ended` settles. Otherwise the old id is reused, or a new `fake-<uuid>` is stored; then `sessionStarted(id)`. |
-| `send` (line 151) | Ignored after a crash or close. During a turn, with `midTurnDelivery` the message joins the running turn and is planned when reached; without it, it waits and runs as the next batch. |
-| A turn (`turn`, line 241) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500, output: text length })`, `turnEnded()`. |
+| Start (`boot`, line 135) | In a microtask, from the constructor. A resume of an id not in `stored` → `exited({ failure: 'No session found with id …', sessionMissing: true })` and `ended` settles. Otherwise the old id is reused, or a new `fake-<uuid>` is stored; then `sessionStarted(id)`. |
+| `send` (line 153) | Ignored after a crash or close. During a turn, with `midTurnDelivery` the message joins the running turn and is planned when reached; without it, it waits and runs as the next batch. |
+| A turn (`turn`, line 249) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500, output: text length })`, `turnEnded()`. |
 | Consumed ids | `null` when `caps.consumedIds` is false; `[]` for a self-started turn; otherwise every message of the batch reached (all of them when interrupted). |
-| Background turn (`finishBackground`, line 407) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
-| `interrupt()` (line 160) | Marks a running turn interrupted (it stops at the next step and ends with `interrupted: true`, empty text) and **withdraws open approvals** (aborts their signals). |
-| `close('graceful')` (line 180) | Drops messages not yet started, lets the running turn finish with its `turnEnded`, then settles `ended`. Idle: settles at once. |
+| Background turn (`finishBackground`, line 421) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
+| `interrupt()` (line 162) | Marks a running turn interrupted (it stops at the next step and ends with `interrupted: true`, empty text) and **withdraws open approvals** (aborts their signals). |
+| `close('graceful')` (line 188) | Drops messages not yet started, lets the running turn finish with its `turnEnded`, then settles `ended`. Idle: settles at once. |
 | `close('now')` | Stops at once, withdraws open approvals; the running turn sends no `turnEnded`. |
 | After `close()` | No `exited`, ever. |
 | `setEffort`, `setModel`, `setPermissionMode` | Only record the value (`effort`, `model`, `permissionMode`, which starts as the spec's). |
@@ -91,7 +93,7 @@ Order of steps for one message: markers in the order written, then compact, tool
 
 ## Tests
 
-`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/agent.test.ts` and `test/send-images.test.ts` use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
+`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/agent.test.ts`, `test/send-images.test.ts` and `test/ask.test.ts` (`[[ask]]`, `[[ask-several]]`) use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
 
 ## Related pages
 

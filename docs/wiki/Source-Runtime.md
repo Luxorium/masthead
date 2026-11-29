@@ -162,7 +162,7 @@ flowchart TD
   C --> D["effort = autoEffort ? capEffort(effort, ceiling) : ceiling"]
   D --> E["sent = seed (new session only) + backlog; backlog emptied<br/>(a compaction run sends nothing yet and keeps the backlog)"]
   E --> F["reset: resumedFrom, launchedAutoEffort, limits, limited, lastLimit,<br/>stale, inTurn, background, closing"]
-  F --> G["backend.open(spec, events())<br/>spec: resume?, model, effort, cwd, env (scratchEnv), dirs [scratch]?, instructions = systemAppend(... tmpDir, caps),<br/>tools = toolsForSession(), canAskPerson = lead, permissionMode, lean"]
+  F --> G["backend.open(spec, events())<br/>spec: resume?, model, effort, cwd, env (scratchEnv), dirs [scratch]?, instructions = systemAppend(... tmpDir, caps),<br/>tools = toolsForSession() (ask_person for the lead), canAskPerson = lead, permissionMode, lean"]
   G -- throws --> G1["release slot, processLost(message)"]
   G -- session --> H["session.send(id, content) for each of sent;<br/>midTurnDelivery from caps; status running (not for a compaction run);<br/>exited = session.ended → sessionGone if still current"]
 ```

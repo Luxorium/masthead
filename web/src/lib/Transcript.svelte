@@ -11,6 +11,8 @@
   import TextItem from './transcript/TextItem.svelte';
   import ThinkingItem from './transcript/ThinkingItem.svelte';
   import ToolItem from './transcript/ToolItem.svelte';
+  import QuestionItem from './transcript/QuestionItem.svelte';
+  import { askQuestions } from './tools.ts';
   import UserItem from './transcript/UserItem.svelte';
   import { T } from './text.ts';
 
@@ -164,6 +166,8 @@
         <TextItem {item} />
       {:else if item.kind === 'thinking'}
         <ThinkingItem {item} />
+      {:else if item.kind === 'tool' && askQuestions(item)}
+        <QuestionItem {item} questions={askQuestions(item)!} />
       {:else if item.kind === 'tool'}
         <ToolItem {item} />
       {:else if item.kind === 'inbound'}

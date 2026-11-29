@@ -13,8 +13,8 @@ App
 ├─ main
 │  ├─ SettingsView                   (settings open)
 │  ├─ FirstRun                       (no backend can run)
-│  ├─ Transcript ─ UserItem, TextItem, ThinkingItem, ToolItem, InboundItem,
-│  │               NoticeItem, DraftView, StatusLine ─ AgentSpan, Expander;
+│  ├─ Transcript ─ UserItem, TextItem, ThinkingItem, ToolItem, QuestionItem,
+│  │               InboundItem, NoticeItem, DraftView, StatusLine ─ AgentSpan, Expander;
 │  │               Thumbs ─ ImageViewer
 │  └─ dock: DeviceRequestCard, PermissionCard, CompactCard, CompactProgress,
 │           Composer ─ AnswerMarker, FolderPicker, ProfileChip (or the
@@ -52,10 +52,11 @@ The open agent's chat: `store.viewItems`, `store.viewDraft` and `store.viewAgent
 
 The `web/src/lib/transcript/` components. Each takes one `item` prop of its kind (except `DraftView` and `StatusLine`).
 
-- **`UserItem.svelte`:** the person's message in a bubble. 0.2.0 items carry the pictures (`BlobRef[]`), shown with `Thumbs`; 0.1.x items stored only a count, shown as "2 pictures attached".
+- **`UserItem.svelte`:** the person's message in a bubble. 0.2.0 items carry the pictures (`BlobRef[]`), shown with `Thumbs`; 0.1.x items stored only a count, shown as "2 pictures attached". An item with `answers` (0.3.0, the answer to the main assistant's question card) shows "Your answer" and a list of each question with its answer (`<dl>`) in place of the text.
 - **`TextItem.svelte`:** the assistant's text, `renderMarkdown` into a `.md` block.
 - **`ThinkingItem.svelte`:** a closed `<details>` "Thought" with the thinking as Markdown.
 - **`ToolItem.svelte`:** one line from `toolLine()` (verb and target), a running dot while not done, "failed" on errors, and a chevron. Clicking opens the input (pretty JSON) and result ("(empty)" if blank). If the item arrived clipped, opening it calls `store.fetchFull()`. Tool images show as thumbnails even when the line is closed, because a screenshot is usually the point of the call.
+- **`QuestionItem.svelte`** (0.3.0): an `ask_person` call, drawn by `Transcript` in place of `ToolItem` when `askQuestions(item)` (`web/src/lib/tools.ts`) reads its questions: null for any other tool, or for input that is missing or arrived clipped, which then shows as an ordinary tool line. Props `item` and `questions`. A `role="group"` box headed "? Alpha asked you" (`T.card.asked`), each question with "(choose any)" for multi-select, and its options as read-only chips (an option's description as the chip's title). A failed call gets the error border. The live card is in the dock; the answer follows as the person's message.
 - **`InboundItem.svelte`:** a task, report or message from another agent: "Asked by Alpha", "Bravo finished", "Bravo says". The name opens that agent's chat. A report that ended other than done shows its status. Tasks start closed; reports start closed when "Show helper reports as one line" (`collapseReports`) is on, showing their first 100 characters as a button that opens them. Show/Hide toggles. The body is Markdown.
 - **`NoticeItem.svelte`:** a plain-text notice; `level === 'error'` gets the error style.
 - **`DraftView.svelte`:** prop `draft`. A text draft goes through `renderDraft` at most once per animation frame, shown with a `.streaming` class. A thinking draft shows "Thinking…" and its last 140 characters as plain text.
@@ -86,7 +87,12 @@ Its words are in `T.folder`.
 One approval request, in the dock. Prop `request` (a `PermissionRequest`). It is a `role="alertdialog"` card.
 
 - **Focus.** A module-level listener records the last key press. On mount the card takes focus unless a key was pressed in the last 1.5 s, the focused field has text, or another card has focus. It focuses the card, not Allow, so a stray Enter answers nothing.
-- **Questions** (`kind === 'question'`): each question as a fieldset with its options as toggle buttons (one or many) and a "Something else…" field. Typing in that field clears the picks of a single-choice question, and picking an option of a single-choice question clears the field. Answer is enabled once every question has an answer; "Don't answer" sends `deny`. A question's picks and its free text are joined with ", ". Answers are keyed by question text, as Claude Code's AskUserQuestion expects; two questions with the same text share one entry, with both answers joined by " | ".
+- **Questions** (`kind === 'question'`): each question as a fieldset (`data-qi`) with its options as toggle buttons (one or many; "(choose any)" after a multi-select question) and a "Something else…" field. Typing in that field clears the picks of a single-choice question, and picking an option of a single-choice question clears the field. Answer is enabled once every question has an answer; "Don't answer" sends `deny`. A question's picks and its free text are joined with ", ". Answers are keyed by question text, as the server expects (both for a backend's own question and for `ask_person`); two questions with the same text share one entry, with both answers joined by " | ".
+  - **One click** (0.3.0): with one question and no multi-select, a click on an option answers at once (the buttons then carry no `aria-pressed`).
+  - **Number keys** (0.3.0): 1–9 pick an option of the question that holds focus, or of the first unanswered one when focus is on the card; not while typing in a field, nor with Alt, Ctrl or Meta, nor on a read-only device. A single choice moves focus to the next question's first option (or to Answer); a multi-select pick stays on the same question. Each option shows its number and carries `aria-keyshortcuts`; the hint "Keys 1–n choose" (`T.card.keys`) by the buttons is the card's `aria-describedby`. Enter in "Something else" answers once every question has one.
+  - **Focus after** (0.3.0): answering or "Don't answer" moves focus to the message box (`#message`) when it was in the card.
+  - On an `ask_person` card (`isAskTool(request.toolName)`), "Don't answer" keeps its label and gets a title: "Close it without answering. Alpha is not woken; it hears of it with its next message." (`T.card.skipAskTitle`).
+  - **Touch** (`pointer: coarse`): options, the field and the buttons are at least 44 px high, and the key numbers and the hint are hidden. A question card's height is at most 50vh (50dvh where supported) and it scrolls inside.
 - **Permissions:** "Bravo wants to run a command" (or the request's `title`), the command in full, or for other tools the target (only when there is no `title`) and Show details; the description; Deny, "Allow for this session" (only if `canAlways`), Allow.
 - **Read-only device** (`!store.mayAnswer`): the card still shows, with the question options and field disabled and, in place of the buttons, "This device is read only, so it cannot answer. Answer on the computer."
 
@@ -167,7 +173,7 @@ The usage line in the sidebar foot: "Usage" and the window closest to its limit 
 
 ## AnswerMarker.svelte
 
-`web/src/lib/transcript/AnswerMarker.svelte` (0.2.1), mounted by the `Composer` above the box in an existing chat. A button "? Waiting for your answer" (tooltip "Alpha asked you a question. Show it") when the main assistant's chat is on screen and `openQuestion()` finds a question in it that more items came after and the person has not answered ([progress.ts](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets)). A click calls `progress.showItem(id)`, and `Transcript` scrolls to the question, highlights it and focuses it. It goes as soon as the person writes. Not shown while a helper's chat is open. 44 px tall on touch screens.
+`web/src/lib/transcript/AnswerMarker.svelte` (0.2.1), mounted by the `Composer` above the box in an existing chat. A button "? Waiting for your answer" (tooltip "Alpha asked you a question. Show it") when the main assistant's chat is on screen, no question card is open in it (0.3.0: the card already points at what is asked), and `openQuestion()` finds a question in it that more items came after and the person has not answered ([progress.ts](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets)). A click calls `progress.showItem(id)`, and `Transcript` scrolls to the question, highlights it and focuses it. It goes as soon as the person writes. Not shown while a helper's chat is open. 44 px tall on touch screens.
 
 ## statusWords() and STATUS_LABEL
 

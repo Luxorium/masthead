@@ -62,7 +62,7 @@ See [Team rules](Team-Rules.md).
 
 ### Transcripts
 
-- `Item`: `user` (`text`, and `images?`, which is a **count** in 0.1.x files and a `BlobRef[]` from 0.2.0), `text`, `thinking`, `tool` (`name`, `input`, `result?`, `isError?`, `done`, `images?: BlobRef[]`), `inbound` (`via: 'task' | 'report' | 'message'`, `from`, `text`, `status?`), `notice` (`level: 'info' | 'error'`, `text`). Each item has an `id` and a `ts`.
+- `Item`: `user` (`text`, `images?`, which is a **count** in 0.1.x files and a `BlobRef[]` from 0.2.0, and `answers?: QuestionAnswer[]` (0.3.0) when the message answered the lead's `ask_person` card; `text` says the same in words), `text`, `thinking`, `tool` (`name`, `input`, `result?`, `isError?`, `done`, `images?: BlobRef[]`), `inbound` (`via: 'task' | 'report' | 'message'`, `from`, `text`, `status?`), `notice` (`level: 'info' | 'error'`, `text`). Each item has an `id` and a `ts`.
 - `NewItem`: an `Item` without `id`/`ts` (`id` optional). It is built with a conditional type so that each variant loses those fields separately; a plain `Omit` on the union would merge the variants.
 - `Draft`: `{ kind: 'text' | 'thinking', text }`, the block being streamed now.
 
@@ -82,6 +82,9 @@ See [Team rules](Team-Rules.md).
 - `CompactKeep`: `{ name, why, forced? }`, one helper the compaction keeps. `forced` marks helpers kept whatever the lead said: one still working (`why` "still working"), or one above a kept helper ("started bravo, which stays").
 - `CompactState`: `id`, `phase` (`'asked' | 'proposed' | 'archiving' | 'compacting' | 'done' | 'cancelled'`), `auto` (automatic tidying was on when it started: no card), `reason?` ("the team has 16 finished helpers"), `askedAnswered?` (the lead has had a turn since being asked; if it ends another without choosing, the flow is cancelled), `keep: CompactKeep[]`, `archive: string[]` (names to archive, or archived), `note`, `pending: string[]` (agents still to compact, the lead last), `failed: Array<{ name, why }>`, `startedAt`. The phases are explained on [Compact team](Compact-Team.md).
 - `QuestionOption`, `Question`, `PermissionRequest` (`kind: 'permission' | 'question'`, `canAlways`, `questions?`, …). See [Permissions and questions](Permissions-and-Questions.md).
+- `QuestionAnswer` (0.3.0): `{ question, answer }`, one answer to the lead's `ask_person` question, as stored on the person's `user` item.
+- `ASK_TOOL` (0.3.0): `'ask_person'`, the name of Masthead's own question tool (`server/core/ask.ts`). `isAskTool(name)` is true for `ask_person` and for `mcp__masthead__ask_person`, the name Claude Code gives it. The app uses `ASK_TOOL` as the card's `toolName`; the page uses `isAskTool()` to draw the call as a question and for the card's "Don't answer" title.
+- `OpenAsk` (0.3.0): `{ id, agentId, questions, ts }`, the lead's open `ask_person` question, saved as `ask` in `conversation.json` ([Storage on disk](Storage-on-Disk.md#conversationjson)).
 - `BlobRef`: `{ blob, mediaType, w, h, bytes }`, an image stored on the server. `server/storage/blobs.ts` declares the same shape.
 - `ImageAttachment`: `{ mediaType, data }`, the image as base64 without a `data:` prefix (images sent inline with a message).
 - `RateLimitNotice`: `status`, `type?`, `utilization?`, `resetsAt?`.

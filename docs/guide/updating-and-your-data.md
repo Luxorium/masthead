@@ -68,3 +68,10 @@ of date.
    first (`--force` skips the question).
 
 Your chats and settings are kept when you update.
+
+## Going back to an older version
+
+Installing an older version works the same way, with its version number. Chats keep working, with
+what the older version knows about. Going back from 0.3.0 to 0.2.x: a question card that is still
+waiting for your answer is not shown (the question stays in the chat; answer it by typing), and
+answers you gave on cards show as plain messages.

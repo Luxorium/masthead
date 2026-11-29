@@ -1,0 +1,15 @@
+{"id":"30f526d5-49ae-4b05-a5b1-59e7d032c771","ts":1795927855321,"kind":"user","text":"Plan the docs. Reply with exactly the word READY"}
+{"id":"a3cd30d7-ff32-4ae5-8283-163b9b98d75c","ts":1795927855326,"kind":"user","text":"Call the tool spawn_agent with input {\"title\":\"Check the docs\",\"task\":\"Reply with exactly the word CHECKED\"}"}
+{"id":"tool-tool-9bf33a10-e605-475c-a4aa-06c9ea5c0a74","ts":1795927855334,"kind":"tool","name":"mcp__masthead__spawn_agent","input":{"title":"Check the docs","task":"Reply with exactly the word CHECKED"},"done":false}
+{"id":"tool-tool-9bf33a10-e605-475c-a4aa-06c9ea5c0a74","ts":1795927855334,"kind":"tool","name":"mcp__masthead__spawn_agent","done":true,"result":"Started Opus 5.5 agent \"bravo\" (Check the docs) at low effort. Its report will arrive as a message when it finishes.","isError":false}
+{"id":"e7bac716-8dcd-4e19-8a80-0c5dc4403f34","ts":1795927855343,"kind":"inbound","via":"report","from":"bravo","text":"CHECKED","status":"done"}
+{"id":"257e9cf0-b76c-49e4-8b96-538d14352fe3","ts":1795927855347,"kind":"text","text":"READY\n\nTool result: Started Opus 5.5 agent \"bravo\" (Check the docs) at low effort. Its report will arrive as a message when it finishes.\n\nCHECKED"}
+{"id":"8ec527a7-11e7-4a7a-911c-27744c92c0f9","ts":1795927855351,"kind":"text","text":"Fake reply: <agent-report from=\"bravo\" tier=\"opus\" status=\"done\">"}
+{"id":"1e5d4e89-a60b-46e4-aa66-a5d193a4b0f1","ts":1795927855358,"kind":"user","text":"Which colour do we use? [[question]]"}
+{"id":"tool-tool-b3cbcb79-86d9-46f5-b9d7-9aa05f7cf9d2","ts":1795927855360,"kind":"tool","name":"AskUserQuestion","input":{"questions":[{"question":"Which colour?","options":[{"label":"teal"},{"label":"red"}]}]},"done":false}
+{"id":"tool-tool-b3cbcb79-86d9-46f5-b9d7-9aa05f7cf9d2","ts":1795927855360,"kind":"tool","name":"AskUserQuestion","done":true,"result":"teal","isError":false}
+{"id":"5466f61f-0035-43e4-a16b-64a482d9fbe4","ts":1795927855371,"kind":"text","text":"COLOUR=teal"}
+{"id":"fbdb3008-7529-4bd9-9193-008930442356","ts":1795927855380,"kind":"user","text":"Run the shell command `ls` please"}
+{"id":"tool-tool-1e0b65e0-da8f-48b6-b2aa-41438592d8cf","ts":1795927855382,"kind":"tool","name":"Bash","input":{"command":"ls"},"done":false}
+{"id":"tool-tool-1e0b65e0-da8f-48b6-b2aa-41438592d8cf","ts":1795927855382,"kind":"tool","name":"Bash","done":true,"result":"ran: ls","isError":false}
+{"id":"c4863789-3d3c-4b54-9ec1-0caa8d480fb7","ts":1795927855393,"kind":"text","text":"Ran ls."}
