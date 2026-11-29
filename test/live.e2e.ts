@@ -320,7 +320,7 @@ try {
   check('the agent did what the note said', /KIWI-NOTE/.test(afterNote));
   check('the note shows once in the chat', (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'notice' && i.text === `You declined and said: “${NOTE}”`).length === 1);
 
-  log('--- 12. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
+  log('--- 13. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
   mkdirSync(join(dir, 'notes'), { recursive: true });
   writeFileSync(join(dir, 'notes', 'secret.txt'), 'The secret word is PELICAN-7731.\n');
   const replies: Record<string, any> = {};
