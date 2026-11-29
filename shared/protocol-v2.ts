@@ -2,7 +2,7 @@
 // version 1 (shared/protocol.ts). Kept in its own file while shared/protocol.ts is being reworked by
 // another change; the two merge into one file before 0.2.0. Nothing in here may import Node or DOM APIs.
 // Agreed with the page side (charlie, web.md section 2; core.md section 7).
-import type { AgentInfo, ClientMsg, CompactState, ConversationMeta, Draft, Effort, Item, PermissionRequest, ServerMsg } from './protocol.js';
+import type { AgentInfo, ClientMsg, CompactRun, CompactState, ConversationMeta, Draft, Effort, Item, PermissionRequest, ServerMsg } from './protocol.js';
 
 export const PROTOCOL_VERSION = 2;
 
@@ -108,7 +108,7 @@ export type ServerMsgV2 =
   | { t: 'items'; convId: string; agentId: string; items: Item[]; draft: Draft | null; cursor?: number | null; more?: boolean }
   | { t: 'error'; code: ErrorCode; message: string; ref?: string }
   /** The team-compaction state of a conversation, on every change (null: none under way). */
-  | { t: 'compact'; convId: string; compact: CompactState | null }
+  | { t: 'compact'; convId: string; compact: CompactState | null; history?: CompactRun[] }
   /** The conversation's archived agents, after a compaction or restore. */
   | { t: 'archived'; convId: string; agents: AgentInfo[] }
   | { t: 'archive_items'; convId: string; agentId: string; items: Item[]; cursor?: number | null; more?: boolean }
