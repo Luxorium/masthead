@@ -5,7 +5,9 @@
   // switch. One "Runs on" picker on the main assistant's level moves the whole team; with "Choose a
   // program for each level" ticked every level has its own. Nothing is sent until Save; the problems
   // list says in plain words what stops saving.
+  import { onMount } from 'svelte';
   import { MAX_PER_TIER, MAX_TIERS, PALETTE, type TeamProfile, type TierSpec } from '../../../../shared/protocol.ts';
+  import { ui } from '../ui.svelte.ts';
   import { addLevel, backendOf, EFFORT_ORDER, levelNote, mixed, modelOf, problems, removeLevel, withModel, withProgram } from './logic.ts';
   import { ST } from './text.ts';
   import type { BackendEntry } from './types.ts';
@@ -32,16 +34,31 @@
   let tried = $state(false);
   const issues = $derived(problems(draft, all, backends));
   const uid = Math.random().toString(36).slice(2, 8);
+  // While open, the connected-services notice waits (LeanNotice): Save would put back this old copy.
+  onMount(() => {
+    ui.teamEditors += 1;
+    return () => void (ui.teamEditors -= 1);
+  });
   const fid = (i: number, what: string) => `lvl-${uid}-${i}-${what}`;
 
   const programs = $derived(backends.filter((b) => b.models.length > 0 || draft.tiers.some((t) => t.backend === b.id)));
-  /** "Choose a program for each level": offered when there is a choice to make or the team already mixes. */
-  const offerPerLevel = $derived(backends.filter((b) => b.available).length > 1 || mixed(draft));
+  /**
+   * "Choose a program for each level": offered when there is a choice to make or the team already mixes,
+   * and once offered it stays until the editor closes, so unticking it (or a level's program change that
+   * ends the mix) never takes away the control that has focus, and it can be ticked again.
+   */
+  let offered = $state(false);
+  const offerPerLevel = $derived(offered || backends.filter((b) => b.available).length > 1 || mixed(draft));
+  $effect(() => {
+    if (offerPerLevel) offered = true;
+  });
   // svelte-ignore state_referenced_locally
   let perLevel = $state(mixed(profile));
   const eachLevel = $derived(perLevel && offerPerLevel);
   // svelte-ignore state_referenced_locally
   const savedProgram = profile.tiers[0]?.backend;
+  /** The main assistant's program differs from the saved one: chats already started keep theirs. */
+  const programChanged = $derived(!!savedProgram && draft.tiers[0]?.backend !== savedProgram);
 
   function setTier(i: number, change: (t: TierSpec) => TierSpec): void {
     draft.tiers[i] = change(draft.tiers[i]!);
@@ -106,7 +123,8 @@
           {#if i === 0 || eachLevel}
             <label class="field" for={fid(i, 'program')}>
               <span>{ST.level.program}</span>
-              <select id={fid(i, 'program')} value={t.backend} onchange={(e) => setProgram(i, e.currentTarget.value)}>
+              <select id={fid(i, 'program')} value={t.backend} onchange={(e) => setProgram(i, e.currentTarget.value)}
+                aria-describedby={i === 0 && programChanged ? fid(0, 'programhint') : undefined}>
                 {#each programs as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
                 {#if !b}<option value={t.backend}>{programName(t.backend)}</option>{/if}
               </select>
@@ -118,8 +136,8 @@
               <span>{ST.level.perLevel}</span>
             </label>
           {/if}
-          {#if i === 0 && savedProgram && t.backend !== savedProgram}
-            <p class="hint muted">{ST.level.programChanged}</p>
+          {#if i === 0 && programChanged}
+            <p id={fid(0, 'programhint')} class="hint muted">{ST.level.programChanged}</p>
           {/if}
           <label class="field" for={fid(i, 'model')}>
             <span>{ST.level.model}</span>

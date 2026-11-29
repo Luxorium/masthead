@@ -195,7 +195,7 @@
             <button class="archived-open" onclick={() => store.viewOf(a.id)}>
               <span class="name">{displayName(a.name)}</span>
               <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
-              {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
+              {#if programs?.get(a.id)}<span class="program" title={programs.get(a.id)}>{programs.get(a.id)}</span>{/if}
               <span class="title">{a.title}</span>
               <span class="when">{T.compact.archivedWhen(new Date(a.archived ?? 0).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</span>
             </button>
@@ -261,7 +261,7 @@
           <span class="dot {a.status}" aria-hidden="true"></span>
           <span class="name">{displayName(a.name)}</span>
           <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
-          {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
+          {#if programs?.get(a.id)}<span class="program" title={programs.get(a.id)}>{programs.get(a.id)}</span>{/if}
           <span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>
           {#if isLive(a) && a.parentId}
             <span class="stop-slot" role="none" onclick={(e) => e.stopPropagation()}>
@@ -475,9 +475,14 @@
   .tier-badge {
     flex: none;
   }
-  /* Which program the agent runs on, only in a chat whose agents use more than one. */
+  /* Which program the agent runs on, only in a chat whose agents use more than one. It gives way (cut
+     with an ellipsis, the whole name on hover) before the row runs sideways on a narrow panel. */
   .program {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 12px;
     color: var(--muted);
   }
