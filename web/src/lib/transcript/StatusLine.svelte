@@ -59,17 +59,27 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13.5px;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 30px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: 13px;
+    line-height: 1.35;
     color: var(--muted);
-    min-height: 22px;
   }
   .toggle {
     max-width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
+    padding: 4px 9px;
+    border-color: transparent;
     text-align: left;
     cursor: pointer;
+  }
+  .toggle:hover {
+    border-color: var(--border);
+    background: var(--surface-hover);
   }
   .toggle:hover .words {
     color: var(--text);
@@ -87,6 +97,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    line-height: 1.4;
     font-size: 13px;
     color: var(--muted);
   }
@@ -121,7 +132,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 599px) {
     .toggle,
     .name {
       min-height: 44px;

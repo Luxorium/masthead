@@ -139,6 +139,7 @@
     align-items: baseline;
     gap: 2px 8px;
     padding: 8px 12px 6px;
+    background: var(--raised);
   }
   .verb {
     font-weight: 600;

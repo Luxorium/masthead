@@ -31,7 +31,7 @@
 <aside class="left">
   <div class="top">
     <span class="brand">{T.app.name}</span>
-    <button class="btn ghost hide" onclick={onhide} title={T.shell.hideChats} aria-label={T.shell.hideChats}>⟨</button>
+    <button class="btn ghost hide" onclick={onhide} title={T.shell.hideChats} aria-label={T.shell.hideChats} aria-expanded="true" aria-controls="chats-navigation">⟨</button>
   </div>
 
   {#if store.mayAct}
@@ -45,16 +45,16 @@
     <ChatSearch />
   {/if}
   <div class="label" id="chats-label">{T.shell.chats}</div>
-  <nav aria-labelledby="chats-label">
+  <nav id="chats-navigation" aria-labelledby="chats-label">
     {#each find.shown as c (c.id)}
       <div class="row" class:active={c.id === store.convId}>
-        <button class="open" onclick={() => { store.open(c.id); onpick?.(); }} title={c.title}>
+        <button class="open" onclick={() => { store.open(c.id); onpick?.(); }} title={c.title} aria-current={c.id === store.convId ? 'page' : undefined}>
           {#if c.busy}<span class="dot running" role="img" aria-label={T.shell.working}></span>{/if}
           <span class="name">{c.title}</span>
           {#if waiting(c.id) > 0}<span class="needs" title={T.shell.needsAnswer} aria-label={T.shell.needsAnswer}>{waiting(c.id)}</span>{/if}
         </button>
         {#if store.mayAct}
-        <button class="del" class:sure={confirming === c.id} onclick={() => remove(c.id)} title={T.shell.deleteChat} aria-label={T.shell.deleteChat}>
+        <button class="del" class:sure={confirming === c.id} onclick={() => remove(c.id)} title={confirming === c.id ? T.shell.confirmDelete : T.shell.deleteChat} aria-label={confirming === c.id ? T.shell.confirmDelete : T.shell.deleteChat} aria-pressed={confirming === c.id}>
           {confirming === c.id ? T.shell.confirmDelete : '×'}
         </button>
         {/if}
@@ -91,18 +91,21 @@
 
 <style>
   aside {
+    --sidebar-paper: color-mix(in srgb, var(--panel) 95%, #e3d7c1);
+    --sidebar-line: color-mix(in srgb, var(--border) 82%, #a99172);
+    --sidebar-teal: color-mix(in srgb, var(--accent) 12%, #24675e);
     display: flex;
     flex-direction: column;
     min-height: 0;
-    width: 264px;
-    background: var(--panel);
-    border-right: 1px solid var(--border);
+    width: var(--sidebar-width);
+    background: var(--sidebar-paper);
+    border-right: 1px solid var(--sidebar-line);
   }
   .top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 48px;
+    height: var(--toolbar-height, 64px);
     padding: 0 8px 0 16px;
     flex: none;
   }
@@ -122,22 +125,26 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 4px 8px 8px;
-    padding: 7px 10px;
+    min-height: 40px;
+    margin: 4px 8px 10px;
+    padding: 7px 11px;
     border-radius: 8px;
+    background: var(--accent);
+    color: var(--on-accent, var(--bg));
     text-align: left;
-    font-weight: 500;
+    font-weight: 600;
   }
   .new:hover {
-    background: color-mix(in srgb, var(--text) 7%, transparent);
+    filter: brightness(0.96);
   }
   .plus {
     font-size: 18px;
     line-height: 1;
-    color: var(--muted);
+    color: var(--on-accent, var(--bg));
+    opacity: 0.78;
   }
   .label {
-    padding: 10px 18px 4px;
+    padding: 10px 16px 5px;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -149,16 +156,24 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 0 8px 8px;
+    padding: 0 8px 10px;
   }
   .row {
     display: flex;
     align-items: center;
-    border-radius: 8px;
+    border-radius: 7px;
+    border-left: 2px solid transparent;
   }
-  .row:hover,
+  .row:hover {
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 6%, transparent));
+  }
   .row.active {
-    background: color-mix(in srgb, var(--text) 8%, transparent);
+    border-left-color: var(--sidebar-teal);
+    background: color-mix(in srgb, var(--sidebar-teal) 9%, var(--panel));
+  }
+  .row.active .open {
+    color: var(--text);
+    font-weight: 600;
   }
   .open {
     display: flex;
@@ -166,7 +181,7 @@
     gap: 8px;
     flex: 1;
     min-width: 0;
-    padding: 6px 10px;
+    padding: 7px 8px;
     text-align: left;
     font-size: 14px;
   }
@@ -179,8 +194,8 @@
     margin-left: auto;
     padding: 0 6px;
     border-radius: 999px;
-    background: var(--accent);
-    color: var(--bg);
+    background: var(--sidebar-teal);
+    color: #fffdf8;
     font-size: 11px;
     font-weight: 600;
   }
@@ -234,10 +249,15 @@
     gap: 8px;
     flex: none;
     padding: 6px 10px 8px 16px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--sidebar-line);
     font-size: 12.5px;
   }
   .spacer {
     flex: 1;
+  }
+  @media (pointer: coarse) {
+    .new {
+      min-height: 44px;
+    }
   }
 </style>

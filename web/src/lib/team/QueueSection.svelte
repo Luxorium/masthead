@@ -140,11 +140,15 @@
 
 <style>
   .queue {
+    --team-paper: color-mix(in srgb, var(--bg) 94%, #d9c5a3);
+    --team-line: color-mix(in srgb, var(--border) 78%, #a38367);
+    --team-teal: color-mix(in srgb, var(--text) 68%, #39766d);
     margin: 8px 4px 4px;
     padding: 10px 10px 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--raised);
+    border: 1px solid var(--team-line);
+    border-left: 3px solid color-mix(in srgb, var(--team-teal) 68%, var(--team-line));
+    border-radius: 10px;
+    background: var(--team-paper);
   }
   h3 {
     display: flex;
@@ -162,10 +166,10 @@
   .level {
     margin-bottom: 8px;
     padding: 8px 10px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--team-line);
     border-left: 3px solid var(--tier);
-    border-radius: var(--radius);
-    background: var(--bg);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg) 90%, #e0d2b9);
   }
   .level-head {
     display: flex;
@@ -179,7 +183,7 @@
   }
   .count {
     font-size: 12.5px;
-    color: var(--muted);
+    color: var(--team-teal);
   }
   ul {
     list-style: none;
@@ -194,10 +198,18 @@
     align-items: baseline;
     column-gap: 8px;
     min-width: 0;
+    padding: 4px 6px;
+    border-left: 1px solid var(--team-line);
+    border-radius: 0 5px 5px 0;
+    background: color-mix(in srgb, var(--raised) 62%, transparent);
     font-size: 13px;
   }
   .name {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-weight: 600;
   }
   .title {
@@ -231,13 +243,17 @@
     gap: 8px;
     min-height: 30px;
     margin-top: 6px;
+    padding-top: 7px;
+    border-top: 1px solid var(--team-line);
     font-size: 13px;
+    color: var(--text);
   }
   .stepper {
     display: inline-flex;
     align-items: center;
     border: 1px solid var(--border-strong);
     border-radius: 6px;
+    background: var(--raised);
     overflow: hidden;
   }
   .stepper button {
@@ -247,14 +263,22 @@
     line-height: 1;
   }
   .stepper button:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--text) 8%, transparent);
+    background: color-mix(in srgb, #628b80 17%, var(--raised));
+  }
+  .stepper button:focus-visible {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--team-teal);
+    outline-offset: -2px;
   }
   .stepper output {
-    min-width: 30px;
+    min-width: 38px;
+    padding: 0 4px;
     text-align: center;
     font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    color: var(--team-teal);
   }
   @media (pointer: coarse) {
     .stepper button {
@@ -270,6 +294,9 @@
     .title {
       order: 3;
       flex-basis: 100%;
+      padding-left: 2px;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
   }
 </style>

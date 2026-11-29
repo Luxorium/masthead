@@ -171,6 +171,7 @@ try {
     const p = await ctx.newPage();
     await p.goto(base);
     await p.waitForSelector(`text=${SIGN_IN}`, { timeout: 10_000 });
+    check('browser sign-in shows the explicit web launcher commands', await p.locator('.signed-out code').allTextContents().then((commands) => commands.join(' | ') === 'masthead open | masthead.cmd open'));
     check('no key shows the sign-in message', (await p.getByRole('button', { name: 'Try again' }).count()) === 0);
     await p.goto(`${base}?key=not-the-key`);
     await p.waitForSelector('button:has-text("Try again")', { timeout: 15_000 });
@@ -227,6 +228,12 @@ try {
   await axeCheck(page, 'first load');
   await page.locator('.example').first().click();
   check('an example prompt fills the box without sending', (await page.locator('textarea').inputValue()).startsWith('Look through this folder') && (await page.locator('.user .bubble').count()) === 0);
+  check('the example leaves focus in the message box', await page.locator('#message').evaluate((el) => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  check('Escape leaves the new-chat message box without clearing the draft', await page.locator('#message').evaluate((el) => el !== document.activeElement && el.value.startsWith('Look through this folder')));
+  await page.locator('#message').fill('Keep my draft.');
+  await page.getByRole('button', { name: 'Draft a README' }).click();
+  check('an example prompt preserves existing draft text', (await page.locator('#message').inputValue()) === 'Keep my draft.\n\nWrite a short README for this project.');
   await page.locator('textarea').fill('');
 
   // Settings popup: opens from the gear with Enter, Escape closes it and gives focus back.
@@ -1098,6 +1105,15 @@ try {
     check('phone: the chat list starts closed', (await p.locator('aside.left').count()) === 0);
     await p.screenshot({ path: `${shots}/6-phone-new-light.png` });
     await axeCheck(p, 'phone, new chat');
+    const folder = p.getByRole('button', { name: /^Folder/ });
+    await folder.tap();
+    const picker = p.getByRole('dialog', { name: 'Choose a folder' });
+    check('phone: the folder chooser fits on screen and takes focus', await picker.evaluate((el) => {
+      const { top, right, bottom, left } = el.getBoundingClientRect();
+      return top >= 0 && right <= innerWidth && bottom <= innerHeight && left >= 0 && el.contains(document.activeElement);
+    }));
+    await p.keyboard.press('Escape');
+    check('phone: Escape closes the folder chooser and returns focus', !(await picker.count()) && await folder.evaluate((el) => el === document.activeElement));
     await p.getByRole('button', { name: 'Show chats' }).tap();
     await p.locator('aside.left .open').first().waitFor();
     await p.screenshot({ path: `${shots}/7-phone-drawer-light.png` });

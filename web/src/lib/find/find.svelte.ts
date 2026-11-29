@@ -250,7 +250,7 @@ class Find {
 
 /** Moves focus into the chat itself (its scrolling area), out of the message box. */
 export function focusChat(): boolean {
-  const area = document.querySelector<HTMLElement>('main .scroll');
+  const area = document.querySelector<HTMLElement>('main .scroll, main .new-chat');
   if (!area) return false;
   if (!area.hasAttribute('tabindex')) area.tabIndex = -1;
   area.focus({ preventScroll: true });

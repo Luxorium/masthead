@@ -9,11 +9,13 @@
 
   let { onclose }: { onclose: () => void } = $props();
   let typed = $state(store.newCwd);
+  let dialog: HTMLDivElement;
 
   onMount(() => {
     // A listing from the last time the picker was open must not be shown or chosen.
     store.dirs = null;
     store.send({ t: 'dirs', path: store.newCwd });
+    dialog.focus({ preventScroll: true });
   });
 
   $effect(() => {
@@ -31,7 +33,18 @@
   }
 </script>
 
-<div class="picker" role="dialog" aria-label={T.folder.dialog}>
+<div
+  class="picker"
+  role="dialog"
+  aria-label={T.folder.dialog}
+  tabindex="-1"
+  bind:this={dialog}
+  onkeydown={(e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    onclose();
+  }}
+>
   <form
     onsubmit={(e) => {
       e.preventDefault();
@@ -65,8 +78,8 @@
   .picker {
     position: absolute;
     left: 0;
-    bottom: 32px;
-    z-index: 10;
+    bottom: calc(100% + 6px);
+    z-index: 20;
     display: flex;
     flex-direction: column;
     width: 380px;
@@ -90,7 +103,7 @@
     font-size: 12.5px;
   }
   .list {
-    max-height: 260px;
+    max-height: min(260px, 27dvh);
     overflow-y: auto;
     padding: 4px;
   }
@@ -122,5 +135,26 @@
     gap: 6px;
     padding: 8px;
     border-top: 1px solid var(--border);
+  }
+  @media (max-width: 599px), (max-height: 719px) {
+    .picker {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      bottom: auto;
+      transform: translate(-50%, -50%);
+      max-height: calc(100dvh - 24px);
+    }
+    .list {
+      max-height: 45dvh;
+    }
+  }
+  @media (pointer: coarse) {
+    input {
+      min-height: 44px;
+    }
+    .list button {
+      min-height: 44px;
+    }
   }
 </style>

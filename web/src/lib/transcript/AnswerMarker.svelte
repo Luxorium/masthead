@@ -28,7 +28,7 @@
     gap: 7px;
     margin: 0 0 8px;
     padding: 3px 12px 3px 4px;
-    min-height: 28px;
+    min-height: 34px;
     border: 1px solid var(--border-strong);
     border-radius: 999px;
     background: var(--raised);
@@ -38,6 +38,7 @@
   }
   .answer-marker:hover {
     border-color: var(--muted);
+    background: var(--surface-hover);
   }
   .mark {
     display: inline-grid;
@@ -51,7 +52,7 @@
     font-size: 13px;
     font-weight: 600;
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 599px) {
     .answer-marker {
       min-height: 44px;
     }

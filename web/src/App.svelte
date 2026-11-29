@@ -77,7 +77,7 @@
   const teamDrawer = $derived(showPanel && !ui.wide);
   const drawerOpen = $derived(sidebarDrawer || teamDrawer);
   const columns = $derived(
-    [ui.sidebarOpen && !ui.narrow ? '264px' : '', 'minmax(0, 1fr)', showPanel && ui.wide ? `${ui.teamWidth}px` : ''].filter(Boolean).join(' '),
+    [ui.sidebarOpen && !ui.narrow ? 'var(--sidebar-width)' : '', 'minmax(0, 1fr)', showPanel && ui.wide ? `${ui.teamWidth}px` : ''].filter(Boolean).join(' '),
   );
 
   function closeDrawers() {
@@ -109,6 +109,13 @@
   });
 
   const path = $derived(store.viewAgent && store.viewAgent.parentId ? store.pathTo(store.viewAgent.id) : []);
+
+  /** Adds an editable prompt while keeping any text the person already wrote. */
+  function useExample(text: string) {
+    const draft = store.composerFor(store.composerKey);
+    draft.text = draft.text ? `${draft.text}\n\n${text}` : text;
+    find.focusMessage();
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -116,6 +123,56 @@
 {#snippet code(text: string)}
   <!-- Backticks in a string from text.ts mark a command, shown in code style. -->
   {#each text.split('`') as part, i (i)}{#if i % 2}<code>{part}</code>{:else}{part}{/if}{/each}
+{/snippet}
+
+{#snippet dock()}
+  <div class="dock">
+    <div class="column">
+      {#each remoteRequests as request (request.id)}
+        <DeviceRequestCard {request} />
+      {/each}
+      <!-- Every device sees what is waiting; a read-only one is told it cannot answer (PermissionCard). -->
+      {#each store.convPending as request (request.id)}
+        <PermissionCard {request} />
+      {/each}
+      {#each store.currentFolderChecks as request (request.id)}
+        <FolderCheckCard {request} />
+      {/each}
+      <CompactCard />
+      <!-- Messages between agents held back (meta.messageGuard), with Allow more. -->
+      <GuardCard />
+      <CompactProgress />
+      {#if store.viewAgent?.archived}
+        <div class="archived-note" role="note">
+          <span class="archived-tag">{T.compact.archivedLabel}</span>
+          <span class="archived-words">{T.compact.archivedNote}</span>
+          {#if store.mayAct}
+            <button class="btn" title={T.compact.restoreTitle} onclick={() => store.viewAgent && store.restoreAgent(store.viewAgent.id)}>{T.compact.restore}</button>
+          {/if}
+        </div>
+      {:else if store.mayAct}
+        {#key store.composerKey}
+          <Composer />
+        {/key}
+      {/if}
+      {#if !store.mayAct}
+        <div class="role-line" role="note">
+          <p>{store.deviceRole === 'approve' ? T.device.roleApprove : T.device.roleRead}</p>
+          <p>{T.device.askMore}</p>
+          {#if store.mayStop && store.convId && (store.lead?.status === 'running' || store.liveCount > 0)}
+            <div class="role-stops">
+              {#if store.lead?.status === 'running'}
+                <button class="btn" title={T.composer.stopTitle} onclick={() => store.convId && store.send({ t: 'interrupt', convId: store.convId })}>{T.device.stopReply}</button>
+              {/if}
+              {#if store.liveCount > 0}
+                <button class="btn danger" onclick={() => store.convId && store.send({ t: 'stop_all', convId: store.convId })}>{T.composer.stopAll}</button>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </div>
 {/snippet}
 
 {#if store.signedOut === 'device' || store.signedOut === 'withdrawn'}
@@ -145,9 +202,11 @@
   {/if}
 
   <main inert={drawerOpen}>
-    <header>
+    <header class:untitled={!store.conv}>
       {#if !ui.sidebarOpen || ui.narrow}
-        <button class="btn ghost icon" onclick={() => (ui.sidebarOpen = true)} title={T.shell.showChats} aria-label={T.shell.showChats}>☰</button>
+        <button class="btn ghost icon" onclick={() => (ui.sidebarOpen = true)} title={T.shell.showChats} aria-label={T.shell.showChats} aria-expanded={ui.sidebarOpen}>
+          <span class="sidebar-icon" aria-hidden="true"></span>
+        </button>
       {/if}
       <div class="title">
         {#if store.conv}
@@ -156,6 +215,7 @@
             <input
               class="rename"
               bind:value={titleDraft}
+              aria-label={T.shell.rename}
               autofocus
               maxlength="120"
               onblur={() => finishRename(true)}
@@ -164,7 +224,7 @@
                 else if (e.key === 'Escape') finishRename(false);
               }}
             />
-          {:else if store.mayAct}
+          {:else if store.mayAct && store.currentFolderChecks.length === 0}
             <button class="title-btn" onclick={startRename} title={T.shell.rename}>{store.conv.title}</button>
           {:else}
             <!-- A device that may not act cannot rename (the server refuses it): the title is just words. -->
@@ -204,6 +264,28 @@
       <SettingsView />
     {:else if store.app && !store.canRun}
       <FirstRun />
+    {:else if store.convId === null}
+      <div class="new-chat">
+        <div class="launch">
+          <div class="welcome">
+            <img src="/favicon.svg" alt="" width="40" height="40" />
+            <h1>{T.empty.heading}</h1>
+            {#if store.mayAct}<p>{T.empty.intro}</p>{/if}
+          </div>
+          {@render dock()}
+          {#if store.creating}
+            <p class="starting" role="status"><span class="dot running" aria-hidden="true"></span>{T.composer.starting}</p>
+          {:else if store.mayAct}
+            <div class="examples" role="group" aria-label={T.empty.examplesLabel}>
+              {#each T.empty.examples as example (example.label)}
+                <button class="example" onclick={() => useExample(example.prompt)}>
+                  {example.label}<span aria-hidden="true">↗</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      </div>
     {:else}
       {#if path.length > 1}
         <nav class="crumbs" aria-label={T.shell.breadcrumb}>
@@ -215,56 +297,7 @@
         </nav>
       {/if}
       <Transcript />
-      <div class="dock">
-        <div class="column">
-          {#each remoteRequests as request (request.id)}
-            <DeviceRequestCard {request} />
-          {/each}
-          <!-- Every device sees what is waiting; a read-only one is told it cannot answer (PermissionCard). -->
-          {#each store.convPending as request (request.id)}
-            <PermissionCard {request} />
-          {/each}
-          {#each store.currentFolderChecks as request (request.id)}
-            <FolderCheckCard {request} />
-          {/each}
-          <CompactCard />
-          <!-- Messages between agents held back (meta.messageGuard), with Allow more. -->
-          <GuardCard />
-          <CompactProgress />
-          {#if store.viewAgent?.archived}
-            <!-- An archived helper: its chat reads, but it cannot be given work until restored. -->
-            <div class="archived-note" role="note">
-              <span class="archived-tag">{T.compact.archivedLabel}</span>
-              <span class="archived-words">{T.compact.archivedNote}</span>
-              {#if store.mayAct}
-                <button class="btn" title={T.compact.restoreTitle} onclick={() => store.viewAgent && store.restoreAgent(store.viewAgent.id)}>{T.compact.restore}</button>
-              {/if}
-            </div>
-          {:else if store.mayAct}
-            {#key store.composerKey}
-              <Composer />
-            {/key}
-          {/if}
-          {#if !store.mayAct}
-            <!-- A remote device whose role cannot send: say plainly what it may do, and how to get more,
-                 in place of the message box. A device that may stop gets the stops the message box held. -->
-            <div class="role-line" role="note">
-              <p>{store.deviceRole === 'approve' ? T.device.roleApprove : T.device.roleRead}</p>
-              <p>{T.device.askMore}</p>
-              {#if store.mayStop && store.convId && (store.lead?.status === 'running' || store.liveCount > 0)}
-                <div class="role-stops">
-                  {#if store.lead?.status === 'running'}
-                    <button class="btn" title={T.composer.stopTitle} onclick={() => store.convId && store.send({ t: 'interrupt', convId: store.convId })}>{T.device.stopReply}</button>
-                  {/if}
-                  {#if store.liveCount > 0}
-                    <button class="btn danger" onclick={() => store.convId && store.send({ t: 'stop_all', convId: store.convId })}>{T.composer.stopAll}</button>
-                  {/if}
-                </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      </div>
+      {@render dock()}
     {/if}
   </main>
 
@@ -291,8 +324,12 @@
     padding: 24px;
   }
   .signed-out-box {
-    max-width: 440px;
-    text-align: center;
+    max-width: 460px;
+    padding: 28px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--raised);
+    box-shadow: var(--shadow);
   }
   .signed-out-box h1 {
     margin: 0 0 12px;
@@ -319,11 +356,14 @@
   header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 48px;
+    gap: 8px;
+    height: var(--toolbar-height);
     flex: none;
-    padding: 0 12px 0 16px;
+    padding-inline: var(--chat-gutter);
     border-bottom: 1px solid var(--border);
+  }
+  header.untitled .title {
+    color: var(--muted);
   }
   .title {
     display: flex;
@@ -334,12 +374,17 @@
   }
   .title-btn,
   .title-text {
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 650;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 60%;
+    max-width: 100%;
     text-align: left;
+  }
+  .title-btn:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
   .rename {
     flex: 1;
@@ -397,10 +442,12 @@
   }
   .team-btn {
     flex: none;
-    padding: 4px 12px;
+    padding: 6px 12px;
     border: 1px solid var(--border-strong);
-    border-radius: 999px;
+    border-radius: 8px;
+    background: var(--raised);
     font-size: 13px;
+    font-weight: 600;
     color: var(--muted);
   }
   @media (pointer: coarse) {
@@ -414,9 +461,31 @@
     color: var(--text);
     border-color: var(--muted);
   }
+  .team-btn.on {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
   .icon {
-    padding: 4px 8px;
-    font-size: 16px;
+    flex: none;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  .sidebar-icon {
+    display: block;
+    width: 18px;
+    height: 15px;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+  }
+  .sidebar-icon::before {
+    content: '';
+    display: block;
+    width: 6px;
+    height: 100%;
+    border-right: 1.5px solid currentColor;
   }
   .banner {
     display: flex;
@@ -439,7 +508,7 @@
     align-items: center;
     gap: 6px;
     flex: none;
-    padding: 6px 16px;
+    padding: 7px var(--chat-gutter);
     border-bottom: 1px solid var(--border);
     font-size: 13px;
     color: var(--muted);
@@ -466,14 +535,87 @@
   }
   .dock {
     flex: none;
-    padding: 0 20px 14px;
+    padding: 0 var(--chat-gutter) calc(14px + env(safe-area-inset-bottom));
   }
   .column {
-    max-width: 768px;
+    max-width: var(--chat-width);
     margin: 0 auto;
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .new-chat {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 28px var(--chat-gutter) max(28px, env(safe-area-inset-bottom));
+  }
+  .launch {
+    width: 100%;
+    max-width: 672px;
+    margin: auto;
+  }
+  .welcome {
+    margin-bottom: clamp(22px, 4vh, 34px);
+  }
+  .welcome img {
+    display: block;
+    margin-bottom: 17px;
+    border-radius: 8px;
+  }
+  .welcome h1 {
+    margin: 0;
+    font: 400 clamp(2rem, 5vw, 3.5rem)/1.05 var(--serif);
+    letter-spacing: -0.045em;
+    text-wrap: balance;
+  }
+  .welcome p {
+    margin: 10px 0 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .new-chat .dock {
+    padding: 0;
+  }
+  .examples {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 22px;
+  }
+  .example {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 9px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 550;
+    text-align: start;
+  }
+  .example span {
+    color: var(--accent);
+    font-size: 16px;
+    line-height: 1;
+  }
+  .example:hover {
+    color: var(--text);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .starting {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 0;
+    color: var(--muted);
+    font-size: 13px;
   }
   .toast {
     position: fixed;
@@ -509,16 +651,27 @@
     position: fixed;
     inset: 0;
     z-index: 15;
-    background: rgb(0 0 0 / 35%);
+    background: rgb(15 13 11 / 46%);
+  }
+  .shell.phone {
+    --toolbar-height: 56px;
+    --chat-gutter: 14px;
   }
   .shell.phone header {
-    height: 56px;
-    padding: 0 8px;
+    padding-inline: 8px 12px;
   }
-  .shell.phone .dock {
-    padding: 0 10px calc(10px + env(safe-area-inset-bottom));
+  .shell.phone .examples {
+    grid-template-columns: 1fr;
+    gap: 5px;
+    margin-top: 16px;
   }
-  .dock {
-    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  .shell.phone .example {
+    padding-block: 7px;
+  }
+  @media (pointer: coarse) {
+    .icon {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 </style>

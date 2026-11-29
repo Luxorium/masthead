@@ -9,6 +9,7 @@
 </script>
 
 <div class="user">
+  <div class="author">{T.team.you}</div>
   <div class="bubble">
     {#if Array.isArray(item.images) && item.images.length > 0}
       <Thumbs refs={item.images} label={T.images.sent} />
@@ -29,15 +30,31 @@
 <style>
   .user {
     display: flex;
+    flex-direction: column;
     justify-content: flex-end;
+    align-items: flex-end;
+  }
+  .author {
+    margin: 0 4px 4px;
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 650;
+    letter-spacing: 0.025em;
   }
   .bubble {
     max-width: 85%;
     padding: 9px 14px;
-    border-radius: 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px 14px 4px 14px;
     background: var(--user-bubble);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 599px) {
+    .bubble {
+      max-width: 94%;
+    }
   }
   .answer-head {
     margin-bottom: 4px;

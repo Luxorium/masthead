@@ -61,18 +61,29 @@
   }
   .inbound-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
-    font-size: 13px;
+    gap: 4px 7px;
+    padding: 5px 10px;
+    font-size: 12.5px;
     color: var(--muted);
   }
   .who {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    padding: 2px 4px;
+    border-radius: 5px;
     font-weight: 600;
     color: var(--text);
   }
   .who:hover {
     text-decoration: underline;
+  }
+  .who:focus-visible,
+  .gist:focus-visible,
+  .toggle:focus-visible {
+    outline-offset: -2px;
   }
   .state {
     color: var(--warn);
@@ -85,13 +96,21 @@
     text-overflow: ellipsis;
     text-align: left;
     color: var(--faint);
+    border-radius: 5px;
   }
   .gist:hover {
     color: var(--text);
+    background: var(--surface-hover);
   }
   .toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex: none;
     margin-left: auto;
+    min-height: 30px;
+    padding: 3px 6px;
+    border-radius: 5px;
     font-size: 12.5px;
     color: var(--faint);
   }
@@ -101,5 +120,19 @@
   .inbound-body {
     padding: 2px 12px 12px;
     font-size: 14.5px;
+  }
+  @media (pointer: coarse), (max-width: 599px) {
+    .who,
+    .gist,
+    .toggle {
+      min-height: 44px;
+    }
+    .gist {
+      flex-basis: 100%;
+      order: 1;
+    }
+    .toggle {
+      margin-left: auto;
+    }
   }
 </style>

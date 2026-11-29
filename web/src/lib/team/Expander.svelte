@@ -16,7 +16,7 @@
     height: 13px;
     border: 1px solid var(--guide, var(--border-strong));
     border-radius: 3px;
-    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 95%, #d9c5a3);
     color: var(--muted);
   }
   /* Inside the border the box is 11 px: the bars cross on pixel 5, the middle one. */

@@ -26,6 +26,7 @@
   const draft = store.composerFor(key);
   let area = $state<HTMLTextAreaElement | null>(null);
   let picker = $state<HTMLInputElement | null>(null);
+  let folderToggle = $state<HTMLButtonElement | null>(null);
   let choosingFolder = $state(false);
   let dragging = $state(false);
 
@@ -66,8 +67,15 @@
 
   // Typing anywhere starts in the box when a conversation or agent is opened (this mounts then).
   $effect(() => {
-    if (!store.currentFolderChecks.length) area?.focus();
+    // Keep the desktop keyboard shortcut, but don't raise the on-screen keyboard on a phone.
+    if (!store.currentFolderChecks.length && !untrack(() => ui.phone)) area?.focus();
   });
+
+  async function closeFolderPicker() {
+    choosingFolder = false;
+    await tick();
+    if (folderToggle?.isConnected) folderToggle.focus();
+  }
 
   function submit() {
     if (!canSend) return;
@@ -330,12 +338,12 @@
 <div class="under">
   {#if isNew}
     <div class="folder">
-      <button class="chip" onclick={() => (choosingFolder = !choosingFolder)} title={T.composer.folderTitle} aria-expanded={choosingFolder}>
+      <button bind:this={folderToggle} class="chip" onclick={() => (choosingFolder = !choosingFolder)} title="{T.composer.folderTitle}: {store.newCwd}" aria-expanded={choosingFolder}>
         <span class="muted">{T.composer.folder}</span>
         <span class="mono">{shortPath(store.newCwd, store.app?.home)}</span>
       </button>
       {#if choosingFolder}
-        <FolderPicker onclose={() => (choosingFolder = false)} />
+        <FolderPicker onclose={() => void closeFolderPicker()} />
       {/if}
     </div>
     {#if teams.length > 1 || (teams.length === 1 && teams[0].id !== (store.settings?.defaultProfile ?? 'claude'))}
@@ -379,18 +387,22 @@
   }
   .composer {
     border: 1px solid var(--border-strong);
-    border-radius: 16px;
+    border-radius: 14px;
     background: var(--raised);
-    box-shadow: var(--shadow);
-    transition: border-color 0.15s;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent), var(--shadow);
+    transition: border-color 0.15s, box-shadow 0.15s;
   }
   .composer:focus-within {
-    border-color: var(--muted);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
   }
   .composer.direct,
   .composer.direct:focus-within {
     border-color: var(--tier);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--tier) 35%, transparent), var(--shadow);
+  }
+  .composer.direct:focus-within {
+    box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px color-mix(in srgb, var(--tier) 35%, transparent), var(--shadow);
   }
   .addressee {
     display: flex;
@@ -416,6 +428,7 @@
   .back:hover {
     border-color: var(--border-strong);
     color: var(--text);
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 7%, transparent));
   }
   .composer.dragging {
     border-color: var(--accent);
@@ -425,13 +438,14 @@
     display: flex;
     align-items: flex-end;
     gap: 6px;
-    padding: 8px;
+    padding: 9px;
   }
   textarea {
     flex: 1;
     min-height: 32px;
     max-height: 260px;
-    padding: 5px 4px;
+    min-width: 0;
+    padding: 6px 7px;
     border: 0;
     outline: 0;
     resize: none;
@@ -446,10 +460,6 @@
       width: 44px !important;
       height: 44px !important;
     }
-    .thumb button {
-      width: 32px !important;
-      height: 32px !important;
-    }
     .back,
     .chip {
       min-height: 44px;
@@ -461,24 +471,24 @@
   }
   .round {
     flex: none;
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     font-size: 17px;
     line-height: 1;
     color: var(--muted);
   }
   .round:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--text) 8%, transparent);
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 8%, transparent));
     color: var(--text);
   }
   .round.send {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent, #fff);
   }
   .round.send:hover:not(:disabled) {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent, #fff);
     opacity: 0.88;
   }
   .round.stop {
@@ -526,8 +536,8 @@
   }
   .thumb button {
     position: absolute;
-    top: -6px;
-    right: -6px;
+    top: -4px;
+    right: -4px;
     width: 20px;
     height: 20px;
     border-radius: 50%;
@@ -541,9 +551,21 @@
     align-items: center;
     gap: 8px;
     min-height: 26px;
+    min-width: 0;
     padding: 0 6px;
     font-size: 12.5px;
     color: var(--muted);
+  }
+  .under > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .under :global(.chip-wrap) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .under :global(.chip-wrap > .chip) {
+    max-width: 100%;
   }
   .spacer {
     flex: 1;
@@ -551,6 +573,7 @@
   .folder {
     position: relative;
     min-width: 0;
+    max-width: 100%;
   }
   .chip {
     display: inline-flex;
@@ -564,6 +587,7 @@
     white-space: nowrap;
   }
   .chip .mono {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -578,6 +602,7 @@
   }
   .chip:hover:not(.static) {
     border-color: var(--border-strong);
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 7%, transparent));
   }
   .chip.static {
     min-width: 0;
@@ -593,5 +618,61 @@
   .sep {
     margin: 0 3px;
     color: var(--faint);
+  }
+  @media (pointer: coarse), (max-width: 599px) {
+    .thumb button {
+      top: -4px;
+      right: -4px;
+      width: 44px;
+      height: 44px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      background: transparent;
+      color: transparent;
+      font-size: 0;
+    }
+    .thumb button::before {
+      content: '×';
+      display: grid;
+      width: 22px;
+      height: 22px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--text);
+      color: var(--bg);
+      font-size: 13px;
+      line-height: 1;
+    }
+  }
+  @media (max-width: 599px) {
+    .under {
+      flex-wrap: wrap;
+      align-items: center;
+      row-gap: 6px;
+    }
+    .spacer {
+      display: none;
+    }
+    .meta {
+      flex: 1 1 100%;
+      white-space: normal;
+    }
+    .round {
+      width: 44px;
+      height: 44px;
+    }
+    .back,
+    .chip {
+      min-height: 44px;
+    }
+    .under :global(.chip-wrap > .chip) {
+      min-height: 44px;
+    }
+    textarea {
+      min-height: 44px;
+      padding-top: 10px;
+      font-size: 16px;
+    }
   }
 </style>

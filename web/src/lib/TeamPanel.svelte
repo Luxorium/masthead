@@ -34,9 +34,13 @@
     const up = () => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('lostpointercapture', up);
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
   }
 </script>
 
@@ -115,30 +119,37 @@
     flex-direction: column;
     /* A drawer on narrower screens; a column (sized by the grid in App.svelte) on wide ones. */
     width: min(400px, 88vw);
+    min-width: 0;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     border-left: 1px solid var(--border);
-    background: var(--bg);
+    background: var(--raised);
   }
   aside.column {
     width: auto;
   }
   .resize {
     position: absolute;
-    left: -3px;
+    left: 0;
     top: 0;
     bottom: 0;
     z-index: 2;
     width: 7px;
     cursor: col-resize;
+    touch-action: none;
   }
-  .resize:hover,
+  .resize:hover {
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+  }
   .resize:focus-visible {
-    background: color-mix(in srgb, var(--accent) 35%, transparent);
-    outline: none;
+    background: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   section {
-    padding: 10px 8px 14px;
+    min-width: 0;
+    padding: 14px 10px 18px;
     border-bottom: 1px solid var(--border);
   }
   section.grow {
@@ -148,20 +159,22 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    /* A whole-pixel height (32 + 2 × 10 + 1) that never shrinks, so the outline below starts on a whole pixel. */
     flex: none;
     box-sizing: border-box;
-    height: 53px;
-    padding: 10px 10px 10px 16px;
+    height: var(--toolbar-height, 64px);
+    padding: 10px 12px 10px 18px;
     border-bottom: 1px solid var(--border);
   }
   .head h2 {
     flex: 1;
   }
   .close {
-    min-width: 32px;
+    min-width: 36px;
+    min-height: 36px;
     padding: 2px 8px;
-    font-size: 16px;
+    border-radius: 8px;
+    font-size: 20px;
+    line-height: 1;
   }
   .chat-team {
     margin: 6px 12px 0;
@@ -169,38 +182,40 @@
   .chat-tidy {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 10px 8px 0;
+    gap: 8px;
+    margin: 14px 8px 0;
     color: var(--muted);
+    line-height: 1.4;
   }
   .chat-tidy input {
     accent-color: var(--accent);
+    flex: none;
   }
   @media (pointer: coarse) {
     .chat-tidy {
       min-height: 44px;
     }
-    /* Holds the 44 px close button. */
-    .head {
-      height: 65px;
+    .close {
+      min-width: 44px;
+      min-height: 44px;
     }
   }
   .memory {
-    margin-top: 12px;
-    padding-left: 8px;
+    margin: 12px 8px 0;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
   }
   h2 {
     display: flex;
     align-items: center;
     margin: 0;
-    font-size: 11px;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 19px;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--faint);
+    letter-spacing: 0;
+    color: var(--text);
   }
   .small {
-    margin: 6px 0 0;
     font-size: 12.5px;
   }
 </style>

@@ -38,6 +38,7 @@
     align-items: center;
     gap: 7px;
     font-size: 12.5px;
+    font-weight: 600;
     color: var(--muted);
   }
   .mark {
@@ -47,12 +48,12 @@
     height: 18px;
     border-radius: 50%;
     border: 1px solid var(--border-strong);
-    font-family: var(--serif);
     font-size: 12px;
     font-weight: 600;
   }
   .q {
     margin: 8px 0 4px;
+    font-size: 15.5px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
@@ -69,10 +70,11 @@
     list-style: none;
   }
   .opts li {
-    padding: 2px 10px;
+    padding: 4px 10px;
     border: 1px solid var(--border-strong);
     border-radius: 999px;
-    font-size: 13px;
+    background: var(--surface-hover);
+    font-size: 12.5px;
     overflow-wrap: anywhere;
   }
 </style>

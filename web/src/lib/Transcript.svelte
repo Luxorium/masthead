@@ -16,13 +16,6 @@
   import UserItem from './transcript/UserItem.svelte';
   import { T } from './text.ts';
 
-  /** Puts an example in the message box and focuses it, so the person can edit before sending. */
-  async function useExample(text: string) {
-    store.composerFor(store.composerKey).text = text;
-    await tick();
-    document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus();
-  }
-
   let scroller = $state<HTMLDivElement | null>(null);
   let pinned = $state(true);
 
@@ -135,18 +128,7 @@
 <div class="scroll" bind:this={scroller} onscroll={onScroll}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="column" onclick={handleCopyClick}>
-    {#if store.convId === null}
-      <div class="hello">
-        <h1>{T.empty.heading}</h1>
-        <p class="muted">{T.empty.intro}</p>
-        <!-- Example prompts teach by showing; a click puts the text in the box, it does not send. -->
-        <div class="examples" role="group" aria-label={T.empty.examplesLabel}>
-          {#each T.empty.examples as example (example)}
-            <button class="example" onclick={() => useExample(example)}>{example}</button>
-          {/each}
-        </div>
-      </div>
-    {:else if items.length === 0 && !draft && agent && agent.status !== 'running' && agent.status !== 'queued'}
+    {#if items.length === 0 && !draft && agent && agent.status !== 'running' && agent.status !== 'queued'}
       <p class="muted center">{T.empty.nothingYet}</p>
     {/if}
 
@@ -163,7 +145,7 @@
       {#if item.kind === 'user'}
         <UserItem {item} />
       {:else if item.kind === 'text'}
-        <TextItem {item} />
+        <TextItem {item} {agent} />
       {:else if item.kind === 'thinking'}
         <ThinkingItem {item} />
       {:else if item.kind === 'tool' && askQuestions(item)}
@@ -199,11 +181,11 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 24px 20px 12px;
+    padding: 20px var(--chat-gutter) 12px;
     scroll-behavior: auto;
   }
   .column {
-    max-width: 768px;
+    max-width: var(--chat-width);
     margin: 0 auto;
     display: flex;
     flex-direction: column;
@@ -238,53 +220,17 @@
   }
   .earlier {
     align-self: center;
-    min-height: 32px;
-    padding: 4px 14px;
+    min-height: 36px;
+    padding: 5px 14px;
     border: 1px solid var(--border);
     border-radius: 999px;
+    background: var(--raised);
     color: var(--muted);
     font-size: 13px;
   }
   .earlier:hover {
     color: var(--text);
     border-color: var(--border-strong);
-  }
-  .hello {
-    margin: 18vh 0 8px;
-    text-align: center;
-  }
-  .examples {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    margin-top: 22px;
-  }
-  .example {
-    max-width: 100%;
-    padding: 8px 14px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--raised);
-    color: var(--muted);
-    font-size: 14px;
-    text-align: left;
-  }
-  @media (pointer: coarse) {
-    .example {
-      min-height: 44px;
-    }
-  }
-  .example:hover {
-    border-color: var(--border-strong);
-    color: var(--text);
-  }
-  .hello h1 {
-    margin: 0 0 8px;
-    font-family: var(--serif);
-    font-size: 32px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
   }
   .center {
     text-align: center;
@@ -295,20 +241,36 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13.5px;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 30px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: 13px;
+    line-height: 1.35;
     color: var(--muted);
-    min-height: 22px;
   }
   .jump {
     position: absolute;
     left: 50%;
     bottom: 120px;
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     border: 1px solid var(--border-strong);
     background: var(--raised);
     box-shadow: var(--shadow);
     transform: translateX(-50%);
+  }
+  @media (pointer: coarse), (max-width: 599px) {
+    .earlier {
+      min-height: 44px;
+    }
+    .jump {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>

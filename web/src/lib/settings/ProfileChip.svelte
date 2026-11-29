@@ -117,6 +117,17 @@
     border-radius: var(--radius);
     box-shadow: var(--shadow);
   }
+  @media (max-width: 599px), (max-height: 719px) {
+    .menu {
+      position: fixed;
+      top: 50%;
+      bottom: auto;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      max-height: calc(100dvh - 24px);
+      overflow-y: auto;
+    }
+  }
   .item {
     width: 100%;
     display: flex;

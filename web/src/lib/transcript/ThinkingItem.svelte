@@ -13,7 +13,12 @@
 
 <style>
   .thinking summary {
-    font-size: 13.5px;
+    display: list-item;
+    width: fit-content;
+    min-height: 32px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 13px;
     color: var(--muted);
     cursor: pointer;
   }
@@ -23,5 +28,11 @@
     border-left: 2px solid var(--border);
     color: var(--muted);
     font-size: 14px;
+    line-height: 1.55;
+  }
+  @media (pointer: coarse), (max-width: 599px) {
+    .thinking summary {
+      min-height: 44px;
+    }
   }
 </style>

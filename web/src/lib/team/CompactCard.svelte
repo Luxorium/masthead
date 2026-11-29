@@ -62,10 +62,14 @@
 
 <style>
   .card {
+    --team-paper: color-mix(in srgb, var(--bg) 92%, #ddc9a9);
+    --team-line: color-mix(in srgb, var(--border-strong) 78%, #a38367);
+    --team-rust: color-mix(in srgb, var(--text) 67%, #a45f4b);
     padding: 12px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 12px;
-    background: var(--raised);
+    border: 1px solid var(--team-line);
+    border-left: 4px solid var(--team-rust);
+    border-radius: 10px;
+    background: var(--team-paper);
     box-shadow: var(--shadow);
   }
   h2 {
@@ -84,24 +88,41 @@
     list-style: none;
     max-height: 40vh;
     overflow-y: auto;
+    border-top: 1px solid var(--team-line);
+    border-bottom: 1px solid var(--team-line);
   }
   label {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
-    padding: 4px 0;
+    padding: 6px 5px;
+    border-radius: 5px;
     font-size: 14px;
     min-width: 0;
   }
+  li + li label {
+    border-top: 1px solid color-mix(in srgb, var(--team-line) 62%, transparent);
+  }
+  label:hover {
+    background: color-mix(in srgb, #628b80 10%, var(--team-paper));
+  }
   label input {
-    accent-color: var(--accent);
+    accent-color: var(--team-rust);
+    flex: none;
   }
   .who {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 600;
   }
   .job {
-    flex: none;
+    flex: 0 1 36%;
+    min-width: 0;
     max-width: 40%;
     overflow: hidden;
     white-space: nowrap;
@@ -110,7 +131,9 @@
     font-size: 13px;
   }
   .what {
+    flex: 1 1 100%;
     min-width: 0;
+    padding-left: 30px;
     color: var(--muted);
     font-size: 12.5px;
     overflow-wrap: anywhere;
@@ -129,6 +152,24 @@
     gap: 8px;
     margin-top: 10px;
   }
+  .actions :global(.btn:focus-visible) {
+    outline: 2px solid var(--team-rust);
+    outline-offset: 2px;
+  }
+  @media (max-width: 599px) {
+    .card {
+      padding: 10px;
+    }
+    .job {
+      flex-basis: auto;
+    }
+    .what {
+      padding-left: 28px;
+    }
+    .actions {
+      flex-wrap: wrap;
+    }
+  }
   @media (pointer: coarse) {
     label {
       min-height: 44px;
@@ -137,6 +178,9 @@
     label input {
       width: 22px;
       height: 22px;
+    }
+    .actions .btn {
+      min-height: 44px;
     }
   }
 </style>

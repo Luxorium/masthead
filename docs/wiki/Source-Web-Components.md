@@ -44,7 +44,6 @@ The chat list, the left column (or drawer). Props: `onhide` (the ⟨ button hide
 
 The open agent's chat: `store.viewItems`, `store.viewDraft` and `store.viewAgent`.
 
-- **New chat:** the heading "What are we working on?", one sentence, and three example prompts. A click puts the example into the composer and focuses the box; it does not send. The plan's variant for an empty folder ("Start a small website…") is not built.
 - **Nothing yet:** "Nothing here yet." when the agent on screen has no items and no draft and is neither running nor queued.
 - **Windowing:** only the newest 80 items are rendered. "Show earlier (N more items)" adds 80 and keeps the scroll position; when all loaded items are shown and the server has older ones (`store.pages[id].more`), the same button asks for the next page ("Show earlier"). It is disabled while a page loads. See [Rendering speed](Source-Web-Front-End.md#rendering-speed).
 - **Items:** each in a wrapper with `content-visibility: auto`, except tool lines. The kinds are rendered by the components under [Transcript items](#transcript-items).
@@ -333,7 +332,7 @@ Search in messages' text (0.3.0):
 - `textResults(msg)`, called for every `search_results` (the module registers it with `store.listen()` when it loads): ignored unless `ref` and the current query still match the most recent request, including during the debounce after an edit. It sets `hits`, `partial` and `hitsQuery` (the term that was sent) and clears `searching`.
 - `openHit(hit)`: opens the chat with `store.open(convId, agentId)`, or with no agent when the hit is in the main agent's chat. Then every 50 ms, for up to 3 s and only while that chat and agent are still on screen, it waits for the agent's items; once they are there, and if the hit's item is among them, it calls `progress.showItem(itemId)` and [Transcript](#transcriptsvelte) scrolls to the message and highlights it. An older hit opens the chat at its newest messages and tells the person to use Show earlier. A load timeout is also reported.
 
-`focusChat()` gives the chat's scrolling area (`main .scroll`) `tabindex="-1"` and focus, without scrolling.
+`focusChat()` gives the scrolling area (`main .scroll` in a conversation, `main .new-chat` when composing a new chat) `tabindex="-1"` and focus, without scrolling.
 
 ### exportChat.ts
 

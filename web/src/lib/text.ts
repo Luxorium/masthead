@@ -36,8 +36,8 @@ export const T = {
   },
 
   signIn: {
-    open: 'Open Masthead with the `masthead` command (`masthead.cmd` in Windows PowerShell) or its launcher entry to sign this browser in.',
-    refused: "Masthead did not accept this browser's key. Open it with the `masthead` command (`masthead.cmd` in Windows PowerShell) to sign in again.",
+    open: 'Run `masthead open` (`masthead.cmd open` in Windows PowerShell) or use the Masthead launcher to sign this browser in.',
+    refused: "Masthead did not accept this browser's key. Run `masthead open` (`masthead.cmd open` in Windows PowerShell) to sign in again.",
     tryAgain: 'Try again',
   },
 
@@ -137,12 +137,12 @@ export const T = {
 
   empty: {
     heading: 'What are we working on?',
-    intro: 'Ask in your own words. Masthead brings in helpers when the work calls for it.',
+    intro: 'Ask in your own words. Masthead brings in helpers when needed.',
     examplesLabel: 'Examples',
     examples: [
-      'Look through this folder and tell me what this project does.',
-      'Find and fix the failing tests, then explain what was wrong.',
-      'Write a short README for this project.',
+      { label: 'Explore this folder', prompt: 'Look through this folder and tell me what this project does.' },
+      { label: 'Fix failing tests', prompt: 'Find and fix the failing tests, then explain what was wrong.' },
+      { label: 'Draft a README', prompt: 'Write a short README for this project.' },
     ],
     nothingYet: 'Nothing here yet.',
   },

@@ -4,7 +4,7 @@
 export const KEY_STORAGE = 'masthead.key';
 
 /**
- * The sign-in key. `masthead` opens the page with `?key=…`; it is kept in this browser and taken out
+ * The sign-in key. `masthead open` opens the page with `#key=…`; it is kept in this browser and taken out
  * of the address bar so it is not left in history or bookmarks.
  */
 let pageKey: string | null = null;
@@ -15,7 +15,7 @@ let pageKey: string | null = null;
 let candidate: string | null = null;
 
 /**
- * The key to connect with, and whether it is an untried candidate. `masthead` opens the page with
+ * The key to connect with, and whether it is an untried candidate. `masthead open` opens the page with
  * the key in the fragment (`#key=…`), which is never sent to the server or kept in its logs; `?key=`
  * from older launchers still works. Either way it is taken out of the address bar at once.
  */

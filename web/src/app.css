@@ -1,21 +1,23 @@
 :root {
-  --bg: #f7f8fa;
-  --panel: #eef0f4;
-  --raised: #ffffff;
-  --border: #dfe2e8;
-  --border-strong: #c5cad3;
-  --text: #14171c;
-  --muted: #5d6470;
-  /* 4.6:1 on --bg: the lightest grey that still passes WCAG AA for small text. */
-  --faint: #697080;
-  --accent: #3157d5;
-  --accent-soft: #e6ebfb;
-  --ok: #1f7a4d;
-  --warn: #a06a00;
-  --bad: #c0322b;
-  --user-bubble: #e6e9ef;
+  --bg: #f8f5ee;
+  --panel: #eeeadf;
+  --raised: #fffdf8;
+  --border: #e0d8c9;
+  --border-strong: #c9bbab;
+  --text: #25221e;
+  --muted: #5b544a;
+  /* Secondary text stays readable on the canvas and the denser navigation surface. */
+  --faint: #665d53;
+  --accent: #9a3e26;
+  --accent-soft: #f3e3d9;
+  --on-accent: #fffaf5;
+  --surface-hover: #ece4d7;
+  --ok: #246347;
+  --warn: #785200;
+  --bad: #9d3034;
+  --user-bubble: #ece5d8;
   /* Code blocks stay dark in both schemes, to suit highlight.js's github-dark theme. */
-  --code-bg: #12151b;
+  --code-bg: #25231f;
   --code-text: #e3e7ee;
   --code-faint: #7c8494;
   --code-muted: #b3bac7;
@@ -23,40 +25,46 @@
      4.5:1 on the page background so tier names stay readable. */
   --pal-amber: #8a5a00;
   --pal-violet: #6d4bc4;
-  --pal-blue: #2463c9;
-  --pal-teal: #0f766e;
+  --pal-blue: #2059b6;
+  --pal-teal: #0b675e;
   --pal-rose: #b4235a;
-  --pal-green: #1f7a3a;
+  --pal-green: #196c33;
   --pal-slate: #4b5563;
-  --pal-orange: #b45309;
-  --tier-lead: #a8720a;
-  --tier-opus: #6d4bc4;
-  --tier-sonnet: #2463c9;
-  --tier-haiku: #12806e;
-  --radius: 8px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 7%), 0 6px 20px rgb(16 24 40 / 7%);
-  --font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', sans-serif;
-  --serif: 'Source Serif 4', 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, ui-serif, serif;
+  --pal-orange: #994807;
+  --tier-lead: var(--pal-amber);
+  --tier-opus: var(--pal-violet);
+  --tier-sonnet: var(--pal-blue);
+  --tier-haiku: var(--pal-teal);
+  --radius: 9px;
+  --sidebar-width: 256px;
+  --toolbar-height: 64px;
+  --chat-width: 760px;
+  --chat-gutter: clamp(18px, 3vw, 36px);
+  --shadow: 0 1px 2px rgb(54 38 25 / 8%), 0 6px 20px rgb(54 38 25 / 8%);
+  --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', sans-serif;
+  --serif: Georgia, 'Iowan Old Style', ui-serif, serif;
   --mono: ui-monospace, 'JetBrains Mono', 'SF Mono', 'Cascadia Code', 'Source Code Pro', monospace;
 }
 
 /* Dark colours: chosen in the page's Appearance setting, or following the system when it says System. */
 :root[data-theme='dark'] {
-  --bg: #0f1217;
-  --panel: #0a0c10;
-  --raised: #181c24;
-  --border: #232832;
-  --border-strong: #353c49;
-  --text: #e7eaf0;
-  --muted: #9aa2b1;
-  --faint: #858d9c;
-  --accent: #8ea6ff;
-  --accent-soft: #1a2240;
-  --ok: #5fc892;
-  --warn: #e5b454;
-  --bad: #ff8a80;
-  --user-bubble: #1d222c;
-  --code-bg: #07090c;
+  --bg: #1d1c19;
+  --panel: #171613;
+  --raised: #292622;
+  --border: #37332c;
+  --border-strong: #50493f;
+  --text: #f2eadf;
+  --muted: #c0b4a3;
+  --faint: #ad9f8e;
+  --accent: #f3a787;
+  --accent-soft: #452b22;
+  --on-accent: #322016;
+  --surface-hover: #302d27;
+  --ok: #83cdaa;
+  --warn: #efc474;
+  --bad: #ff9e99;
+  --user-bubble: #2e2a23;
+  --code-bg: #151411;
   --code-text: #e6e9f0;
   --code-faint: #808899;
   --code-muted: #b8bfcc;
@@ -68,29 +76,28 @@
   --pal-green: #7bd88f;
   --pal-slate: #a7b0be;
   --pal-orange: #f6a35b;
-  --tier-lead: #e9b949;
-  --tier-opus: #b39cf5;
-  --tier-sonnet: #7fb0ff;
-  --tier-haiku: #5fd0b8;
   --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 35%);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #0f1217;
-    --panel: #0a0c10;
-    --raised: #181c24;
-    --border: #232832;
-    --border-strong: #353c49;
-    --text: #e7eaf0;
-    --muted: #9aa2b1;
-    --faint: #858d9c;
-    --accent: #8ea6ff;
-    --accent-soft: #1a2240;
-    --ok: #5fc892;
-    --warn: #e5b454;
-    --bad: #ff8a80;
-    --user-bubble: #1d222c;
-    --code-bg: #07090c;
+    color-scheme: dark;
+    --bg: #1d1c19;
+    --panel: #171613;
+    --raised: #292622;
+    --border: #37332c;
+    --border-strong: #50493f;
+    --text: #f2eadf;
+    --muted: #c0b4a3;
+    --faint: #ad9f8e;
+    --accent: #f3a787;
+    --accent-soft: #452b22;
+    --on-accent: #322016;
+    --surface-hover: #302d27;
+    --ok: #83cdaa;
+    --warn: #efc474;
+    --bad: #ff9e99;
+    --user-bubble: #2e2a23;
+    --code-bg: #151411;
     --code-text: #e6e9f0;
     --code-faint: #808899;
     --code-muted: #b8bfcc;
@@ -102,10 +109,6 @@
     --pal-green: #7bd88f;
     --pal-slate: #a7b0be;
     --pal-orange: #f6a35b;
-    --tier-lead: #e9b949;
-    --tier-opus: #b39cf5;
-    --tier-sonnet: #7fb0ff;
-    --tier-haiku: #5fd0b8;
     --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 35%);
   }
 }
@@ -253,7 +256,7 @@ button:disabled {
   color: var(--muted);
 }
 .btn.ghost:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: var(--surface-hover);
   color: var(--text);
 }
 

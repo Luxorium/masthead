@@ -1,14 +1,14 @@
 # Styles and web build files (app.css, tiers.ts, favicon, Vite and Svelte config)
 
-The page's global styles, tier colours, icon and build files in Masthead 0.2.0. Each component also has its own scoped `<style>`; those are described with the component where they matter. Nothing on this page was checked in a browser; it is read from the code.
+The page's global styles, tier colours, icon and build files. Components also have scoped styles, described alongside the corresponding component.
 
 ## `web/src/app.css`
 
-Imported once by `main.ts`. It holds the colour tokens, the tier palette, a few shared classes, accessibility rules and the Markdown styles. The look is ink and paper: near-black text on a pale background, a serif for a few headings (`--serif`), and one cobalt accent.
+Imported once by `main.ts`. It holds the colour tokens, tier palette, shared controls, accessibility rules and Markdown styles. The web interface uses warm paper and ink, a rust accent in light mode and a lighter clay accent in dark mode. Display headings use a serif. Controls and running text use the system sans-serif.
 
 ### Light and dark
 
-Tokens on `:root` (light): `--bg`, `--panel`, `--raised`, `--border`, `--border-strong`, `--text`, `--muted`, `--faint`, `--accent` (`#3157d5`), `--accent-soft`, `--ok`, `--warn`, `--bad`, `--user-bubble`, the code-block colours `--code-bg`, `--code-text`, `--code-faint`, `--code-muted`, plus `--radius`, `--shadow`, and the fonts `--font` (Inter, then system fonts), `--serif` (Source Serif 4, then others) and `--mono`. No font files are bundled; the names are used if installed.
+Tokens on `:root` include the canvas (`--bg`), side panels (`--panel`), raised surfaces (`--raised`), borders, levels of text contrast, and status colours. `--accent-soft` and `--surface-hover` tint interactive surfaces. `--on-accent` is the text colour for controls filled with `--accent`. `--font`, `--serif` and `--mono` use local fonts.
 
 Dark colours apply in two cases:
 
@@ -19,7 +19,7 @@ The same dark values are written out in both blocks. `data-theme` also sets `col
 
 Code blocks stay dark in both schemes, to suit highlight.js's `github-dark` theme that `main.ts` imports.
 
-`--faint` (`#697080`) is, per its comment, the lightest grey that passes WCAG AA for small text on `--bg` (4.6:1).
+`--faint` supplies secondary text that stays readable on the canvas and the navigation surface.
 
 ### Tier colours
 
@@ -76,13 +76,13 @@ Rules under `.md` style rendered Markdown ([Rendering Markdown safely](Source-We
 
 ## Layout regions (`web/src/App.svelte`)
 
-The grid lives in App.svelte's scoped `<style>` and script, not in `app.css`. `div.shell` is a grid whose `grid-template-columns` the script sets: `264px` for the chat list when open and not narrow, `minmax(0, 1fr)` for `main`, and `${ui.teamWidth}px` for the team panel when open on a wide screen (400 px by default, 300–560, dragged on its left edge; see [Simple and Advanced](Source-Web-Front-End.md#simple-and-advanced-uisveltets)). `main` is a flex column: a 48 px header (56 px on a phone), banners, breadcrumbs, the transcript, and the `.dock` whose `.column` is at most 768 px wide and centred. The dock pads itself with `env(safe-area-inset-bottom)`. The toast is fixed above the dock.
+The grid in `App.svelte` uses `--sidebar-width` for the chat list, a flexible main column, and the resizable team panel on a wide screen. `--toolbar-height` sets a 64 px toolbar and drops to 56 px on a phone. A conversation shares `--chat-width` (760 px) and `--chat-gutter` between its scrolling transcript and bottom dock. The new-chat composer and examples are in a centred 672 px workspace that scrolls when room is tight. The dock accounts for the bottom safe-area inset.
 
-Drawers: on narrow screens `aside.left`, and below 1280 px `aside.right`, become `position: fixed` at full height, at most 88vw, with `--shadow`, over a 35% black backdrop. Details per width are on [Layout per width](Source-Web-Front-End.md#layout-per-width).
+On narrow screens `aside.left`, and below 1280 px `aside.right`, become full-height drawers with a shadow and a shaded backdrop. Details per width are on [Layout per width](Source-Web-Front-End.md#layout-per-width).
 
 ## `web/public/favicon.svg`
 
-A 32×32 rounded square (6 px corners) in `#14171c`, the light `--text` colour. On it are three bars in `#f7f8fa` (the light `--bg`), getting shorter and fainter, like lines of a headline, and a thin line under them in `#8ea6ff`, the dark `--accent`. Vite copies `public/` into the build unchanged. The icon is the same in both schemes.
+A 32×32 square with rounded corners, three paper-coloured bars and a clay underline. The browser tab and new-chat welcome use the same mark. Vite copies `public/` into the build unchanged.
 
 ## `vite.config.ts`
 

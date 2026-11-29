@@ -78,7 +78,7 @@ It re-exports `toolLine` and the `ToolLine` type from `shared/toolline.ts` ([Too
 ### Signed-out screen
 
 - `signedOut` is `'device'` or `'withdrawn'`: the remote pairing screen, `RemoteSignIn`, with `withdrawn` set in the second case.
-- Any other `signedOut` (`'nokey'`, `'refused'`): a centred box with "Masthead" and `T.signIn.open`. For `'refused'` it adds `T.signIn.refused` and a Try again button (`store.retryConnect()`). Backticks in these strings are shown as `<code>` by a small `code` snippet.
+- Any other `signedOut` (`'nokey'`, `'refused'`): a centred box with "Masthead" and the explicit browser commands `masthead open` and `masthead.cmd open`. For `'refused'` it adds `T.signIn.refused` and a Try again button (`store.retryConnect()`). Backticks in these strings are shown as `<code>` by a small `code` snippet.
 
 ### Signed-in layout
 
@@ -88,6 +88,7 @@ From top to bottom, inside `div.shell`:
 - `FindLayer`: the keyboard shortcuts, their list and a second polite live region ([FindLayer](Source-Web-Components.md#findlayersvelte)).
 - `Sidebar` (the chat list), when `ui.sidebarOpen`. Choosing a chat closes the settings view, and on a narrow screen the chat list.
 - `main`, made `inert` while a drawer is open:
+  - **New chat:** a scrollable `.new-chat` workspace centres its heading, composer and three example actions within the available space. An example adds to the new-chat draft and focuses the message box for editing. A compact phone layout stacks the actions. Read-only devices see the role note in the dock.
   - **Header:** ☰ (shown when the chat list is hidden or the screen is narrow), the chat title (with `mayAct` a button: clicking it renames in place, Enter saves, Escape cancels, blur saves; on a device that may not act, plain text), or "New chat". Then, while a chat is open, the ⋯ menu "Chat options" with Rename (with `mayAct`) and Export as Markdown (every device) ([ChatMenu](Source-Web-Components.md#chatmenusvelte)). Then, only when the chat has helpers, the **Team** button: "Team · 2 working" ("Team · 2" on a phone), which toggles the team panel.
   - **Banners:** one per entry in `state.problems` (the server's own sentence about saved files this Masthead leaves alone because a newer version wrote them); "Lost the connection to Masthead. Reconnecting…" while disconnected after a first state; the usage banner (`store.rateLimit`): "You've reached your Claude usage limit." or "You are close to…" (`planName()`: the program by `noticeProgram()`, as the usage meter finds it; Claude for Claude Code, else the program, such as Codex, also for a Codex window from before 0.3.0 without a program), the reset time, and Dismiss.
   - **The view**, first match wins: `SettingsView` when `ui.settingsOpen`; `FirstRun` when the state says no backend can run (`!store.canRun`); otherwise the breadcrumbs (when a helper is on screen: the chain of agents and "Back to Alpha"), `Transcript`, and the dock.
@@ -135,7 +136,7 @@ Approval cards show in both modes.
 
 ## Layout per width
 
-The grid columns come from the script, not from CSS: chat list `264px` when it is open and the screen is not narrow, the chat `minmax(0, 1fr)`, and the team panel `${ui.teamWidth}px` (400 px by default, 300–560, dragged on its left edge) when it is open and the screen is wide. As a column the team `aside` fills that width; as a drawer it is `min(400px, 88vw)`.
+The grid columns come from the script: chat list `var(--sidebar-width)` (256 px) when open on a wide enough screen, the chat `minmax(0, 1fr)`, and the team panel `${ui.teamWidth}px` (400 px by default, 300–560, dragged on its left edge) when open on a wide screen. As a column the team `aside` fills that width. As a drawer it is at most `88vw`.
 
 | Width | Chat list | Team panel |
 |---|---|---|

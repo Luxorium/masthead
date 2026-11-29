@@ -24,10 +24,18 @@
 
 <style>
   .tidy {
+    --team-paper: color-mix(in srgb, var(--bg) 94%, #d9c5a3);
+    --team-teal: color-mix(in srgb, var(--text) 68%, #39766d);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: 4px 10px;
+    margin: 4px 8px;
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, #a38367);
+    border-left: 3px solid var(--team-teal);
+    border-radius: 8px;
+    background: var(--team-paper);
     font-size: 13px;
     color: var(--muted);
   }
@@ -40,5 +48,14 @@
   }
   .btn {
     padding: 2px 10px;
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--team-teal);
+    outline-offset: 2px;
+  }
+  @media (pointer: coarse) {
+    .btn {
+      min-height: 44px;
+    }
   }
 </style>

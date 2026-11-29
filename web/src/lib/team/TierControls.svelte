@@ -77,8 +77,13 @@
 
 <style>
   section {
+    --team-paper: color-mix(in srgb, var(--bg) 94%, #d9c5a3);
+    --team-line: color-mix(in srgb, var(--border) 78%, #a38367);
+    --team-teal: color-mix(in srgb, var(--text) 68%, #39766d);
+    --team-rust: color-mix(in srgb, var(--text) 68%, #a45f4b);
     padding: 14px 16px;
     border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--raised) 94%, #ddc9a9);
   }
   h2 {
     margin: 0 0 4px;
@@ -96,16 +101,18 @@
   .tier {
     margin-bottom: 8px;
     padding: 9px 10px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--team-line);
     border-left: 3px solid var(--tier);
-    border-radius: var(--radius);
-    background: var(--raised);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--raised) 88%, #e3d2b5);
   }
   .tier.off {
-    opacity: 0.6;
+    background: color-mix(in srgb, var(--team-paper) 72%, var(--raised));
+    border-style: dashed;
   }
   .tier-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
@@ -122,6 +129,7 @@
   }
   .line {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -129,15 +137,16 @@
     font-size: 13.5px;
   }
   .queued {
-    color: var(--muted);
+    color: var(--team-rust);
   }
   .now {
-    color: var(--accent);
+    color: var(--team-teal);
   }
   select {
+    min-width: 0;
     max-width: 100%;
     padding: 3px 6px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--team-line);
     border-radius: 6px;
     background: var(--raised);
     font-size: 13px;
@@ -145,8 +154,9 @@
   .stepper {
     display: inline-flex;
     align-items: center;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--team-line);
     border-radius: 6px;
+    background: var(--raised);
     overflow: hidden;
   }
   .stepper button {
@@ -156,14 +166,22 @@
     line-height: 1;
   }
   .stepper button:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--text) 8%, transparent);
+    background: color-mix(in srgb, #628b80 17%, var(--raised));
+  }
+  .stepper button:focus-visible {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--team-teal);
+    outline-offset: -2px;
   }
   .stepper output {
-    min-width: 30px;
+    min-width: 38px;
+    padding: 0 4px;
     text-align: center;
     font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    color: var(--team-teal);
   }
   @media (pointer: coarse) {
     .stepper button {

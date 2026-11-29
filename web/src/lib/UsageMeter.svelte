@@ -80,7 +80,7 @@
 </script>
 
 <section class="usage">
-  <button class="summary" onclick={() => (open = !open)} aria-expanded={open}>
+  <button class="summary" onclick={() => (open = !open)} aria-expanded={open} aria-controls="usage-details">
     <span class="label">{T.usage.title}</span>
     {#if top && top.p >= 0}
       <span class="value" class:hot={top.n.status !== 'allowed'}>{topWords}</span>
@@ -89,8 +89,7 @@
     {/if}
     <span class="chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
   </button>
-  {#if open}
-    <div class="list">
+  <div class="list" id="usage-details" hidden={!open}>
       {#if limits.length === 0}
         <p class="small muted">{T.usage.none}</p>
       {:else}
@@ -112,12 +111,15 @@
           {/each}
         {/each}
       {/if}
-    </div>
-  {/if}
+  </div>
 </section>
 
 <style>
   .usage {
+    --usage-paper: color-mix(in srgb, var(--panel) 95%, #e3d7c1);
+    --usage-line: color-mix(in srgb, var(--border) 82%, #a99172);
+    --usage-teal: color-mix(in srgb, var(--accent) 24%, #347566);
+    --usage-rust: color-mix(in srgb, var(--bad) 72%, #9b6048);
     padding: 4px 10px;
   }
   .summary {
@@ -125,22 +127,38 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 32px;
-    padding: 4px 6px;
+    min-height: 36px;
+    padding: 5px 6px;
     border-radius: 6px;
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--muted);
     text-align: left;
   }
   .summary:hover {
-    background: color-mix(in srgb, var(--text) 6%, transparent);
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 6%, transparent));
+  }
+  .summary:focus-visible {
+    background: var(--accent-soft);
+  }
+  .label {
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
   .value {
+    flex: 1;
+    min-width: 0;
     margin-left: auto;
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .value.hot {
-    color: var(--warn);
+    color: var(--bad);
   }
   .value.faint {
     color: var(--faint);
@@ -149,17 +167,26 @@
     color: var(--faint);
   }
   .list {
-    padding: 6px 6px 8px;
+    margin: 2px 2px 4px;
+    padding: 8px 8px 10px;
+    border: 1px solid var(--usage-line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--usage-paper) 72%, var(--bg));
+  }
+  .list[hidden] {
+    display: none;
   }
   .limit + .limit {
     margin-top: 10px;
   }
   /* A program's name over its windows, only when more than one program has reported. */
   .program {
-    margin: 0 0 6px;
-    font-size: 12px;
+    margin: 0 0 7px;
+    padding-left: 8px;
+    border-left: 2px solid var(--usage-teal);
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--muted);
+    color: var(--text);
   }
   .limit + .program {
     margin-top: 14px;
@@ -187,13 +214,18 @@
   .bar i {
     display: block;
     height: 100%;
-    background: var(--accent);
+    background: var(--usage-teal);
   }
   .bar.hot i {
-    background: var(--warn);
+    background: var(--usage-rust);
   }
   .small {
     margin: 3px 0 0;
     font-size: 12px;
+  }
+  @media (pointer: coarse) {
+    .summary {
+      min-height: 44px;
+    }
   }
 </style>

@@ -18,7 +18,7 @@
   import { programName, T } from '../text.ts';
   import { tierClass, tierSpec } from '../tiers.ts';
   import { toolLine } from '../tools.ts';
-  import { dotClass } from '../words.ts';
+  import { dotClass, STATUS_LABEL, waitsOnPurpose } from '../words.ts';
   import { ui } from '../ui.svelte.ts';
   import Expander from './Expander.svelte';
   import { outlineRows, outlineTree, type OutlineNode, type OutlineRow } from './outline.ts';
@@ -49,6 +49,13 @@
   const ended = (a: AgentInfo) => a.status === 'done' || a.status === 'stopped';
   /** What the row says it is doing; an agent waiting on purpose (the wait tool) names its live helpers. */
   const doing = (a: AgentInfo) => statusWords(a, a.waitUntil ? store.childrenOf(a.id).filter(isLive).length : 0);
+  /** The short state stays visible even when an agent's activity text is long or cut off. */
+  const stateLabel = (a: AgentInfo) => (a.pausedUntil ? 'Paused' : waitsOnPurpose(a) ? STATUS_LABEL.waiting : STATUS_LABEL[a.status]);
+  const stateClass = (a: AgentInfo) => (a.pausedUntil ? 'paused' : waitsOnPurpose(a) ? 'waiting' : a.status);
+  const detail = (a: AgentInfo) => {
+    const words = doing(a);
+    return words === stateLabel(a) ? '' : words;
+  };
 
   /** The program an agent runs on: its own (fixed when it started), else its level's. */
   const programOf = (a: AgentInfo) => a.backend ?? tierSpec(store.settings, a.tier)?.backend;
@@ -299,14 +306,21 @@
           <span class="name">{displayName(a.name)}</span>
           <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
           {#if programs?.get(a.id)}<span class="program" title={programs.get(a.id)}>{programs.get(a.id)}</span>{/if}
-          <span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>
+          {#if !ui.phone}<span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>{/if}
           {#if isLive(a) && a.parentId}
             <span class="stop-slot" role="none" onclick={(e) => e.stopPropagation()}>
               <StopControl agent={a} placement="row" />
             </span>
           {/if}
         </div>
-        <div class="doing"><span class="act">{doing(a)}</span>{#if showsTime(a)}<AgentSpan agentId={a.id} />{/if}</div>
+        {#if ui.phone && a.parentId && a.title}
+          <div class="phone-title">{a.title}</div>
+        {/if}
+        <div class="doing">
+          <span class="state {stateClass(a)}" aria-hidden="true">{stateLabel(a)}</span>
+          <span class="act">{detail(a)}</span>
+          {#if showsTime(a)}<AgentSpan agentId={a.id} />{/if}
+        </div>
         {#if previewId === a.id}
           {@const lines = previewLines(a)}
           {@const draft = store.drafts[a.id]}
@@ -396,7 +410,10 @@
     --bt: 5px;
     --ty: calc(var(--pad) + var(--bt) + 6px);
     --r: 4px;
-    --guide: var(--border-strong);
+    --guide: color-mix(in srgb, var(--border-strong) 84%, #98775f);
+    --team-paper: color-mix(in srgb, var(--bg) 95%, #d5c4a4);
+    --team-teal: color-mix(in srgb, var(--text) 72%, #39766d);
+    --team-rust: color-mix(in srgb, var(--text) 72%, #a45f4b);
     padding: 4px 8px 8px;
     min-width: 0;
   }
@@ -451,7 +468,7 @@
   }
   .row:hover,
   .row.viewing {
-    background: color-mix(in srgb, var(--text) 6%, transparent);
+    background: color-mix(in srgb, #6d978b 11%, var(--team-paper));
   }
   .node:focus-visible > .row {
     box-shadow: 0 0 0 2px var(--accent);
@@ -505,7 +522,12 @@
     flex: none;
   }
   .name {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 42%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-weight: 600;
     font-size: 13.5px;
   }
@@ -537,12 +559,23 @@
     margin-left: auto;
   }
   .doing,
+  .phone-title,
   .preview {
     margin-left: calc(var(--tw) + 6px);
+  }
+  .phone-title {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   /* What it is doing, cut short if need be, then how long (never cut). */
   .doing {
     display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
     margin-top: 1px;
     white-space: nowrap;
@@ -554,6 +587,35 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .state {
+    flex: none;
+    padding: 0 6px;
+    border: 1px solid color-mix(in srgb, var(--team-teal) 22%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, #5a9085 11%, var(--team-paper));
+    color: var(--team-teal);
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 16px;
+  }
+  .state.queued,
+  .state.waiting,
+  .state.paused {
+    border-color: color-mix(in srgb, var(--team-rust) 24%, transparent);
+    background: color-mix(in srgb, #b4755b 10%, var(--team-paper));
+    color: var(--team-rust);
+  }
+  .state.failed {
+    border-color: color-mix(in srgb, var(--bad) 30%, transparent);
+    background: color-mix(in srgb, var(--bad) 9%, var(--team-paper));
+    color: var(--bad);
+  }
+  .state.done,
+  .state.stopped {
+    border-color: var(--border);
+    background: color-mix(in srgb, var(--text) 4%, var(--team-paper));
+    color: var(--muted);
   }
   .folded {
     min-width: 0;
@@ -569,8 +631,9 @@
     margin-bottom: 2px;
     padding: 8px 10px;
     border: 1px solid var(--border);
+    border-left: 3px solid color-mix(in srgb, #628b80 70%, var(--border-strong));
     border-radius: 8px;
-    background: var(--raised);
+    background: color-mix(in srgb, var(--raised) 91%, #dcc8a7);
     font-size: 12.5px;
     line-height: 18px;
     overflow-wrap: anywhere;
@@ -593,7 +656,7 @@
   .archived {
     margin: 4px 8px 0;
     padding-top: 6px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-strong);
   }
   .archived-toggle {
     display: flex;
@@ -611,6 +674,12 @@
     background: color-mix(in srgb, var(--text) 6%, transparent);
     color: var(--text);
   }
+  .archived-toggle:focus-visible,
+  .archived-open:focus-visible,
+  .restore:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--text) 68%, #39766d);
+    outline-offset: 1px;
+  }
   /* The same expander as the tree, placed on whole pixels in the 20 px line. */
   .archived-toggle :global(.expander) {
     margin-top: 3px;
@@ -626,6 +695,7 @@
     gap: 4px;
     border-radius: 6px;
     min-width: 0;
+    padding: 2px;
   }
   .archived-list li:hover,
   .archived-list li.viewing {
@@ -641,6 +711,7 @@
     text-align: left;
   }
   .archived-open .name {
+    max-width: 35%;
     color: var(--muted);
     font-weight: 500;
   }
@@ -648,6 +719,7 @@
     flex: none;
     font-size: 12px;
     color: var(--faint);
+    white-space: nowrap;
   }
   /* On the selected row's tint --faint falls under AA. */
   .archived-list li.viewing .when {
@@ -669,6 +741,9 @@
     }
   }
   @media (max-width: 599px) {
+    .name {
+      max-width: 38%;
+    }
     .archived-open .title {
       display: none;
     }
@@ -680,14 +755,19 @@
       --bt: 15px;
     }
   }
-  /* Phones: a tighter indent, and the job title gives way to the name and what it is doing. */
+  /* Phones: the job title has a line of its own, leaving room for the name and Stop. */
   @media (max-width: 599px) {
     .outline {
       --tw: 16px;
       --gx: 7px;
     }
-    .title {
-      display: none;
+    .doing {
+      gap: 4px;
+    }
+    .state {
+      padding-right: 5px;
+      padding-left: 5px;
+      font-size: 12px;
     }
   }
 </style>

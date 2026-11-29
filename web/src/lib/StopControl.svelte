@@ -12,7 +12,7 @@
 </script>
 
 {#if store.mayStop}
-<button class="stop {placement}" onclick={press} title={T.team.stopTitle(displayName(agent.name))} aria-label={T.team.stop(displayName(agent.name))}>
+<button type="button" class="stop {placement}" onclick={press} title={T.team.stopTitle(displayName(agent.name))} aria-label={T.team.stop(displayName(agent.name))}>
   <span class="label" aria-hidden="true">{T.team.stopWord}</span><span class="glyph" aria-hidden="true">■</span>
 </button>
 {/if}
@@ -24,12 +24,13 @@
     align-items: center;
     justify-content: flex-end;
     gap: 5px;
-    min-width: 24px;
-    height: 24px;
-    padding: 0 6px;
-    border-radius: 6px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 7px;
     color: var(--text);
-    opacity: 0.8;
+    opacity: 0.88;
   }
   .glyph {
     font-size: 14px;
@@ -45,10 +46,11 @@
     opacity: 1;
     /* Opaque, so the word does not sit on top of the card's text. */
     background: color-mix(in srgb, var(--bad) 14%, var(--raised));
+    border-color: color-mix(in srgb, var(--bad) 32%, var(--border));
     color: var(--bad);
   }
   /* Touch screens: the target is 44 px. */
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 599px) {
     .stop {
       min-width: 44px;
       min-height: 44px;

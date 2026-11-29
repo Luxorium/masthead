@@ -100,20 +100,29 @@
 
 <style>
   .tool {
-    margin: -6px 0;
+    margin: -4px 0;
   }
   .tool-line {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
+    width: 100%;
     max-width: 100%;
-    padding: 2px 0;
-    font-size: 13.5px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    font-size: 13px;
     color: var(--muted);
     text-align: left;
   }
   .tool-line:hover {
+    border-color: var(--border);
+    background: var(--surface-hover);
     color: var(--text);
+  }
+  .tool-line:focus-visible {
+    border-color: var(--border-strong);
   }
   .verb {
     flex: none;
@@ -128,7 +137,7 @@
   }
   .stat {
     flex: none;
-    font-size: 12.5px;
+    font-size: 12px;
   }
   .failed {
     flex: none;
@@ -206,6 +215,9 @@
     outline-offset: -2px;
   }
   @media (pointer: coarse), (max-width: 599px) {
+    .tool-line {
+      min-height: 44px;
+    }
     .more {
       min-height: 44px;
     }

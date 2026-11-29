@@ -10,7 +10,11 @@
   .notice {
     align-self: center;
     max-width: 90%;
-    font-size: 13px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: 12.5px;
     color: var(--faint);
     text-align: center;
     overflow-wrap: anywhere;

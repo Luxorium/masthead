@@ -29,15 +29,21 @@
   .streaming::after {
     content: '';
     display: inline-block;
-    width: 7px;
-    height: 15px;
+    width: 2px;
+    height: 1em;
     margin-left: 2px;
     vertical-align: text-bottom;
     background: var(--accent);
     animation: pulse 1s steps(2) infinite;
   }
   .thinking-live {
-    font-size: 13.5px;
+    max-width: 100%;
+    min-height: 30px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    font-size: 13px;
     color: var(--muted);
     cursor: default;
     white-space: nowrap;

@@ -48,7 +48,14 @@
 
 <style>
   .history {
+    --team-paper: color-mix(in srgb, var(--bg) 94%, #d9c5a3);
+    --team-line: color-mix(in srgb, var(--border) 78%, #a38367);
+    --team-teal: color-mix(in srgb, var(--text) 68%, #39766d);
     margin: 8px 8px 0;
+    padding: 6px;
+    border: 1px solid var(--team-line);
+    border-radius: 8px;
+    background: var(--team-paper);
   }
   .toggle {
     display: flex;
@@ -59,12 +66,21 @@
     border-radius: 6px;
     line-height: 20px;
     font-size: 12.5px;
-    color: var(--muted);
+    color: var(--team-teal);
     text-align: left;
   }
+  .toggle span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .toggle:hover {
-    background: color-mix(in srgb, var(--text) 6%, transparent);
+    background: color-mix(in srgb, #628b80 12%, var(--team-paper));
     color: var(--text);
+  }
+  .toggle:focus-visible {
+    outline: 2px solid var(--team-teal);
+    outline-offset: 1px;
   }
   /* The same expander as the team outline, placed on whole pixels in the 20 px line. */
   .toggle :global(.expander) {
@@ -77,16 +93,18 @@
     font-size: 12.5px;
     line-height: 1.45;
     color: var(--muted);
+    border-top: 1px solid var(--team-line);
   }
   .runs li {
     padding: 6px 0;
     overflow-wrap: anywhere;
   }
   .runs li + li {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--team-line);
   }
   .head {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .when {

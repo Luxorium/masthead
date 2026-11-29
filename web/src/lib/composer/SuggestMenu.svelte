@@ -51,7 +51,7 @@
   .suggest {
     margin: 0 6px 6px;
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
+    border-radius: 14px;
     background: var(--raised);
     box-shadow: var(--shadow);
     overflow: hidden;
@@ -72,13 +72,15 @@
     align-items: baseline;
     gap: 8px;
     width: 100%;
-    padding: 7px 12px;
+    min-height: 42px;
+    padding: 8px 14px;
     text-align: left;
-    font-size: 13.5px;
+    font-size: 14px;
     min-width: 0;
   }
   .opt.active {
     background: var(--accent-soft);
+    box-shadow: inset 3px 0 var(--accent);
   }
   .label {
     flex: none;
@@ -92,7 +94,7 @@
     flex: none;
     font-family: var(--mono, ui-monospace, monospace);
     font-size: 12px;
-    color: var(--faint);
+    color: var(--muted);
   }
   .detail {
     min-width: 0;
@@ -103,9 +105,10 @@
   }
   .status {
     margin: 0;
-    padding: 6px 12px;
+    padding: 8px 14px;
     font-size: 12.5px;
     color: var(--muted);
+    background: var(--panel);
   }
   .list + .status {
     border-top: 1px solid var(--border);
@@ -115,10 +118,12 @@
     .opt {
       min-height: 44px;
       align-items: center;
+      font-size: 15px;
     }
   }
   :global(.shell.phone) .opt {
     min-height: 44px;
     align-items: center;
+    font-size: 15px;
   }
 </style>
