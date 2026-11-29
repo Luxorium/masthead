@@ -2,7 +2,7 @@
 
 **Role:** where Masthead keeps its settings and data on each platform, and the fixed paths and port built from them. It has no side effects beyond reading `process.platform`, `process.env` and the home folder once, when the module loads. Every other module that needs a folder imports it from here.
 
-> Checked against the 0.2.0 source on branch `next` (2026-11-27). The behaviour described here is read from the code, not verified by running. The macOS and Windows folders were not verified on those systems.
+> Checked against the 0.2.0 source on branch `next` (2026-11-27). The behaviour described here is read from the code, not verified by running. The macOS and Windows folders were not verified on those systems. `LOG_FILE` added for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28), read from the code.
 
 ## appDirs(platform, env, home)
 
@@ -46,12 +46,13 @@ The command a person should type: `masthead.cmd` on `win32`, else `masthead`. St
 | `SETTINGS_FILE` | `<CONFIG_DIR>/settings.json` ([Configuration and settings](Configuration-and-Settings.md)). |
 | `CONVERSATIONS_DIR` | `<DATA_DIR>/conversations` ([Storage on disk](Storage-on-Disk.md)). |
 | `SECRET_FILE` | `<DATA_DIR>/secret`, the local server's secret. Only a browser signed in with it, or a program that can read the file, may drive Masthead ([Security model](Security-Model.md#the-local-secret)). |
+| `LOG_FILE` | `<DATA_DIR>/masthead.log` (0.3.0): Masthead's own log lines, capped at 1 MB with one older file `masthead.log.1`, mode 0600; agents' output never goes there ([logfile.ts](Source-Service.md#logfilets)). |
 
 The constants are computed once when the module loads. Changing an environment variable later in the same process does not move them.
 
 ## Who uses it
 
-- [server/main.ts](Source-Main.md): `DATA_DIR` (the remote-access folder `<DATA_DIR>/remote`, sign-in files, messages), `SECRET_FILE`, `CONFIG_DIR` (for `doctor`), `DEFAULT_PORT`, `mastheadCommand`.
+- [server/main.ts](Source-Main.md): `DATA_DIR` (the remote-access folder `<DATA_DIR>/remote`, sign-in files, messages; the instance id of agents' scopes for `doctor`), `SECRET_FILE`, `CONFIG_DIR` (for `doctor`), `SETTINGS_FILE` (read by `doctor` for the scope settings), `LOG_FILE` (`runServer()` writes it, `doctor` shows it), `DEFAULT_PORT`, `mastheadCommand`.
 - [server/cli.ts](Source-Cli.md): `DEFAULT_PORT`, `mastheadCommand`.
 - [server/doctor.ts](Source-Doctor.md): `mastheadCommand`; it gets the folders from `main.ts` and checks they exist and are writable.
 - [server/service](Source-Service.md): `DEFAULT_PORT` (all three service kinds), to decide whether to write `MASTHEAD_PORT` or `--port`; `common.ts` also calls `appDirs()` in `dataDirNote()` to show which data folder an installed service uses.

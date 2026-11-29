@@ -48,3 +48,5 @@ export const SETTINGS_FILE = join(CONFIG_DIR, 'settings.json');
 export const CONVERSATIONS_DIR = join(DATA_DIR, 'conversations');
 /** The local server's secret. Only a browser signed in with it, or a program that can read this file, may drive Masthead. */
 export const SECRET_FILE = join(DATA_DIR, 'secret');
+/** Masthead's own log lines (server/service/logfile.ts), size-capped; agents' output never goes here. */
+export const LOG_FILE = join(DATA_DIR, 'masthead.log');

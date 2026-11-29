@@ -62,6 +62,60 @@ export const T = {
     dismiss: 'Dismiss',
   },
 
+  // Chat search and filters, copying an answer, exporting a chat, and keyboard shortcuts (web/src/lib/find).
+  find: {
+    search: 'Search chats',
+    clearSearch: 'Clear search',
+    showOnly: 'Show only',
+    needsYou: 'Needs you',
+    working: 'Working',
+    noMatch: 'No chats match.',
+    showAll: 'Show all chats',
+    shown: (n: number) => (n === 0 ? 'No chats match.' : `${plural(n, 'chat', 'chats')} shown`),
+    alsoInMessages: (n: number) => `${plural(n, 'more', 'more')} found in messages`,
+    inMessages: 'In messages',
+    searching: 'Searching messages…',
+    mayBeMore: 'There may be more. Add a word to narrow the search.',
+    copy: 'Copy',
+    copyAnswer: 'Copy this answer',
+    copied: 'Copied',
+    copyFailedShort: "Couldn't copy",
+    copyFailed: "Couldn't copy. Select the text and copy it instead.",
+    chatMenu: 'Chat options',
+    rename: 'Rename',
+    export: 'Export as Markdown',
+    exporting: 'Preparing…',
+    exported: (file: string) => `Saved ${file}`,
+    opened: (title: string) => `Opened ${title}`,
+    untitled: 'Chat',
+    fileFallback: 'chat',
+    mdFolder: 'Folder',
+    mdStarted: 'Started',
+    mdExported: 'Exported',
+    mdHelper: "Helper's chat",
+    mdIncomplete: 'Earlier messages could not be loaded, so this file starts later in the chat.',
+    mdYou: 'You',
+    mdYourAnswer: 'Your answer',
+    mdProblem: 'Problem:',
+    mdPictures: (n: number) => `(${plural(n, 'picture', 'pictures')}, not included)`,
+    shortcuts: 'Keyboard shortcuts',
+    showShortcuts: 'Show keyboard shortcuts',
+    closeShortcuts: 'Close keyboard shortcuts',
+    singleKeys: 'Use single-key shortcuts',
+    singleKeysHelp: 'Turn this off if the keys get in the way, for example of a screen reader.',
+    shortcutsNote: 'Single keys work when you are not typing. Esc never stops work.',
+    keys: [
+      { key: '?', what: 'Show this list' },
+      { key: '/', what: 'Search chats' },
+      { key: 'j', what: 'Next chat' },
+      { key: 'k', what: 'Previous chat' },
+      { key: 'm', what: 'Go to the message box' },
+      { key: '↑', spoken: 'Up arrow', what: 'In an empty message box: bring back your last message' },
+      { key: 'Esc', what: 'Leave the message box, or close a list, menu or panel' },
+      { key: '1–9', what: 'On a question card: choose that answer' },
+    ],
+  },
+
   empty: {
     heading: 'What are we working on?',
     intro: 'Ask in your own words. Masthead brings in helpers when the work calls for it.',
@@ -218,6 +272,13 @@ export const T = {
     themeLabel: 'Colours',
     keepAwake: 'Keep this computer awake while helpers are working',
     keepAwakeHelp: 'Stops the computer going to sleep on its own while agents work. Closing the lid or choosing Sleep still works.',
+    // Shown only when each agent's programs run in a group of their own (state.agentGroups).
+    keepAgentProcesses: 'Keep agents’ programs running when Masthead restarts',
+    keepAgentProcessesHelp: 'Browsers, servers and other programs a helper left running are kept through a restart or update, until that helper finishes, its chat is deleted, or after 6 hours if it is not woken again. Off: a restart stops them.',
+    memoryLimit: 'Memory limit per agent',
+    memoryLimitHelp: 'If one agent’s programs use more memory than this, that agent alone is stopped and you are told why. Counts memory only, not swap. Codex agents share one program, so for them the limit is not applied.',
+    memoryOff: 'Off',
+    memorySize: (mb: number) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`),
     theme: 'Appearance',
     themeSystem: 'Same as this device',
     themeLight: 'Light',
@@ -595,10 +656,34 @@ export const T = {
     fromLine: (n: number) => `Line ${n}`,
     skipped: 'Lines skipped',
     showAll: (n: number) => `Show all ${n} lines`,
-    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown.`,
-    binary: 'This looks like binary content, so it is not shown.',
+    /** Some lines are past what the page keeps: the button says how many it can show of how many. */
+    showFirst: (shown: number, total: number) => `Show the first ${shown} of ${total} lines`,
+    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown here.`,
+    binary: 'This file is not text, so it is not shown here.',
     empty: 'Empty file.',
     everyMatch: 'Applies to every match in the file.',
+    /** On the closed tool line, after the counts. */
+    everyMatchShort: 'every match',
+    /** On the closed tool line: files left out of the counts. */
+    notCounted: (n: number) => `${plural(n, 'non-text file', 'non-text files')} not counted`,
+    /** Marks the part of a long line that is not drawn, before or after what is. */
+    leftOut: (n: number) => `…${n.toLocaleString('en-US')} ${n === 1 ? 'character' : 'characters'} left out…`,
+    movedOnly: 'Moved, with no other change.',
+    /** An edit none of whose lines change. */
+    only: {
+      endings: 'Only line endings change.',
+      addsBreak: 'Adds a line break at the end.',
+      removesBreak: 'Removes the line break at the end.',
+      nothing: 'No change.',
+    },
+    spaces: 'Some lines differ only in spaces or tabs. In those lines · is a space and → is a tab.',
+    /** A failed or denied change on its closed line: what it would have done (several files). */
+    changeFiles: (n: number) => `Change ${n} files`,
+    hiddenChange: 'This change contains hidden characters, shown as ⟨U+…⟩.',
+    hiddenCommand: 'This command contains hidden characters, shown as ⟨U+…⟩.',
+    /** Above the card's buttons (and in the opened tool line) when a line is shortened or lines are left out. */
+    partial: 'Not all of this change is shown here. Show details has all of it.',
+    replacesWhole: 'Replaces the whole file if it already exists.',
     cell: {
       replace: (id?: string) => (id ? `New text for cell ${id}` : 'New text for a cell'),
       insert: (id?: string) => (id ? `New cell after cell ${id}` : 'New cell at the top'),
@@ -661,6 +746,35 @@ export const T = {
     slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
+    /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
+    tokens: 'Tidy an assistant’s memory when it reaches',
+    tokensChoice: (amount: string) => `${amount} tokens`,
+    tokensDefault: (amount: string) => `${amount} tokens (default)`,
+    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    /** The tidying history in the team panel (store.compactHistory). */
+    historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
+    historyArchived: (n: number) => `archived ${n}`,
+    historyCompacted: (n: number) => `compacted ${n}`,
+    historyFailedCount: (n: number) => `${n} could not be compacted`,
+    historyNothing: 'nothing to do',
+    historyCancelled: 'cancelled',
+    historyList: 'Earlier tidying',
+    historyArchivedNames: (names: string) => `Archived: ${names}`,
+    historyCompactedNames: (names: string) => `Compacted: ${names}`,
+    historyFailedOne: (name: string, why: string) => `${name} could not be compacted: ${why}`,
+    historyTook: (ms: number) => {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return `took ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`}`;
+    },
+    /** What set a run off (CompactTrigger). */
+    triggers: {
+      person: 'You typed /compact',
+      'turn-end': 'The main assistant finished a reply',
+      report: 'A helper’s report reached the main assistant',
+      finished: 'A helper finished its work',
+      timer: 'A regular check while the team worked',
+      'helper-memory': 'A helper’s memory was full',
+    } as Record<string, string>,
   },
 
   errors: {

@@ -60,7 +60,7 @@ sequenceDiagram
 ## Variations
 
 - **Failure.** A turn that ends with an error: `finish('failed')` stops `charlie`'s children (`stopChildren`) and reports "The agent failed: <error>", plus "Its last message:" and the text when there is one, with status `failed`.
-- **Lost process.** `Agent` calls `processLost()`; `ProcessLost` adds an error notice and `releaseSlot`, then fails the sub-agent with an empty text, so the report is "The agent failed: <error>".
+- **Lost process.** `Agent` calls `processLost()`; `ProcessLost` adds an error notice and `releaseSlot`, then fails the sub-agent with an empty text, so the report is "The agent failed: <error>" (or its `brief`: a program gone at launch is "<Program> is not available on this computer." there, while the notice keeps the program's own reason).
 - **Usage limit.** A turn or process ended by the usage limit pauses `charlie` instead (row 11): no report, the slot is given back, its children carry on. See [State machine](State-Machine.md).
 - **Stopped by the person.** `Stop { by: 'person' }` reports status `stopped` with "Stopped by the person." if `charlie` owed a report.
 - **Stopped by `bravo`** (`stop_agent`): `Stop { by: 'agent' }` emits `childEndedQuietly`, never a report.

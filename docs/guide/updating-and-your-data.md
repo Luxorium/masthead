@@ -19,6 +19,10 @@ In these folders:
 - `settings.json` holds your settings and teams.
 - `conversations` holds your chats.
 - `secret` is the key that lets your browser use Masthead. Keep it private; do not share it.
+- `masthead.log` (from 0.3.0) is Masthead's own log: what it did and any problems it met, newest at
+  the end. It is kept small: past 1 MB it becomes `masthead.log.1` and a new one starts, so the two
+  never take more than about 2 MB. What agents do is not written there. See
+  [Troubleshooting](troubleshooting.md#mastheads-own-log).
 
 Claude Code keeps its own records of each chat in its own folder (`~/.claude`); Masthead picks them up
 again when you continue a chat.
@@ -39,6 +43,15 @@ Updating restarts Masthead, which stops any helper that is working. Wait until t
 When updating from 0.2.0, a main assistant that was in the middle of a task does not carry on by
 itself afterwards: send it any message.
 
+A restart also stops the browsers, servers and other programs the agents left running, such as a
+browser a helper signed in to a website with. On Linux, when Masthead runs as the service (0.3.0 and
+later), you can keep those instead: in Settings, turn on **Keep agents’ programs running when
+Masthead restarts**. They are then kept for the agent that started them, until it finishes, its chat
+is deleted, you press **Stop all**, or 6 hours pass without it being woken. The agents themselves
+still stop during the restart; one whose programs were kept is told so in one short line with its
+next message. The setting is off by default, and it is not shown on macOS, on
+Windows, or when you start Masthead yourself in a terminal: there a restart always stops them.
+
 New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
 Masthead is not on the npm registry; it may be later.
 
@@ -52,7 +65,9 @@ service with the new version. Download the file first, as those commands do: npm
 **Once after updating to 0.2.1 or later, if you use the service:** run `masthead service install`
 (or `scripts/install.sh` again). It rewrites the service so that one program running out of memory no
 longer stops Masthead. `masthead doctor` and `masthead service status` say when the service is out
-of date.
+of date. Updating to 0.3.0 adds nothing to do here: the service stays the same, and on Linux the
+service gives each agent's programs a group of their own by itself (see **Agent processes** in
+[Troubleshooting](troubleshooting.md)).
 
 **If you installed from source:**
 
@@ -88,7 +103,8 @@ things work differently after going back:
 - **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
   chat, so answer it by typing. Answers you gave on cards show there as plain messages.
 
-Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there, and helpers run on
+Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there (also if you removed
+its team since), and helpers run on
 the program they started on. An agent whose saved memory belongs to the other program starts afresh
 once.
 

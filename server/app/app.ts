@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { Backend, PermissionAnswer, PermissionAsk } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope } from '../backends/types.js';
+import { makeSpawnAppServer } from '../backends/codex/cli.js';
+import { realTreeDeps } from '../backends/proctree.js';
+import { AgentScopes, agentKey, createAgentScopes } from '../service/scopes.js';
 import { fakeBackendSelected } from '../backends/fake/index.js';
 import { BackendRegistry } from '../backends/registry.js';
 import {
@@ -30,6 +33,7 @@ import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { RemoteAccess } from '../remote/access.js';
 import { ClientError, Hub, type Client } from './clients.js';
+import { searchChats, type SearchSource } from './search.js';
 import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
@@ -107,7 +111,7 @@ export class App implements ConversationHost {
    * `settingsFile` is where changes to the settings are written. Tests pass their own file so they
    * never touch the person's real settings.
    */
-  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null } = {}) {
+  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
     this.lastRestart = opts.restartReason ?? null;
     // The latest usage notice of each kind, kept across restarts so a new tab has them at once.
     this.usageFile = opts.usageFile !== undefined ? opts.usageFile : opts.store ? null : join(DATA_DIR, 'usage.json');
@@ -124,14 +128,25 @@ export class App implements ConversationHost {
     // variables for it, and the page can never choose it.
     const fakeOnly = fakeBackendSelected(process.env);
     this.claude = fakeOnly ? { path: null, version: 'fake backend (tests only)' } : (opts.claude ?? (opts.registry ? { path: null, version: null } : findClaude()));
-    this.registry = opts.registry ?? new BackendRegistry({ claude: this.claude, ...(opts.claude ? {} : { findClaude }) });
+    // Agents' programs in groups of their own: only for a real start as a Linux user service (scopes.ts); tests pass their own.
+    const settings = () => this.currentSettings;
+    this.scopes = opts.scopes !== undefined ? opts.scopes : opts.store ? null : createAgentScopes({ platform: process.platform, env: process.env, dataDir: DATA_DIR, settings });
+    // Codex's one app-server in its own scope when there are scopes (why it ended comes from the registry's default).
+    const codex = this.scopes ? { codex: { spawnAppServer: makeSpawnAppServer(realTreeDeps, () => this.scopes?.forShared('codex')) } } : {};
+    this.registry = opts.registry ?? new BackendRegistry({ claude: this.claude, ...(opts.claude ? {} : { findClaude }), ...codex });
     // Detect every backend in the background; a usable Codex adds its generated team profile. Only
     // for a real start (no Claude Code or registry handed in): tests decide themselves when to detect.
     if (!opts.claude && !opts.registry) void this.registry.detectAll().then(() => this.backendsDetected(), () => {});
     this.store = opts.store ?? new Store();
     // Limits come from whichever profile the tier belongs to.
     this.scheduler = new Scheduler((tier) => tierLimit(this.currentSettings, tier));
-    for (const stored of this.store.loadAll()) {
+    const saved = this.store.loadAll();
+    // Programs left from before this start: kept for agents that still exist (keepAgentProcesses), else stopped.
+    if (this.scopes) {
+      const keepable = new Set(saved.flatMap((c) => c.agents.filter((a) => a.info.archived === undefined).map((a) => agentKey(c.meta.id, a.info.id))));
+      this.safely('agent scopes', () => void this.scopes!.settleLeftovers((key) => keepable.has(key)));
+    }
+    for (const stored of saved) {
       const conv = Conversation.restore(this, stored);
       this.conversations.set(conv.meta.id, conv);
       // A question the lead asked before the restart is still waiting: its card comes back.
@@ -149,6 +164,22 @@ export class App implements ConversationHost {
 
   /** The root of the conversations' scratch folders, or null for none. */
   private readonly scratch: string | null;
+
+  /** Agents' process groups (Linux, as a systemd user service), or null: agents run as before. */
+  private readonly scopes: AgentScopes | null;
+
+  processScope(convId: string, agentId: string, name: string): ProcessScope | undefined {
+    return this.scopes?.forAgent(convId, agentId, name);
+  }
+  agentProcessesEnded(convId: string, agentId: string): void {
+    this.scopes?.agentEnded(convId, agentId);
+  }
+  conversationStopped(convId: string): void {
+    this.scopes?.conversationStopped(convId);
+  }
+  restartLine(convId: string, agentId: string, cutOff: boolean): string | null {
+    return this.scopes?.restartLine(convId, agentId, cutOff) ?? null;
+  }
 
   /**
    * Removes scratch folders of deleted conversations, and of those that were neither active nor
@@ -237,7 +268,7 @@ export class App implements ConversationHost {
   /** The team-compaction flow changed: every tab hears the state, and which agents are archived. */
   compactChanged(conv: Conversation): void {
     if (this.conversations.get(conv.meta.id) !== conv) return;
-    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null } as unknown as ServerMsg);
+    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null, history: conv.meta.compactHistory ?? [] } as unknown as ServerMsg);
     this.broadcast({ t: 'archived', convId: conv.meta.id, agents: conv.infos().filter((a) => a.archived !== undefined) } as unknown as ServerMsg);
   }
 
@@ -393,6 +424,8 @@ export class App implements ConversationHost {
 
   shutdown(): void {
     this.awake?.stop();
+    // First, so stopping each agent below does not stop the programs keepAgentProcesses keeps.
+    this.scopes?.shutdown();
     // The lead's questions stay open: they are saved with their conversations and shown again at start.
     for (const p of [...this.pending.values()]) if (!p.ask) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
     for (const conv of this.conversations.values()) conv.shutdown();
@@ -444,7 +477,7 @@ export class App implements ConversationHost {
     const backends = client && this.hub.isV2(client) ? { backends: this.registry.status() satisfies BackendStatusV2[] } : {};
     // Files this Masthead will not write over (written by a newer version, or unreadable), said plainly.
     const problems = client && this.hub.isV2(client) ? this.problems() : [];
-    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.currentSettings, conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()] };
+    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.currentSettings, conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()], ...(this.scopes ? { agentGroups: true } : {}) };
   }
 
   /** Every tab, in the protocol version it speaks; see clients.ts. */
@@ -585,6 +618,12 @@ export class App implements ConversationHost {
         }
         return true;
       }
+      case 'search': {
+        // The chat list's search in saved chats' text: read-only, capped (search.ts). Never logged.
+        const result = searchChats(this.searchSource(), typeof msg.query === 'string' ? msg.query : '');
+        client.send({ t: 'search_results', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), ...result } as unknown as ServerMsg);
+        return true;
+      }
       case 'check_backends':
         // Any approved device may ask (read devices may not: it runs programs to check versions).
         void this.registry.detectAll().then(() => {
@@ -603,6 +642,23 @@ export class App implements ConversationHost {
       default:
         return false;
     }
+  }
+
+  /** Saved chats for searchChats: newest first, each chat's main agent first, then its helpers. */
+  private searchSource(): SearchSource {
+    return {
+      chats: () =>
+        [...this.conversations.values()]
+          .sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)
+          .map((c) => ({
+            id: c.meta.id,
+            agents: [...c.agents.values()]
+              .map((a) => a.info)
+              .sort((x, y) => (x.id === c.meta.leadId ? -1 : y.id === c.meta.leadId ? 1 : x.createdAt - y.createdAt))
+              .map((i) => i.id),
+          })),
+      items: (convId, agentId, limit) => this.store.readItems(convId, agentId, { limit }).items,
+    };
   }
 
   private requireRemote(): RemoteAccess {
@@ -747,6 +803,7 @@ export class App implements ConversationHost {
         this.busy.delete(conv.meta.id);
         this.keepAwake();
         this.store.deleteConversation(conv.meta.id);
+        this.scopes?.conversationDeleted(conv.meta.id);
         if (this.scratch) this.safely('scratch folder', () => removeScratch(this.scratch!, conv.meta.id));
         this.broadcast({ t: 'deleted', convId: conv.meta.id });
         this.broadcast({ t: 'conversations', conversations: this.metas() });
@@ -765,6 +822,7 @@ export class App implements ConversationHost {
     this.currentSettings = next;
     this.safely('settings', () => saveSettings(next, this.settingsFile));
     this.keepAwake();
+    this.scopes?.settingsChanged();
     this.scheduler.limitsChanged();
     // Running agents take up what can change without restarting them.
     for (const conv of this.conversations.values()) conv.settingsChanged();

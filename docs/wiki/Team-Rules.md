@@ -33,7 +33,7 @@ From 0.3.0 the tiers of one profile may run on different programs. Each agent's 
 
 - **A tier whose program cannot be used now** (missing, too old, signed out): `spawn()` refuses with "Error: <label> agents cannot start: <Program> is not available on this computer. Do this work yourself or ask another agent, and tell the person if it matters.", naming the program (`host.backendLabel()`). Agents never get the person-facing reason (`host.backendProblem()`, with its install or sign-in steps), so they do not try to act on it. The rest of the team works.
 - **Waking**: `message()` refuses to wake an agent that is not live when its own program cannot be used: 'Error: "X" cannot be woken: <Program> is not available on this computer. Do this work yourself or ask another agent.'.
-- **Launching**: a launch that finds the agent's program gone fails with the same reason (`Agent.noBackend()` in `server/runtime/agent.ts`) instead of the neutral "No agent backend is available" text.
+- **Launching**: a launch that finds the agent's program gone (e.g. signed out while the agent waited for a slot) fails with the program's reason instead of the neutral "No agent backend is available" text (`Agent.noBackend()` in `server/runtime/agent.ts`): the person's notice keeps its install or sign-in step, the parent's report says only "<Program> is not available on this computer.".
 - **Effort**: each tool lists the levels of the program it acts on (`spawn_agent` the child tier's, `set_agent_effort` those of every tier below), and `setAgentEffort()` refuses a level the target's program lacks. See [Thinking effort](Thinking-Effort.md#levels-per-backend).
 - **`list_agents`** adds " on <Program>" after each agent's tier when the conversation's agents use more than one program.
 
@@ -122,7 +122,7 @@ Walkthrough: [Stopping an agent](Walkthrough-Stopping-an-Agent.md).
 
 ## Archived helpers and tidying the team
 
-A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself at the end of a lead turn once about 10 helpers have finished or the lead's memory is past 70 % or 200k tokens, or at once when the person types `/compact`; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
+A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself once about 10 helpers have finished (checked at the lead's turn ends, when reports arrive, when helpers end and every 2 minutes while the team works) or, between the lead's turns, once the lead's memory is past 70 % or the `compactTokens` setting (200k tokens by default), or at once when the person types `/compact`; since 0.3.0 a helper whose own memory is full also compacts between two pieces of work; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
 
 An archived helper is a finished helper that has left the team:
 

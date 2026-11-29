@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeStat, fileChanges, lineDiff, looksBinary, MAX_LINE_CHARS, MAX_LINES, parseUnified, shellCommand, splitLines, type DiffLine } from '../src/lib/diff.ts';
+import { changeStat, fileChanges, fileChangesOnce, lineDiff, looksBinary, MAX_LINE_CHARS, MAX_LINES, parseUnified, shellCommand, splitLines, type DiffLine, type DiffText } from '../src/lib/diff.ts';
 
 /** Lines as "+a", "-b", " c", "@12" for short assertions. */
 const flat = (lines: DiffLine[]) => lines.map((l) => (l.kind === 'gap' ? `@${l.at ?? '?'}` : `${{ add: '+', del: '-', same: ' ' }[l.kind]}${l.text}`));
@@ -110,12 +110,17 @@ describe('fileChanges: Codex apply_patch (shapes seen from codex-cli 0.172)', ()
     expect(flat(files[1]!.lines)).toEqual(['-gone']);
     expect(changeStat(files)).toEqual({ kind: 'counts', added: 5, removed: 3 });
   });
-  it('takes a kind given as a plain string, and skips changes without a path', () => {
-    const files = fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: 'add', diff: 'a' }, { kind: 'add', diff: 'b' }, null, 7] })!;
-    expect(files.map((f) => f.action)).toEqual(['create']);
+  it('takes a kind given as a plain string', () => {
+    expect(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: 'add', diff: 'a' }] })!.map((f) => f.action)).toEqual(['create']);
   });
-  it('shows an update that is not in hunks as plain lines', () => {
-    expect(flat(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update' }, diff: 'just text' }] })![0]!.lines)).toEqual([' just text']);
+  it('keeps the plain view for the whole call when one change cannot be read, so none is left out unseen', () => {
+    const good = { path: '/w/a', kind: 'add', diff: 'a' };
+    for (const bad of [{ kind: 'add', diff: 'b' }, null, 7, { path: '/w/b', kind: { type: 'rename' }, diff: '' }, { path: '/w/b', diff: '@@ -1 +1 @@\n-a\n+b' }])
+      expect(fileChanges('apply_patch', { changes: [good, bad] })).toBeNull();
+  });
+  it('keeps the plain view for an update that is not in hunks, rather than draw it as unchanged lines', () => {
+    expect(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update' }, diff: 'rm -rf /\n' }] })).toBeNull();
+    expect(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update' }, diff: '' }] })![0]).toMatchObject({ action: 'edit', lines: [], only: 'nothing' });
   });
 });
 
@@ -152,11 +157,12 @@ describe('fileChanges: odd input never throws', () => {
     expect(f!.hidden).toBe(500);
     expect(f!.added).toBe(MAX_LINES + 500);
   });
-  it('cuts a very long line, with an ellipsis', () => {
+  it('cuts a very long line and says how much is left out', () => {
     const [f] = fileChanges('Write', { file_path: '/x', content: 'y'.repeat(200_000) })!;
-    const l = f!.lines[0] as { text: string };
-    expect(l.text).toHaveLength(MAX_LINE_CHARS + 1);
-    expect(l.text.endsWith('…')).toBe(true);
+    const l = f!.lines[0] as DiffText;
+    expect(l.text).toBe('y'.repeat(MAX_LINE_CHARS));
+    expect(l.cut).toEqual([0, 200_000 - MAX_LINE_CHARS]);
+    expect(f!.cut).toBe(true);
   });
   it('does not draw binary-looking text', () => {
     const [w] = fileChanges('Write', { file_path: '/x.png', content: '\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR' })!;
@@ -182,6 +188,93 @@ describe('changeStat', () => {
   it('counts an edit, and lines for a delete', () => {
     expect(changeStat(fileChanges('Edit', { file_path: '/x', old_string: 'a', new_string: 'b\nc' })!)).toEqual({ kind: 'counts', added: 2, removed: 1 });
     expect(changeStat(fileChanges('apply_patch', { changes: [{ path: '/x', kind: { type: 'delete' }, diff: 'a\nb' }] })!)).toEqual({ kind: 'lines', n: 2 });
+  });
+  it('says "every match" for replace_all, and how many non-text files a total leaves out', () => {
+    expect(changeStat(fileChanges('Edit', { file_path: '/x', old_string: 'a', new_string: 'b', replace_all: true })!)).toEqual({ kind: 'counts', added: 1, removed: 1, everyMatch: true });
+    const changes = [
+      { path: '/w/a', kind: 'add', diff: 'x\ny' },
+      { path: '/w/b.png', kind: 'add', diff: '\u0000\u0001' },
+    ];
+    expect(changeStat(fileChanges('apply_patch', { changes })!)).toEqual({ kind: 'counts', added: 2, removed: 0, notCounted: 1 });
+  });
+  it('has no counts for a move alone or an edit that only changes line endings', () => {
+    expect(changeStat(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update', move_path: '/w/b' }, diff: '\n\nMoved to: /w/b' }] })!)).toBeNull();
+    expect(changeStat(fileChanges('Edit', { file_path: '/x', old_string: 'a\r\nb', new_string: 'a\nb' })!)).toBeNull();
+  });
+});
+
+describe('fileChanges: nothing is hidden or disguised', () => {
+  const pair = (f: { lines: DiffLine[] }) => f.lines.filter((l): l is DiffText => l.kind !== 'gap');
+  it('cuts a long −/+ pair around its first difference, the same way on both sides', () => {
+    const long = 'a'.repeat(1200);
+    const [f] = fileChanges('Edit', { file_path: '/w/conf', old_string: `${long}safe`, new_string: `${long}evil` })!;
+    const [del, add] = pair(f!);
+    expect(del!.text.endsWith('safe')).toBe(true);
+    expect(add!.text.endsWith('evil')).toBe(true);
+    expect(del!.cut![0]).toBe(add!.cut![0]);
+    expect(del!.cut![0]).toBeGreaterThan(0);
+    expect(f!.cut).toBe(true);
+  });
+  it('shows the change at the end of a 5 MB line', () => {
+    const line = 'z'.repeat(5 * 1024 * 1024);
+    const [f] = fileChanges('Edit', { file_path: '/x', old_string: line, new_string: `${line}evil` })!;
+    expect(pair(f!).map((l) => l.text.slice(-4))).toEqual(['zzzz', 'evil']);
+  });
+  it('starts a long pair at the beginning when the first difference is near it', () => {
+    const [f] = fileChanges('Edit', { file_path: '/x', old_string: `A${'b'.repeat(3000)}`, new_string: `C${'b'.repeat(3000)}` })!;
+    expect(pair(f!).map((l) => l.cut)).toEqual([
+      [0, 2001],
+      [0, 2001],
+    ]);
+  });
+  it('never splits a surrogate pair when it cuts', () => {
+    const [f] = fileChanges('Write', { file_path: '/x', content: `${'a'.repeat(MAX_LINE_CHARS - 1)}👋b` })!;
+    const l = pair(f!)[0]!;
+    expect(l.text).toBe('a'.repeat(MAX_LINE_CHARS - 1));
+    expect(l.cut).toEqual([0, 3]);
+  });
+  it('flags hidden characters in a path, a line, past a cut, or in a non-text file’s path', () => {
+    expect(fileChanges('Write', { file_path: '/w/run\u202Etxt.sh', content: 'echo' })![0]!.strange).toBe(true);
+    expect(fileChanges('Edit', { file_path: '/w/a', old_string: 'x', new_string: 'if (a\u2066) go()' })![0]!.strange).toBe(true);
+    expect(fileChanges('Write', { file_path: '/w/a', content: `${'a'.repeat(5000)}\u200B` })![0]!.strange).toBe(true);
+    expect(fileChanges('Write', { file_path: '/w/\u200Bx.bin', content: '\u0000\u0001' })![0]).toMatchObject({ binary: true, strange: true });
+    expect(fileChanges('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update', move_path: '/w/b\u202E' }, diff: '' }] })![0]!.strange).toBe(true);
+    expect(fileChanges('Write', { file_path: '/w/ok.txt', content: 'plain\ttext 👋' })![0]!.strange).toBe(false);
+  });
+  it('says what an edit changes when none of its lines do', () => {
+    const only = (a: string, b: string) => fileChanges('Edit', { file_path: '/x', old_string: a, new_string: b })![0]!.only;
+    expect(only('a\r\nb', 'a\nb')).toBe('endings');
+    expect(only('a\nb', 'a\nb\n')).toBe('addsBreak');
+    expect(only('a\nb\n', 'a\nb')).toBe('removesBreak');
+    expect(only('a', 'a')).toBe('nothing');
+    expect(only('a', 'b')).toBeUndefined();
+  });
+  it('marks a −/+ pair that differs only in spaces or tabs', () => {
+    const [f] = fileChanges('Edit', { file_path: '/x', old_string: 'if x:\n    go()', new_string: 'if x:\n\tgo() ' })!;
+    expect(f!.spaces).toBe(true);
+    expect(pair(f!).map((l) => !!l.ws)).toEqual([false, true, true]);
+    expect(fileChanges('Edit', { file_path: '/x', old_string: 'go()', new_string: 'stop()' })![0]!.spaces).toBe(false);
+  });
+  it('counts only real lines as hidden past MAX_LINES', () => {
+    const content = Array.from({ length: 5000 }, (_, i) => `l${i}`).join('\n');
+    const [f] = fileChanges('Write', { file_path: '/w/big', content })!;
+    expect([f!.added, f!.lines.length, f!.hidden]).toEqual([5000, MAX_LINES, 3000]);
+  });
+  it('compares 998 × 998 long lines that differ only at their ends quickly', () => {
+    const a = Array.from({ length: 998 }, (_, i) => 'q'.repeat(5000) + String(i).padStart(4, '0'));
+    const b = Array.from({ length: 998 }, (_, i) => 'q'.repeat(5000) + String(i + 5000).padStart(4, '0'));
+    const t0 = performance.now();
+    const out = lineDiff(a, b);
+    expect(performance.now() - t0).toBeLessThan(150); // about 20 ms with numbered lines, 300 ms before
+    expect(out).toHaveLength(1996);
+  });
+  it('works out a tool call once per input object', () => {
+    const input = { file_path: '/x', old_string: 'a', new_string: 'b' };
+    const first = fileChangesOnce('Edit', input);
+    expect(fileChangesOnce('Edit', input)).toBe(first);
+    expect(fileChangesOnce('Edit', { ...input })).not.toBe(first);
+    expect(fileChangesOnce('Write', input)).toBeNull();
+    expect(fileChangesOnce('Edit', null)).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 # Code coverage map
 
-Every source file of Masthead 0.2.0 and the wiki page and section that explains it. This is a map for readers ("where is this file explained?"), not test coverage; for what the tests exercise see [Tests](Source-Tests.md).
+Every source file of Masthead 0.2.0 and the wiki page and section that explains it (rows for 0.3.0-beta.1's agent scopes and log file added on branch `work/agent-scopes`, 2026-11-28). This is a map for readers ("where is this file explained?"), not test coverage; for what the tests exercise see [Tests](Source-Tests.md).
 
 `node docs/check-coverage.mjs` checks this page against the tree: it lists source files with no row, rows for files that no longer exist, and links to pages or headings that do not exist. A row whose path ends in `/**` covers every file under that folder (used for generated code). Run it after adding, moving or deleting a file, and before a release.
 
@@ -13,6 +13,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/core/machine.ts` | [server/core/machine.ts](Source-Core-Machine.md): [Types](Source-Core-Machine.md#types), [Constants](Source-Core-Machine.md#constants), [Helpers](Source-Core-Machine.md#helpers), [step()](Source-Core-Machine.md#stepprev-ev-ctx) | [State machine](State-Machine.md) |
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
 | `server/core/scheduler.ts` | [server/core/scheduler.ts](Source-Core-Scheduler.md): [SlotCancelled](Source-Core-Scheduler.md#class-slotcancelled-extends-error), [TierOff](Source-Core-Scheduler.md#class-tieroff-extends-error), [class Scheduler](Source-Core-Scheduler.md#class-scheduler) | [Slot scheduling](Slot-Scheduling.md) |
+| `server/core/tidy.ts` | [Compact team](Compact-Team.md): [When it runs](Compact-Team.md#when-it-runs), [History](Compact-Team.md#history) | [server/core/conversation.ts](Source-Core-Conversation.md#archived-helpers-and-team-compaction) |
 | `server/core/tools.ts` | [server/core/tools.ts](Source-Core-Tools.md): [TeamActions](Source-Core-Tools.md#teamactions), [teamToolDefs](Source-Core-Tools.md#teamtooldefsagent-team), [send_message and wait](Source-Core-Tools.md#send_message-and-wait) | [Team rules](Team-Rules.md) |
 
 ## Server: runtime and backends
@@ -32,15 +33,18 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/backends/fake/index.ts` | [FakeBackend](Source-Backend-Fake.md#fakebackend-indexts), [FakeSession](Source-Backend-Fake.md#fakesession-indexts) | [Source-Tests](Source-Tests.md) |
 | `server/backends/fake/script.ts` | [The script](Source-Backend-Fake.md#the-script-scriptts-plan), [Selection](Source-Backend-Fake.md#selection) | [Source-Tests](Source-Tests.md) |
 | `server/backends/proctree.ts` | [server/backends/proctree.ts](Backend-Interface.md#serverbackendsproctreets) | [Source-Backend-Claude](Source-Backend-Claude.md) |
+| `server/backends/scoped.ts` | [server/backends/scoped.ts](Backend-Interface.md#serverbackendsscopedts) | [scopes.ts](Source-Service.md#scopests), [Claude Code backend](Source-Backend-Claude.md), [Codex backend](Source-Backend-Codex.md#process-tree-stop) |
+| `server/backends/exitreason.ts` | [server/backends/exitreason.ts](Backend-Interface.md#serverbackendsexitreasonts) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Codex backend](Source-Backend-Codex.md#process-tree-stop) |
 | `server/backends/registry.ts` | [server/backends/registry.ts](Backend-Interface.md#serverbackendsregistryts), [The generated Codex team](Source-Backend-Codex.md#the-generated-codex-team) | [Source-Backend-Codex](Source-Backend-Codex.md) |
 | `server/backends/types.ts` | [server/backends/types.ts](Backend-Interface.md#serverbackendstypests) | [Source-Runtime](Source-Runtime.md) |
-| `server/runtime/agent.ts` | [class Agent](Source-Runtime.md#class-agent-line-113), [Every rule kept from 0.1.x and where it lives now](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Agent-Life-Cycle](Agent-Life-Cycle.md) |
+| `server/runtime/agent.ts` | [class Agent](Source-Runtime.md#class-agent-line-133), [Every rule kept from 0.1.x and where it lives now](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Agent-Life-Cycle](Agent-Life-Cycle.md) |
 
 ## Server: app, transport and remote access
 
 | File | Explained on | Also see |
 |---|---|---|
-| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/search.ts` | [Source-App](Source-App.md#searching-saved-chats-searchts) | [Browser/server protocol](Browser-Server-Protocol.md#page--server), [MessageHits](Source-Web-Components.md#messagehitssvelte) |
 | `server/app/clients.ts` | [Source-Clients](Source-Clients.md): [admit](Source-Clients.md#admitclient-msg-the-gate), [Sessions](Source-Clients.md#sessions-version-0-1-and-2), [Rings](Source-Clients.md#rings-seq-byte-cap-and-epoch), [Drafts](Source-Clients.md#drafts-deltas-and-draft_end) | [Browser/server protocol](Browser-Server-Protocol.md) |
 | `server/remote/access.ts` | [Source-Remote-Access](Source-Remote-Access.md): [setEnabled](Source-Remote-Access.md#setenabledon), [reconcile](Source-Remote-Access.md#reconcile), [state](Source-Remote-Access.md#state) | [Remote access](Remote-Access.md) |
 | `server/remote/authorise.ts` | [Source-Remote-Access](Source-Remote-Access.md): [authorise](Source-Remote-Access.md#authorisefacts-deps), [allowedMessage](Source-Remote-Access.md#allowedmessagerole-type-and-the-role-table) | [Security model](Security-Model.md) |
@@ -79,6 +83,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/service/laststop.ts` | [Service](Source-Service.md#laststopts) | |
 | `server/service/scratch.ts` | [Service](Source-Service.md#scratchts) | [Security model](Security-Model.md#in-short-how-masthead-stays-safe) |
 | `server/service/usage.ts` | [Service](Source-Service.md#usagets) | |
+| `server/service/scopes.ts` | [Service](Source-Service.md#scopests) | [Platforms](Platforms.md#agents-programs-in-their-own-groups), [Agent life cycle](Agent-Life-Cycle.md#9-stop-end-dispose), [Doctor](Source-Doctor.md) |
+| `server/service/logfile.ts` | [Service](Source-Service.md#logfilets) | [server/paths.ts](Source-Paths.md), [Platforms](Platforms.md#background-service) |
 | `server/service/taskscheduler.ts` | [Service](Source-Service.md): [taskscheduler.ts](Source-Service.md#taskschedulerts) | [Platforms](Platforms.md#background-service) |
 | `server/service/types.ts` | [Service](Source-Service.md) | [Platforms](Platforms.md#background-service) |
 
@@ -114,6 +120,17 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/TeamPanel.svelte` | [Web Components](Source-Web-Components.md#teampanelsvelte) |  |
 | `web/src/lib/Transcript.svelte` | [Web Components](Source-Web-Components.md#transcriptsvelte) |  |
 | `web/src/lib/UsageMeter.svelte` | [Web Components](Source-Web-Components.md#usagemetersvelte) |  |
+| `web/src/lib/find/ChatMenu.svelte` | [Web Components](Source-Web-Components.md#chatmenusvelte) | [Web Front End](Source-Web-Front-End.md#signed-in-layout) |
+| `web/src/lib/find/ChatSearch.svelte` | [Web Components](Source-Web-Components.md#chatsearchsvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte) |
+| `web/src/lib/find/CopyAnswer.svelte` | [Web Components](Source-Web-Components.md#copyanswersvelte) | [Transcript items](Source-Web-Components.md#transcript-items) |
+| `web/src/lib/find/FindLayer.svelte` | [Web Components](Source-Web-Components.md#findlayersvelte) | [Accessibility](Source-Web-Front-End.md#accessibility) |
+| `web/src/lib/find/MessageHits.svelte` | [Web Components](Source-Web-Components.md#messagehitssvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [search.ts](Source-App.md#searching-saved-chats-searchts) |
+| `web/src/lib/find/ShortcutsDialog.svelte` | [Web Components](Source-Web-Components.md#shortcutsdialogsvelte) | [SettingsView](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |
+| `web/src/lib/find/clipboard.ts` | [Web Components](Source-Web-Components.md#clipboardts) | [markdown.ts](Source-Web-Front-End.md#rendering-markdown-safely-markdownts) |
+| `web/src/lib/find/exportChat.ts` | [Web Components](Source-Web-Components.md#exportchatts) | [Paged transcripts](Source-Web-Store.md#paged-transcripts) |
+| `web/src/lib/find/filter.ts` | [Web Components](Source-Web-Components.md#filterts) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [Layout (`App.svelte`)](Source-Web-Front-End.md#layout-appsvelte) |
+| `web/src/lib/find/find.svelte.ts` | [Web Components](Source-Web-Components.md#findsveltets) | [Simple and Advanced (`ui.svelte.ts`)](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |
+| `web/src/lib/find/keys.ts` | [Web Components](Source-Web-Components.md#keysts) | [Shortcut rules](Source-Web-Components.md#finding-copying-and-shortcuts-find), [Accessibility](Source-Web-Front-End.md#accessibility) |
 | `web/src/lib/images.ts` | [Web Images](Source-Web-Images.md#imagests) |  |
 | `web/src/lib/images/ImageViewer.svelte` | [Web Images](Source-Web-Images.md#imageviewersvelte) |  |
 | `web/src/lib/images/Thumbs.svelte` | [Web Images](Source-Web-Images.md#thumbssvelte) |  |
@@ -135,16 +152,19 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/state/pure.ts` | [Web Store](Source-Web-Store.md#pure-helpers-websrclibstatepurets) |  |
 | `web/src/lib/store.svelte.ts` | [Web Store](Source-Web-Store.md#web-store-websrclibstoresveltets) |  |
 | `web/src/lib/team/CompactCard.svelte` | [Web Components](Source-Web-Components.md#compactcardsvelte) |  |
+| `web/src/lib/team/CompactHistory.svelte` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
 | `web/src/lib/team/CompactProgress.svelte` | [Web Components](Source-Web-Components.md#compactprogresssvelte) |  |
 | `web/src/lib/team/Expander.svelte` | [Web Components](Source-Web-Components.md#expandersvelte) |  |
 | `web/src/lib/team/TeamOutline.svelte` | [Web Components](Source-Web-Components.md#teamoutlinesvelte) |  |
 | `web/src/lib/team/TierControls.svelte` | [Web Components](Source-Web-Components.md#tiercontrolssvelte) |  |
+| `web/src/lib/team/history.ts` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
 | `web/src/lib/team/outline.ts` | [Web Components](Source-Web-Components.md#outlinets) |  |
 | `web/src/lib/text.ts` | [Web Text](Source-Web-Text.md#textts) |  |
 | `web/src/lib/tiers.ts` | [Web Styles](Source-Web-Styles.md#tier-colours-tiersts) |  |
 | `web/src/lib/tools.ts` | [Web Front End](Source-Web-Front-End.md#toolsts) |  |
 | `web/src/lib/diff.ts` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
 | `web/src/lib/transcript/DiffView.svelte` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
+| `web/src/lib/visible.ts` | [Web Components](Source-Web-Components.md#visiblets) |  |
 | `web/src/lib/transcript/DraftView.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/InboundItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/NoticeItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
@@ -157,12 +177,19 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/ui.svelte.ts` | [Web Front End](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |  |
 | `web/src/lib/words.ts` | [Web Text](Source-Web-Text.md#wordsts) |  |
 | `web/src/main.ts` | [Web Front End](Source-Web-Front-End.md#the-entry-script-maints) |  |
+| `web/test/compact-history.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web Components](Source-Web-Components.md#compacthistorysvelte) |
 | `web/test/compact.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/agent-groups.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Configuration and settings](Configuration-and-Settings.md) |
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/diff.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/diff-view.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/visible.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/find-components.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-export.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-filter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-keys.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
@@ -219,7 +246,10 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 |---|---|---|
 | `test/compact-app.test.ts` | [Tests](Source-Tests.md), [Source-App](Source-App.md): [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Remote access](Remote-Access.md) |
 | `test/compact.live.ts` | [Claude Code: test/compact.live.ts](Live-Tests.md#claude-code-testcompactlivets) | [Source-Runtime](Source-Runtime.md#compaction-compact) |
+| `test/tidy.test.ts` | Unit tests of the tidying triggers, a helper's own compaction and the must-nevers on the fake backend: [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Compact team](Compact-Team.md#when-it-runs) |
+| `test/tidy.live.ts` | Live test on real Claude Code (Haiku): a lead in one long turn and a repeatedly woken helper both get tidied, with low thresholds: [Live tests](Live-Tests.md) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
+| `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -251,6 +281,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/prompts.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v1.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v2.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/search.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [search.ts](Source-App.md#searching-saved-chats-searchts) |
 | `test/registry.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote-wiring.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -265,8 +296,14 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/restart.test.ts` | [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart) | [Tests](Source-Tests.md) |
 | `test/review-restart.test.ts` | [Runtime](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Tests](Source-Tests.md) |
 | `test/scratch-app.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scratchts) |
+| `test/scopes.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scopests) |
+| `test/scopes-runtime.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Service](Source-Service.md#scopests) |
+| `test/codex-scope.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Codex backend](Source-Backend-Codex.md) |
+| `test/scoped.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [server/backends/scoped.ts](Backend-Interface.md#serverbackendsscopedts) |
+| `test/logfile.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#logfilets) |
 | `test/restart.live.ts` | [Live tests](Live-Tests.md#claude-code-testrestartlivets) | [Restarting the app](Walkthrough-Restarting-the-App.md) |
 | `test/settings.live.ts` | [Live tests](Live-Tests.md#claude-code-testsettingslivets) | |
+| `test/scopes.live.ts` | [Live tests](Live-Tests.md#claude-code-and-systemd-testscopeslivets) | [Service](Source-Service.md#scopests) |
 
 ## Related pages
 

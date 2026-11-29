@@ -39,7 +39,11 @@ export interface DoctorDeps {
   /** Windows: whether only the current user can reach a file (icacls). See isPrivate in transport/auth.ts. */
   isPrivate?(file: string): boolean;
   /** Linux: the running service's memory and child processes (server/service/usage.ts), null when not running. */
-  serviceUsage?(): { memoryBytes: number | null; children: number | null } | null;
+  serviceUsage?(): { memoryBytes: number | null; children: number | null; largest?: Array<{ name: string; bytes: number }> } | null;
+  /** Linux: how agents' programs are grouped, as far as can be told from here (server/service/scopes.ts). */
+  agentProcesses?(): AgentProcessesInfo | null;
+  /** Masthead's own log file (server/service/logfile.ts) and its size, null when it does not exist yet. */
+  logFile?: { path: string; size: number | null };
   /** os.totalmem() */
   totalMemory?: number;
   /** Linux: what /tmp is (server/service/usage.ts tmpInfo). */
@@ -48,6 +52,26 @@ export interface DoctorDeps {
   teams?(): DoctorTeam[];
   /** An agent program other than Claude Code, detected as the server does at start; null for one Masthead does not know. */
   detectProgram?(id: string): Promise<ProgramInfo | null>;
+}
+
+export interface AgentProcessesInfo {
+  /** `systemctl --user` answers. */
+  userManager: boolean;
+  /** The system uses cgroup v2 only. */
+  cgroupV2: boolean;
+  /** systemd-run is on PATH. */
+  systemdRun: boolean;
+  /** MASTHEAD_AGENT_SCOPES=off in this shell or in the service's environment. */
+  disabled: boolean;
+  /** The live scopes of this data folder, largest first. */
+  scopes: Array<{ name: string; memoryBytes: number | null; since: number | null }>;
+  /** When the service last started (ms since the epoch): older scopes were kept from before it. */
+  serviceSince: number | null;
+  /** What the server said at its last start in its log file (scopes.ts lastScopeDecision), if known. */
+  serverSays?: { scopes: boolean; why: string | null; at: number } | null;
+  keep: boolean;
+  limitMb: number;
+  now: number;
 }
 
 export interface DoctorTeam {
@@ -281,16 +305,75 @@ function memoryCheck(deps: DoctorDeps): Check | null {
   }
   if (!u || u.memoryBytes === null) return null;
   const name = 'Service memory';
-  const kids = u.children === null ? '' : `, ${u.children} child process${u.children === 1 ? '' : 'es'} (agents' tools and browsers)`;
-  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM${kids}`;
+  const big = u.largest?.length ? `; largest: ${u.largest.map((p) => `${p.name} ${formatBytes(p.bytes)}`).join(', ')}` : '';
+  const kids = u.children === null ? '' : `, ${u.children} other process${u.children === 1 ? '' : 'es'}`;
+  // Programs' own memory (memory.stat anon): file cache is left out, the kernel gives it back when needed.
+  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM in use by programs${kids}${big}`;
   if (u.memoryBytes < deps.totalMemory * MEMORY_WARN_SHARE) return { name, ok: true, detail };
   return {
     name,
     ok: true,
     warn: true,
-    detail: `${detail}: high; if memory runs out, the system kills processes and agents' work can be lost`,
-    fix: 'Close conversations you no longer need and ask agents to close browsers they have finished with; everything in the service stops when Masthead restarts.',
+    detail: `${detail}: high; if memory runs out, the system stops programs and work can be lost`,
+    fix: 'Close conversations you no longer need and ask agents to close programs they have finished with.',
   };
+}
+
+function ago(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+async function agentProcessesCheck(deps: DoctorDeps): Promise<Check | null> {
+  const name = 'Agent processes';
+  if (deps.platform === 'win32') return { name, ok: true, detail: "each agent's programs are stopped together as a process tree (taskkill /T); no memory groups per agent on Windows" };
+  if (deps.platform !== 'linux') return { name, ok: true, detail: "each agent's programs are stopped together as a process group; no memory groups per agent on this system" };
+  let a: AgentProcessesInfo | null = null;
+  try {
+    a = deps.agentProcesses?.() ?? null;
+  } catch {
+    return null;
+  }
+  if (!a) return null;
+  const inside = "agents' programs run inside Masthead's own process group, as before";
+  if (a.disabled) return { name, ok: true, detail: `switched off with MASTHEAD_AGENT_SCOPES=off: ${inside}` };
+  if (!a.userManager) return { name, ok: true, detail: `no systemd user manager: ${inside}` };
+  if (!a.cgroupV2) return { name, ok: true, detail: `the system does not use cgroup v2 only: ${inside}` };
+  if (!a.systemdRun) return { name, ok: true, warn: true, detail: `systemd-run was not found: ${inside}`, fix: 'Install systemd-run (part of systemd) to give each agent its own memory group.' };
+  let running = false;
+  try {
+    running = (await deps.service?.status())?.running === true;
+  } catch {
+    running = false;
+  }
+  if (!running && !a.scopes.length) {
+    return { name, ok: true, detail: `Masthead is not running as the systemd user service: ${inside}; as the service (${mastheadCommand(deps.platform)} service install) each agent gets its own` };
+  }
+  // The running service's own word, from its log, when it is from this run of the service.
+  const said = a.serverSays && a.serviceSince !== null && a.serverSays.at >= a.serviceSince - 60_000 ? a.serverSays : null;
+  if (said && !said.scopes && !a.scopes.length) return { name, ok: true, warn: true, detail: `the running service keeps ${inside.replace("agents' programs run", "agents' programs")}${said.why ? ` (${said.why})` : ''}` };
+  const known = a.scopes.filter((x) => x.memoryBytes !== null);
+  const total = known.reduce((n, x) => n + (x.memoryBytes ?? 0), 0);
+  const kept = a.serviceSince === null ? [] : a.scopes.filter((x) => x.since !== null && x.since < a!.serviceSince!);
+  const top = a.scopes.slice(0, 4).map((x) => `${x.name} ${x.memoryBytes === null ? '?' : formatBytes(x.memoryBytes)}`).join(', ');
+  const parts = [
+    `each agent in its own systemd scope outside masthead.service: ${a.scopes.length} running${a.scopes.length ? `, ${formatBytes(total)} in use by their programs (${top})` : ''}`,
+    ...(kept.length ? [`kept from before the last restart: ${kept.map((x) => `${x.name} (${ago(a!.now - x.since!)}, ${x.memoryBytes === null ? '?' : formatBytes(x.memoryBytes)})`).join(', ')}`] : []),
+    a.limitMb > 0 ? `memory limit per agent ${formatBytes(a.limitMb * 1024 ** 2)}` : 'no memory limit per agent',
+    `programs kept through a restart: ${a.keep ? 'yes' : 'no'}`,
+  ];
+  const detail = parts.join('; ');
+  if (deps.totalMemory && total >= deps.totalMemory * MEMORY_WARN_SHARE) {
+    return { name, ok: true, warn: true, detail: `${detail}: high`, fix: 'Stop agents you no longer need, or set a memory limit per agent in Settings.' };
+  }
+  return { name, ok: true, detail };
+}
+
+function logCheck(deps: DoctorDeps): Check | null {
+  if (!deps.logFile) return null;
+  const { path, size } = deps.logFile;
+  const shown = size === null ? '' : size < 1024 ** 2 ? `${Math.ceil(size / 1024)} KB` : formatBytes(size);
+  return { name: 'Log file', ok: true, detail: size === null ? `${path} (made on the next start)` : `${path} (${shown}; Masthead's own lines, the newest at the end)` };
 }
 
 function tmpCheck(deps: DoctorDeps): Check | null {
@@ -346,9 +429,9 @@ export async function doctor(deps: DoctorDeps): Promise<Check[]> {
     secretCheck(deps),
     await portCheck(deps),
     await serviceCheck(deps),
-    ...[memoryCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null),
+    ...[memoryCheck(deps), await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null),
     sdkBinaryCheck(deps),
-    ...[awakeCheck(deps)].filter((c): c is Check => c !== null),
+    ...[awakeCheck(deps), logCheck(deps)].filter((c): c is Check => c !== null),
   ];
 }
 
