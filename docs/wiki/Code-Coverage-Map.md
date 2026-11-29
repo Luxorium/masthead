@@ -103,6 +103,16 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `server/service/taskscheduler.ts` | [Service](Source-Service.md): [taskscheduler.ts](Source-Service.md#taskschedulerts) | [Platforms](Platforms.md#background-service) |
 | `server/service/types.ts` | [Service](Source-Service.md) | [Platforms](Platforms.md#background-service) |
 
+## Server: terminal client
+
+| File | Explained on | Also see |
+|---|---|---|
+| `server/terminal/client.ts` | [Keyboard and display](Source-Terminal.md#keyboard-and-display) | [Terminal guide](../guide/terminal.md) |
+| `server/terminal/editor.ts` | [Keyboard and display](Source-Terminal.md#keyboard-and-display) | |
+| `server/terminal/render.ts` | [Keyboard and display](Source-Terminal.md#keyboard-and-display) | |
+| `server/terminal/session.ts` | [Session](Source-Terminal.md#session) | [Browser/server protocol](Browser-Server-Protocol.md) |
+| `server/terminal/text.ts` | [Keyboard and display](Source-Terminal.md#keyboard-and-display) | |
+
 ## Shared
 
 | File | Explained on | Also see |
@@ -274,6 +284,10 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `test/terminal-client.test.ts` | [Terminal tests](Source-Terminal.md#tests) | |
+| `test/terminal-render.test.ts` | [Terminal tests](Source-Terminal.md#tests) | |
+| `test/terminal-session.test.ts` | [Terminal tests](Source-Terminal.md#tests) | |
+| `test/terminal-text.test.ts` | [Terminal tests](Source-Terminal.md#tests) | |
 | `test/folder-config.live.ts` | [Folder startup review](Folder-Startup-Review.md) | Isolated Codex project-layer and trust side-effect check |
 | `test/folder-check.live.ts` | [Folder startup review](Folder-Startup-Review.md) | Isolated real Claude Code marker test |
 | `test/folder-check-app.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Roles, stale review, migration and held work |

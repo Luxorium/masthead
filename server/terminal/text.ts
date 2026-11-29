@@ -66,7 +66,8 @@ function lineWidth(line: string): number {
   return column;
 }
 
-function graphemeWidth(grapheme: string, column: number): number {
+/** Cell width for one already sanitized grapheme at the given column. */
+export function graphemeWidth(grapheme: string, column: number): number {
   if (grapheme === '\t') return TAB_WIDTH - (column % TAB_WIDTH);
   let width = 0;
   let emoji = false;

@@ -5,7 +5,7 @@ import type { Key } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type { ReadStream, WriteStream } from 'node:tty';
 import type { Item, Question } from '../../shared/protocol.js';
-import { VERSION } from '../../shared/protocol.js';
+import { CLAUDE_PROFILE, VERSION } from '../../shared/protocol.js';
 import type { ClientMsgV2, ServerMsgV2 } from '../../shared/protocol-v2.js';
 import { TerminalEditor } from './editor.js';
 import { renderDraft, renderPending, renderTerminalScreen, renderTranscriptItem, wrapTerminalRow } from './render.js';
@@ -82,6 +82,8 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   let completions: string[] = [];
   let preview: { draft: typeof state.draft; width: number; rows: string[] } | undefined;
   let commandRows: string[] = [];
+  let deferredRows: string[] = [];
+  let deferredOverflow = false;
   let olderRequested = false;
   let done = false;
   let settle!: (code: number) => void;
@@ -131,14 +133,11 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   function nextPage(): void {
     if (!pager) return;
     const { rows, offset } = pager;
+    if (offset >= rows.length) { pager = null; return; }
     const end = offset + pageSize();
     commandRows.push(...rows.slice(offset, end));
-    if (end < rows.length) {
-      pager.offset = end;
-      commandRows.push('Enter for more, or q to return.');
-    } else {
-      pager = null;
-    }
+    pager.offset = end;
+    commandRows.push(end < rows.length ? 'Enter for more, or q to return.' : 'End. Enter or q to return.');
   }
 
   function show(rows: string[]): void {
@@ -158,12 +157,14 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
   }
 
   function renderItem(item: Item): string[] {
-    const rows = renderTranscriptItem(item, width());
     if (item.kind === 'tool') {
       let n = tools.get(item.id);
       if (!n) { n = tools.size + 1; tools.set(item.id, n); }
-      return wrap('[' + n + '] ' + (rows[0] ?? 'Tool')).map(row => styled(row, 'tool'));
+      const label = '[' + n + '] ';
+      const [summary] = renderTranscriptItem(item, Math.max(1, width() - label.length));
+      return wrap(label + (summary ?? 'Tool')).map(row => styled(row, 'tool'));
     }
+    const rows = renderTranscriptItem(item, width());
     const first = rows[0];
     if (first !== undefined) {
       const tone = item.kind === 'user' ? 'you' : item.kind === 'text' ? 'reply'
@@ -176,14 +177,15 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
 
   function showChat(items = false): void {
     const chat = currentChat();
-    const wantProfile = profile ?? state.defaultProfile;
-    const selected = state.profiles.find(entry => entry.id === (chat?.profileId ?? wantProfile));
+    const wantProfile = chat ? chat.profileId ?? CLAUDE_PROFILE : profile ?? state.defaultProfile;
+    const selected = state.profiles.find(entry => entry.id === wantProfile);
     const rows = renderTerminalScreen({
       width: width(), heading: false, mode: 'chat', conversation: chat ? { ...chat, cwd: location(chat.cwd) } : null,
       agents: state.agents, selectedAgentId: state.agentId, more: state.page.more,
     });
     if (!chat) rows.push('New chat', ...wrap('Folder: ' + location(folder)));
     if (selected) rows.push(...wrap('Team profile: ' + selected.label));
+    else if (chat?.team?.length) rows.push(...wrap('Team: ' + chat.team.map(tier => tier.label).join(' → ')));
     if (!chat) rows.push('', ...wrap('Enter to send  /history to resume  /help for keys'), ...wrap(interactive ? 'Tab completes commands. Up and Down recall input.' : 'Enter /quit to detach.'));
     if (items) for (const item of state.items) for (const row of renderItem(item)) rows.push(row);
     if (items) show(rows);
@@ -371,7 +373,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
     }
   }
 
-  function collectRows(): string[] {
+  function collectRows(): { commands: string[]; updates: string[] } {
     const agent = currentAgent();
     const oldView = view;
     const changedView = !oldView || oldView.conv !== state.convId || oldView.agent !== state.agentId;
@@ -388,24 +390,31 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       }
       if (!state.convId || agent) showChat();
     }
-    const rows = commandRows;
+    const commands = commandRows;
     commandRows = [];
+    const rows: string[] = [];
     if (state.status && state.status !== shownStatus) rows.push(sanitizeTerminalText(state.status) + '.');
     if (state.error && state.error !== shownError) {
-      for (const row of wrap('Error: ' + state.error)) rows.push(styled(row, 'error'));
+      const inTranscript = state.items.some(item => item.kind === 'notice' && item.level === 'error' && item.text === state.error);
+      if (!inTranscript) for (const row of wrap('Error: ' + state.error)) rows.push(styled(row, 'error'));
+      if (interactive && state.failedSend) rows.push('Up recalls your earlier input.');
     }
     shownStatus = state.status;
     shownError = state.error;
     if (agent) {
       const status = agent.waitUntil ? 'waiting for news' : agent.status;
       const label = agent.name + ' ' + status + (agent.parked ? ' (place released)' : '');
-      if (shownAgent && label !== shownAgent) rows.push(sanitizeTerminalText(label) + '.');
+      if (shownAgent && label !== shownAgent && status !== 'idle' && status !== 'running' && status !== 'done') {
+        rows.push(...wrap(label + '.'));
+      }
       shownAgent = label;
     }
     const itemRows: string[] = [];
     for (const item of state.items) {
-      if (shownItems.get(item.id) === item) continue;
+      const previous = shownItems.get(item.id);
+      if (previous === item) continue;
       shownItems.set(item.id, item);
+      if (item.kind === 'tool' && (!item.done || previous?.kind === 'tool' && previous.done && previous.isError === item.isError)) continue;
       for (const row of renderItem(item)) itemRows.push(row);
     }
     if (itemRows.length && olderRequested && !state.page.loading) {
@@ -433,15 +442,25 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       if (details.length <= pageSize() && !pager) rows.push(styled(details[0]!, 'request'), ...details.slice(1));
       else rows.push(...wrap('Request [' + n + '] — /review ' + n + ' to read the details.').map(row => styled(row, 'request')));
     }
-    if (commandRows.length) { for (const row of commandRows) rows.push(row); commandRows = []; }
-    return rows;
+    if (commandRows.length) { for (const row of commandRows) commands.push(row); commandRows = []; }
+    return { commands, updates: rows };
   }
 
   function paint(): void {
     timer = undefined;
     if (done) return;
-    const rows = dirty ? collectRows() : [];
+    const { commands: rows, updates } = dirty ? collectRows() : { commands: [], updates: [] };
     dirty = false;
+    if (pager) {
+      if (deferredRows.length + updates.length > 80) deferredOverflow = true;
+      deferredRows = deferredRows.concat(updates).slice(-80);
+    } else {
+      if (deferredOverflow) rows.push(...wrap('More output arrived while reading. Use /transcript to review it.'));
+      rows.push(...deferredRows);
+      for (const row of updates) rows.push(row);
+      deferredRows = [];
+      deferredOverflow = false;
+    }
     const agent = currentAgent();
     const prompt = pager ? 'page> ' : question ? 'answer> ' : sanitizeTerminalText(agent?.name ?? 'masthead') + '> ';
     if (interactive) {
@@ -508,6 +527,7 @@ export async function runTerminal(connection: TerminalConnection, options: Termi
       else if (pager) pager = null;
       else if (question) question = null;
       else finish(0, 'Detached from Masthead.');
+      schedule();
     }
     if (action) schedule(false);
   }

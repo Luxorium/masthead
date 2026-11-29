@@ -2,7 +2,7 @@ import type { AgentInfo, ConversationMeta, Draft, Item } from '../../shared/prot
 import type { TerminalPending } from './session.js';
 import { toolLine } from '../../shared/toolline.js';
 export type { TerminalPending } from './session.js';
-import { sanitizeTerminalText, terminalGraphemes, terminalTextWidth, truncateTerminalText } from './text.js';
+import { graphemeWidth, sanitizeTerminalText, terminalGraphemes, terminalTextWidth, truncateTerminalText } from './text.js';
 
 export interface TerminalRenderInput {
   width: number;
@@ -34,7 +34,7 @@ function wrap(text: string, width: number, content = false, exact = false): stri
   let row = '';
   let used = 0;
   const add = (g: string): void => {
-    const size = terminalTextWidth(g);
+    const size = graphemeWidth(g, used);
     // A double-width grapheme cannot fit in a one-column terminal; show its code points instead.
     if (size > limit) {
       for (const c of Array.from(g)) for (const part of `\\u{${c.codePointAt(0)!.toString(16)}}`) add(part);
@@ -55,7 +55,8 @@ function wrap(text: string, width: number, content = false, exact = false): stri
     row += g;
     used += size;
   };
-  for (const g of terminalGraphemes(safe)) {
+  const parts = /^[\t\n\x20-\x7e]*$/.test(safe) ? safe : terminalGraphemes(safe);
+  for (const g of parts) {
     if (g === '\n') { rows.push(row); row = ''; used = 0; }
     else if (g === '\t') { const count = 4 - (used % 4); for (let i = 0; i < count; i++) add(' '); }
     else add(g);
@@ -144,7 +145,6 @@ export function renderPending(pending: readonly TerminalPending[], width: number
     }
     const request = entry.request;
     line(rows, width, `[${n}] ${entry.kind === 'question' ? 'Question' : 'Permission'} from ${sanitizeTerminalText(request.agentName)}`);
-    line(rows, width, 'Chat ID', request.convId);
     if (request.title) line(rows, width, 'Title', request.title);
     if (request.description) line(rows, width, 'Description', request.description, true);
     line(rows, width, 'Tool', request.toolName);
