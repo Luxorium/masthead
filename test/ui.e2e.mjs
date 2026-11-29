@@ -117,6 +117,52 @@ async function axeCheck(p, name) {
   check(`no serious accessibility problems: ${name}`, bad.length === 0);
 }
 
+/**
+ * The lowest contrast of a diff's + and − signs against their tinted rows, as drawn (computed colours,
+ * the row tint laid over the backgrounds below it). 0 when a sign is missing.
+ */
+async function signContrast(loc) {
+  return loc.evaluate((root) => {
+    const parse = (s) => {
+      let m = /^rgba?\(([^)]+)\)$/.exec(s);
+      if (m) {
+        const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+        return [p[0], p[1], p[2], p[3] ?? 1];
+      }
+      m = /^color\(srgb ([^)]+)\)$/.exec(s);
+      if (m) {
+        const p = m[1].split(/[ /]+/).filter(Boolean).map(Number);
+        return [p[0] * 255, p[1] * 255, p[2] * 255, p[3] ?? 1];
+      }
+      return null;
+    };
+    const backdrop = (el) => {
+      const layers = [];
+      for (let e = el; e; e = e.parentElement) {
+        const c = parse(getComputedStyle(e).backgroundColor);
+        if (c && c[3] > 0) layers.push(c);
+        if (c && c[3] >= 1) break;
+      }
+      let out = [255, 255, 255];
+      for (const c of layers.reverse()) out = out.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
+      return out;
+    };
+    const lum = (c) => {
+      const [r, g, b] = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    let min = Infinity;
+    for (const sel of ['.row.add .sign', '.row.del .sign']) {
+      const sign = root.querySelector(sel);
+      const fg = sign && parse(getComputedStyle(sign).color);
+      if (!fg) return 0;
+      const [a, b] = [lum(fg.slice(0, 3)), lum(backdrop(sign))].sort((x, y) => y - x);
+      min = Math.min(min, (a + 0.05) / (b + 0.05));
+    }
+    return Math.round(min * 100) / 100;
+  });
+}
+
 try {
   // Sign-in: a browser with no key, and one with a wrong key, each in its own storage.
   {
@@ -590,6 +636,19 @@ try {
     check('a long change in the card is folded with "Show all 46 lines"', (await editCard.getByRole('button', { name: 'Show all 46 lines' }).count()) === 1 && drawn.adds + drawn.dels <= 24);
     await axeCheck(page, 'edit approval card');
     await page.screenshot({ path: `${shots}/diff-card-${scheme}.png` });
+    check('the edit card offers Show details, the raw text, closed', (await editCard.getByRole('button', { name: 'Show details' }).count()) === 1 && (await editCard.locator('pre.detail').count()) === 0);
+    // The same card in the other colour scheme (light on the usual dark run): signs readable, no axe problems.
+    const other = scheme === 'dark' ? 'light' : 'dark';
+    const signsHere = await signContrast(editCard);
+    await page.emulateMedia({ colorScheme: other });
+    await page.waitForTimeout(300);
+    const signsOther = await signContrast(editCard);
+    log(`diff sign contrast: ${scheme} ${signsHere}, ${other} ${signsOther}`);
+    check('the + and − signs in the card keep 4.5:1 contrast on their rows, light and dark', Math.min(signsHere, signsOther) >= 4.5);
+    await axeCheck(page, `edit approval card, ${other} scheme`);
+    await page.screenshot({ path: `${shots}/diff-card-${other}.png` });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(300);
     await editCard.getByRole('button', { name: 'Allow', exact: true }).click();
     await editCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     // The tool line: closed, it says what happened with counts; opened, it draws the diff.
@@ -606,6 +665,35 @@ try {
     check('"Show all" shows every line of the diff', (await editLine.locator('.diff .row').count()) === 46);
     check('nothing scrolls sideways with a diff open', await noSideways(page));
     await axeCheck(page, 'edit tool line opened');
+
+    // A change that could hide what it does ([[edit odd]]): a right-to-left override in the path and in a
+    // 1200-character line changed past its first 1000 characters. The card draws the marks and the part
+    // of the line that differs, says what is hidden or left out, and the person denies it.
+    await page.locator('textarea').fill('[[edit odd]] Edit the odd file');
+    await page.locator('textarea').press('Enter');
+    const oddCard = page.locator('.card[role="alertdialog"]', { has: page.locator('.diff') }).first();
+    await oddCard.waitFor({ timeout: 20_000 });
+    const odd = await oddCard.evaluate((el) => ({
+      path: el.querySelector('.file-head .path')?.textContent ?? '',
+      raw: el.textContent.includes('\u202E'),
+      rows: [...el.querySelectorAll('.row .txt')].map((t) => t.textContent),
+      cut: el.querySelectorAll('.row .cut').length,
+      text: el.textContent,
+    }));
+    log(`odd card: ${JSON.stringify({ path: odd.path, raw: odd.raw, cut: odd.cut, rows: odd.rows.map((r) => r.slice(-12)) })}`);
+    check(
+      'a change with hidden characters and a long line: the marks, where the line differs, and both notes',
+      odd.path.endsWith('run⟨U+202E⟩txt.sh') && !odd.raw && odd.rows.some((r) => r.endsWith('safe')) && odd.rows.some((r) => r.endsWith('ev⟨U+202E⟩il')) && odd.cut >= 2 && odd.text.includes('This change contains hidden characters') && odd.text.includes('Not all of this change is shown here. Show details has all of it.'),
+    );
+    check('nothing scrolls sideways with the marks drawn', await noSideways(page));
+    await axeCheck(page, 'edit card with hidden characters');
+    await page.screenshot({ path: `${shots}/diff-odd-card-${scheme}.png` });
+    await oddCard.getByRole('button', { name: 'Deny', exact: true }).click();
+    await oddCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    await page.waitForFunction(() => [...document.querySelectorAll('.tool .tool-line')].some((b) => b.textContent.includes('txt.sh') && b.textContent.includes('failed')), null, { timeout: 15_000 }).catch(() => {});
+    const oddLine = ((await page.locator('.tool .tool-line', { hasText: 'txt.sh' }).last().textContent()) ?? '').replace(/\s+/g, ' ');
+    log(`odd line: ${oddLine}`);
+    check('the denied change reads "Edit … failed" with the mark, not "Edited"', /Edit \S*run⟨U\+202E⟩txt\.sh .*failed/.test(oddLine) && !oddLine.includes('Edited'));
   }
 
   // ---- Progress without asking (0.2.1): time on an activity, the "waiting for helpers" list, and
@@ -856,7 +944,19 @@ try {
       const cardShow = await pcard.getByRole('button', { name: 'Show all 46 lines' }).evaluate((el) => el.getBoundingClientRect().height).catch(() => 0);
       check('phone: the edit card draws the diff, nothing scrolls sideways, "Show all" is at least 44 px', (await pcard.locator('.row.add').count()) > 0 && (await pcard.locator('.row.del').count()) === 1 && (await noSideways(p)) && cardShow >= 44);
       await p.screenshot({ path: `${shots}/diff-phone-card-light.png` });
+      const detailsTall = await pcard.getByRole('button', { name: 'Show details' }).evaluate((el) => el.getBoundingClientRect().height).catch(() => 0);
+      check("phone: the edit card's Show details is at least 44 px", detailsTall >= 44);
       await axeCheck(p, 'phone, edit approval card');
+      // The same card in the dark scheme on the phone.
+      await p.emulateMedia({ colorScheme: 'dark' });
+      await p.waitForTimeout(300);
+      const darkSigns = await signContrast(pcard);
+      log(`phone dark diff sign contrast: ${darkSigns}`);
+      check('phone, dark: the edit card fits the width and its signs keep 4.5:1 contrast', darkSigns >= 4.5 && (await noSideways(p)));
+      await axeCheck(p, 'phone, edit approval card, dark');
+      await p.screenshot({ path: `${shots}/diff-phone-card-dark.png` });
+      await p.emulateMedia({ colorScheme: 'light' });
+      await p.waitForTimeout(300);
       await pcard.getByRole('button', { name: 'Allow', exact: true }).tap();
       await pcard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
       await p.waitForFunction(() => [...document.querySelectorAll('.tool .tool-line')].some((b) => b.textContent.includes('Edited') && b.querySelector('.stat')), null, { timeout: 15_000 }).catch(() => {});
@@ -873,6 +973,15 @@ try {
       check('phone: the opened edit line fits the width and its "Show all" is at least 44 px', (await noSideways(p)) && lineShow >= 44);
       await pline.evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.screenshot({ path: `${shots}/diff-phone-line-light.png` });
+      // The change with hidden characters and a shortened line, on the phone: its marks fit the width.
+      await p.locator('textarea').fill('[[edit odd]] The odd file from the phone');
+      await p.locator('textarea').press('Enter');
+      const poddCard = p.locator('.card[role="alertdialog"]', { has: p.locator('.diff') }).first();
+      await poddCard.waitFor({ timeout: 20_000 });
+      check('phone: a change with hidden characters and a shortened line fits the width', (await poddCard.locator('.row .cut').count()) >= 2 && (await poddCard.locator('.hid').count()) >= 2 && (await noSideways(p)));
+      await p.screenshot({ path: `${shots}/diff-phone-odd-light.png` });
+      await poddCard.getByRole('button', { name: 'Deny', exact: true }).tap();
+      await poddCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     }
     if (fake) {
       // A helper that keeps working (a long background task) so its row has the Stop square.

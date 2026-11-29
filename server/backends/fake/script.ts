@@ -16,6 +16,8 @@
  * - [[limit]] / [[limit 60s]]  the usage limit   - [[error text]]   an ordinary failed turn
  * - [[crash]]          the process dies
  * - [[edit]]           an Edit of notes.md in the work folder (asks permission unless bypassed; writes nothing)
+ * - [[edit odd]]       the same with a right-to-left override in the path and in a 1200-character line
+ *   changed past its first 1000 characters (what the page must not hide)
  * The core's tidy message ("Call compact_team with the finished helpers to keep…") makes the lead call
  * list_agents, keep the first finished helper it lists (with a reason) and call compact_team.
  * Anything else gets "Fake reply: <the message's first line>".
@@ -34,7 +36,7 @@ export type Step =
   | { kind: 'limit'; seconds: number }
   | { kind: 'error'; message: string }
   | { kind: 'crash' }
-  | { kind: 'edit' }
+  | { kind: 'edit'; odd?: true }
   | { kind: 'compact' };
 
 /** The questions of [[ask]] (the first) and [[ask-several]] (both). */
@@ -65,7 +67,7 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
     else if (name === 'limit') steps.push({ kind: 'limit', seconds: (duration(arg) ?? 60_000) / 1000 });
     else if (name === 'error') steps.push({ kind: 'error', message: arg?.trim() || 'The fake turn failed.' });
     else if (name === 'crash') steps.push({ kind: 'crash' });
-    else if (name === 'edit') steps.push({ kind: 'edit' });
+    else if (name === 'edit') steps.push(arg?.trim() === 'odd' ? { kind: 'edit', odd: true } : { kind: 'edit' });
   }
   // The core's tidy message ("… Call compact_team with the finished helpers to keep and why …").
   if (/call compact_team with the finished helpers/i.test(text)) steps.push({ kind: 'compact' });
