@@ -787,7 +787,7 @@ try {
     await teamItem('Claude').getByRole('button', { name: 'Make a copy' }).click();
     let editor = teams.locator('form.editor');
     await editor.getByLabel('Team name').fill('E2E pair');
-    if (fake) await editor.getByLabel('Agent program').selectOption({ label: 'Fake backend' });
+    if (fake) await editor.getByLabel('Runs on').selectOption({ label: 'Fake backend' });
     while ((await editor.locator('li.level').count()) > 2) await editor.getByRole('button', { name: 'Remove this level' }).last().click();
     await editor.getByRole('button', { name: 'Save team' }).click();
     await teamItem('E2E pair').waitFor();
@@ -796,11 +796,11 @@ try {
     // Edit: out-of-range helpers are refused in plain words (not the browser's own bubble), then fixed.
     await teams.getByRole('button', { name: 'Edit E2E pair', exact: true }).click();
     editor = teams.locator('form.editor');
-    await editor.getByLabel('Helpers at a time').fill('99');
+    await editor.getByLabel('How many can work at once').fill('99');
     await editor.getByRole('button', { name: 'Save team' }).click();
-    check('too many helpers is refused in plain words', (await menu.getByRole('alert').filter({ hasText: 'may have from 0 to 12 helpers at a time' }).count()) === 1);
-    await editor.getByLabel('Helpers at a time').fill('3');
-    await editor.getByLabel('Name shown').nth(1).fill('Quick one');
+    check('too many helpers is refused in plain words', (await menu.getByRole('alert').filter({ hasText: 'from 0 to 12 can work at once' }).count()) === 1);
+    await editor.getByLabel('How many can work at once').fill('3');
+    await editor.getByLabel('Name', { exact: true }).nth(1).fill('Quick one');
     await editor.getByRole('button', { name: 'Save team' }).click();
     await page.waitForFunction(() => [...document.querySelectorAll('section.teams ol.mini li')].some((li) => li.textContent.includes('Level 2 helper: Quick one')));
     check('editing a team saves its new level name', (await teamItem('E2E pair').getByText('Level 2 helper: Quick one').count()) === 1);

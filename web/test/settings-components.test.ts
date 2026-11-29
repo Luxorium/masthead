@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BackendsSection from '../src/lib/settings/BackendsSection.svelte';
 import ProfileChip from '../src/lib/settings/ProfileChip.svelte';
 import ProfilesSection from '../src/lib/settings/ProfilesSection.svelte';
+import SettingsView from '../src/lib/SettingsView.svelte';
 import { store } from '../src/lib/store.svelte.ts';
 import { ui } from '../src/lib/ui.svelte.ts';
-import { backends, claude, codex, settings } from './settings-fixtures.ts';
+import { backends, claude, codex, mixedTeam, settings } from './settings-fixtures.ts';
 
 beforeEach(() => {
   store.settings = settings();
@@ -62,7 +63,7 @@ describe('ProfilesSection', () => {
     const model = screen.getAllByLabelText('Model')[1] as HTMLSelectElement;
     expect([...model.options].map((o) => o.textContent)).toEqual(['Fable 5.2', 'Opus 5.5', 'Haiku 5.5']);
     await fireEvent.change(model, { target: { value: 'claude-haiku-5-5' } });
-    const thinking = screen.getAllByLabelText('Thinking time up to')[1] as HTMLSelectElement;
+    const thinking = screen.getAllByLabelText('Longest thinking time')[1] as HTMLSelectElement;
     expect([...thinking.options].map((o) => o.textContent)).toEqual(['Short', 'Medium', 'Long']);
     await fireEvent.input(screen.getByLabelText('Team name'), { target: { value: '' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Save team' }));
@@ -122,6 +123,107 @@ describe('ProfilesSection', () => {
   });
 });
 
+describe('TeamEditor: which program each level runs on', () => {
+  beforeEach(() => ui.setAdvanced(true));
+  afterEach(() => ui.setAdvanced(false));
+  const PER_LEVEL = 'Choose a program for each level';
+  const programs = () => screen.getAllByLabelText('Runs on') as HTMLSelectElement[];
+  const editor = () => screen.getByRole('form');
+
+  it('uses plain labels, and the thinking label follows automatic thinking', async () => {
+    store.backends = backends(false) as unknown as Record<string, unknown>[];
+    render(ProfilesSection);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Claude' }));
+    const form = within(editor());
+    expect(form.getAllByLabelText('Runs on')).toHaveLength(1);
+    expect(form.getAllByLabelText('Longest thinking time')).toHaveLength(2);
+    expect(form.getAllByLabelText('Name')).toHaveLength(2);
+    expect(form.getAllByLabelText('How many can work at once')).toHaveLength(1);
+    expect(form.getAllByLabelText('Leave out connected services')).toHaveLength(2);
+    expect(form.getAllByText('Agents on this level cannot use the services and tools you connected (such as a mail account), so they start faster and use less.')).toHaveLength(2);
+    expect(form.getByText('There is always one main assistant.')).toBeTruthy();
+    expect(form.queryByText(/Agent program|Thinking time up to|Helpers at a time|Name shown|Keep light/)).toBeNull();
+    // Only one program is ready and the team uses one: no per-level choice.
+    expect(form.queryByLabelText(PER_LEVEL)).toBeNull();
+    await fireEvent.click(form.getByRole('button', { name: 'Cancel' }));
+    store.settings = { ...settings(), autoEffort: false };
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Claude' }));
+    expect(within(editor()).getAllByLabelText('Thinking time')).toHaveLength(2);
+  });
+
+  it('offers a program per level when two are ready; ticked, each level has its own picker', async () => {
+    const update = vi.spyOn(store, 'updateSettings');
+    render(ProfilesSection);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Claude' }));
+    const each = screen.getByLabelText(PER_LEVEL) as HTMLInputElement;
+    expect(each.checked).toBe(false);
+    expect(programs()).toHaveLength(1);
+    await fireEvent.click(each);
+    expect(programs()).toHaveLength(2);
+    // The main assistant's picker now changes only its own level, and the other way round.
+    await fireEvent.change(programs()[1]!, { target: { value: 'codex' } });
+    expect(programs().map((x) => x.value)).toEqual(['claude-code', 'codex']);
+    expect((screen.getAllByLabelText('Model')[1] as HTMLSelectElement).value).toBe('gpt-6-luna');
+    expect(screen.queryByText(/Chats already started/)).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Save team' }));
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(store.settings!.profiles.find((p) => p.id === 'claude')!.tiers.map((t) => t.backend)).toEqual(['claude-code', 'codex']);
+    // The team list now says which program each level uses.
+    expect(screen.getByText('Main assistant: Fable 5.2 (Claude Code)')).toBeTruthy();
+    expect(screen.getByText('Level 2 helper: GPT-6-Luna (Codex)')).toBeTruthy();
+  });
+
+  it('starts ticked for a team that mixes; unticking moves every level to the main assistant’s program', async () => {
+    store.settings = settings([claude(), codex(), mixedTeam()]);
+    render(ProfilesSection);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Mixed' }));
+    const each = screen.getByLabelText(PER_LEVEL) as HTMLInputElement;
+    expect(each.checked).toBe(true);
+    expect(programs().map((x) => x.value)).toEqual(['claude-code', 'codex']);
+    await fireEvent.click(each);
+    expect(programs()).toHaveLength(1);
+    expect(screen.getAllByLabelText('Model').map((x) => (x as HTMLSelectElement).value)).toEqual(['claude-fable-5-2', 'claude-opus-5-5']);
+    // Cancel undoes it.
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(store.settings!.profiles.find((p) => p.id === 'mixed')!.tiers[1]!.backend).toBe('codex');
+  });
+
+  it('a mixed team keeps the choice when its helper program is not ready, and notes that level', async () => {
+    store.backends = backends(false) as unknown as Record<string, unknown>[];
+    store.settings = settings([claude(), codex(), mixedTeam()]);
+    const update = vi.spyOn(store, 'updateSettings');
+    render(ProfilesSection);
+    // The team list: still usable, one line for the level.
+    expect(screen.getByText('Level 2 needs Codex, which is not ready on this computer; the rest of the team works.')).toBeTruthy();
+    const pick = screen.getByLabelText('Team for new chats') as HTMLSelectElement;
+    expect([...pick.options].find((o) => o.value === 'mixed')!.disabled).toBe(false);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Mixed' }));
+    expect((screen.getByLabelText(PER_LEVEL) as HTMLInputElement).checked).toBe(true);
+    const note = within(editor()).getByRole('note');
+    expect(note.textContent).toBe('Codex is not ready on this computer, so helpers on this level cannot start. The rest of the team works.');
+    expect(note.closest('li')!.querySelector('.title')!.textContent).toBe('Level 2 helper: GPT-6-Luna');
+    // A helper level on a program that is not ready can be saved.
+    await fireEvent.click(screen.getByRole('button', { name: 'Save team' }));
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('moving the main assistant moves the whole team and says what happens to chats already started', async () => {
+    render(ProfilesSection);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Claude' }));
+    await fireEvent.change(programs()[0]!, { target: { value: 'codex' } });
+    expect(screen.getAllByLabelText('Model').map((x) => (x as HTMLSelectElement).value)).toEqual(['gpt-6.2-astra', 'gpt-6-luna']);
+    expect(screen.getByText('Chats already started keep the program they run on; new chats use the new one.')).toBeTruthy();
+    await fireEvent.change(programs()[0]!, { target: { value: 'claude-code' } });
+    expect(screen.queryByText(/Chats already started/)).toBeNull();
+  });
+
+  it('a team on one program lists its levels without program names', () => {
+    render(ProfilesSection);
+    expect(screen.getByText('Level 2 helper: Opus 5.5')).toBeTruthy();
+    expect(screen.queryByText(/\((Claude Code|Codex)\)$/)).toBeNull();
+  });
+});
+
 describe('ProfileChip', () => {
   it('opens a menu of usable teams, picks one, and closes with Esc returning focus', async () => {
     const onchange = vi.fn();
@@ -151,5 +253,25 @@ describe('ProfileChip', () => {
     render(ProfileChip, { value: 'claude', onchange: () => {} });
     await fireEvent.click(screen.getByRole('button', { name: 'Uses Claude' }));
     expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
+  });
+});
+
+describe('When to ask you', () => {
+  const inherit = () => [...(screen.getByLabelText('When to ask you') as HTMLSelectElement).options].find((o) => o.value === 'inherit')!.textContent;
+
+  it('names the programs the teams run on', async () => {
+    store.settings = settings([codex()], 'codex');
+    const view = render(SettingsView);
+    expect(inherit()).toBe('As set in Codex');
+    view.unmount();
+    store.settings = settings([claude(), mixedTeam()]);
+    render(SettingsView);
+    expect(inherit()).toBe('As set in each program');
+  });
+
+  it('says Claude Code for Claude teams, as before', () => {
+    store.settings = settings([claude()]);
+    render(SettingsView);
+    expect(inherit()).toBe('As set in Claude Code');
   });
 });

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Composer from './lib/Composer.svelte';
   import FirstRun from './lib/FirstRun.svelte';
+  import LeanNotice from './lib/LeanNotice.svelte';
   import PermissionCard from './lib/PermissionCard.svelte';
   import SettingsView from './lib/SettingsView.svelte';
   import CompactCard from './lib/team/CompactCard.svelte';
@@ -185,6 +186,7 @@
         <button class="btn ghost" onclick={() => store.dismissLimit()}>{T.banner.dismiss}</button>
       </div>
     {/if}
+    <LeanNotice />
 
     {#if ui.settingsOpen}
       <SettingsView />

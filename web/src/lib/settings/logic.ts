@@ -1,6 +1,7 @@
 // Plain logic behind the team settings: what makes a team valid, which teams can be used now, and
 // how levels are added or copied. No Svelte here, so it is tested on its own.
 import { MAX_PER_TIER, MAX_TIERS, PALETTE, type Effort, type PaletteColour, type TeamProfile, type TierSpec } from '../../../../shared/protocol.ts';
+import { programName } from '../text.ts';
 import { ST } from './text.ts';
 import type { BackendEntry, BackendModel } from './types.ts';
 
@@ -14,10 +15,41 @@ export function modelOf(backends: BackendEntry[], backend: string, model: string
   return backendOf(backends, backend)?.models.find((m) => m.id === model);
 }
 
-/** A team can start now when the program of its levels is ready. Unknown programs (no report yet) count as not ready. */
+/**
+ * A team can start now when its main assistant's program is ready; a helper level on a program that is
+ * not ready only stops that level. Unknown programs (no report yet) count as not ready.
+ */
 export function usable(p: TeamProfile, backends: BackendEntry[]): boolean {
-  const ids = new Set(p.tiers.map((t) => t.backend));
-  return p.tiers.length > 0 && [...ids].every((id) => backendOf(backends, id)?.available === true);
+  const main = p.tiers[0];
+  return !!main && backendOf(backends, main.backend)?.available === true;
+}
+
+/** Whether a team's levels run on more than one program. */
+export function mixed(p: TeamProfile): boolean {
+  return new Set(p.tiers.map((t) => t.backend)).size > 1;
+}
+
+/** Every program the teams' levels run on (backend ids), each once, in the order they first appear. */
+export function programsUsed(profiles: TeamProfile[]): string[] {
+  return [...new Set(profiles.flatMap((p) => p.tiers.map((t) => t.backend)))];
+}
+
+/**
+ * What "As set in …" (the `inherit` choice of "When to ask you") follows: the programs the teams run
+ * on, by name. The test program is left out.
+ */
+export function askPrograms(profiles: TeamProfile[], backends: BackendEntry[]): string[] {
+  return programsUsed(profiles)
+    .filter((id) => id !== 'fake')
+    .map((id) => programName(id, backendOf(backends, id)?.label));
+}
+
+/** The note on helper level `i` when its program is known and not ready: its helpers cannot start, the rest of the team works. */
+export function levelNote(p: TeamProfile, i: number, backends: BackendEntry[]): string | undefined {
+  const t = p.tiers[i];
+  if (i <= 0 || !t) return undefined;
+  const b = backendOf(backends, t.backend);
+  return b && !b.available ? ST.level.notReady(b.label) : undefined;
 }
 
 export function usableProfiles(profiles: TeamProfile[], backends: BackendEntry[]): TeamProfile[] {
@@ -32,8 +64,6 @@ export function problems(p: TeamProfile, all: TeamProfile[], backends: BackendEn
   else if (all.some((o) => o.id !== p.id && o.label.trim().toLowerCase() === name.toLowerCase())) out.push(ST.problems.nameTaken);
   if (p.tiers.length === 0) out.push(ST.problems.noLevels);
   if (p.tiers.length > MAX_TIERS) out.push(ST.problems.tooMany(MAX_TIERS));
-  const programs = new Set(p.tiers.map((t) => t.backend));
-  if (programs.size > 1) out.push(ST.problems.oneProgram);
   p.tiers.forEach((t, i) => {
     const n = i + 1;
     if (!t.model) return void out.push(ST.problems.noModel(n));
@@ -47,10 +77,10 @@ export function problems(p: TeamProfile, all: TeamProfile[], backends: BackendEn
     if (i > 0 && (!Number.isInteger(t.max) || t.max < 0 || t.max > MAX_PER_TIER)) out.push(ST.problems.helpersRange(n, MAX_PER_TIER));
     if (i > 0 && t.max === 0 && i < p.tiers.length - 1) out.push(ST.problems.helpersZero(n));
   });
-  for (const id of programs) {
-    const b = backendOf(backends, id);
-    if (b && !b.available) out.push(ST.problems.programNotReady(b.label));
-  }
+  // Only the main assistant's program must be ready: a helper level on a program that is not ready is
+  // allowed (its note says so) and the rest of the team works.
+  const main = p.tiers[0] && backendOf(backends, p.tiers[0].backend);
+  if (main && !main.available) out.push(ST.problems.programNotReady(main.label));
   return out;
 }
 
@@ -110,6 +140,23 @@ export function copyOf(p: TeamProfile, all: TeamProfile[], taken: Iterable<strin
   for (let i = 2; all.some((o) => o.label === label); i++) label = `${ST.teams.copyOf(p.label)} ${i}`;
   const id = newProfileId(label, all, taken);
   return { id, label, builtIn: false, tiers: p.tiers.map((t, i) => ({ ...t, id: `${id}:${i}` })) };
+}
+
+/**
+ * The team with level `i` moved to program `id`, its model the one at its place in that program's list
+ * (or the last); a name the person gave the level stays. With `all`, every level not already on `id`
+ * moves the same way (one program for the whole team) and levels already on it keep their model.
+ */
+export function withProgram(p: TeamProfile, i: number, id: string, backends: BackendEntry[], all: boolean): TeamProfile {
+  const list = backendOf(backends, id)?.models ?? [];
+  return {
+    ...p,
+    tiers: p.tiers.map((t, k) => {
+      if (all ? t.backend === id : k !== i) return t;
+      const m = list[Math.min(k, list.length - 1)];
+      return withModel({ ...t, backend: id }, m, modelOf(backends, t.backend, t.model));
+    }),
+  };
 }
 
 /** Level `index` set to another model: the label follows the model unless the person named it, and the thinking time is fitted. */

@@ -1,20 +1,55 @@
 <script lang="ts">
-  // How much of the person's Claude usage is spent: one quiet line that opens into every window.
+  // How much of the person's usage is spent: one quiet line that opens into every window. When more
+  // than one program has reported, each program's windows sit under its name.
   import type { RateLimitNotice } from '../../../shared/protocol.ts';
+  import { backendOf } from './settings/logic.ts';
+  import { readBackends } from './settings/types.ts';
+  import { usageKey } from './state/pure.ts';
   import { store } from './store.svelte.ts';
-  import { T } from './text.ts';
+  import { programName, T } from './text.ts';
 
   let open = $state(false);
   const ORDER = Object.keys(T.usage.names);
+  /** A Codex window: `<limit>:<minutes>m`, or `<limit>:primary` / `:secondary` when it gave no length. */
+  const CODEX_WINDOW = /^([^:]+):(?:(\d+)m|[a-z]+)$/;
+
+  /** Claude's windows in their order, then Codex windows shortest first, then anything else. */
+  function rank(n: RateLimitNotice): number {
+    const i = ORDER.indexOf(n.type ?? '');
+    if (i >= 0) return i;
+    const m = CODEX_WINDOW.exec(n.type ?? '');
+    return m ? 100 + Number(m[2] ?? 1e6) : 1e9;
+  }
 
   const limits = $derived(
-    Object.values(store.usage ?? {}).filter((n): n is RateLimitNotice => !!n && typeof n === 'object').sort((a, b) => {
-      const ia = ORDER.indexOf(a.type ?? ''), ib = ORDER.indexOf(b.type ?? '');
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-    }),
+    Object.values(store.usage ?? {}).filter((n): n is RateLimitNotice => !!n && typeof n === 'object').sort((a, b) => rank(a) - rank(b)),
   );
 
-  const name = (n: RateLimitNotice) => (n.type ? (T.usage.names[n.type] ?? n.type.replace(/_/g, ' ')) : T.usage.other);
+  /** The program a notice came from; notices from before 0.3.0 are told apart by their window id. */
+  const programOf = (n: RateLimitNotice) => n.backend ?? (CODEX_WINDOW.test(n.type ?? '') ? 'codex' : 'claude-code');
+
+  /** The notices per program, in the order the programs first appear. */
+  const groups = $derived.by(() => {
+    const backends = readBackends(store.backends);
+    const out: { id: string; name: string; notices: RateLimitNotice[] }[] = [];
+    for (const n of limits) {
+      const id = programOf(n);
+      let g = out.find((x) => x.id === id);
+      if (!g) out.push((g = { id, name: programName(id, backendOf(backends, id)?.label), notices: [] }));
+      g.notices.push(n);
+    }
+    return out;
+  });
+
+  function name(n: RateLimitNotice): string {
+    if (!n.type) return T.usage.other;
+    const known = T.usage.names[n.type];
+    if (known) return known;
+    const m = CODEX_WINDOW.exec(n.type);
+    if (!m) return n.type.replace(/_/g, ' ');
+    const span = m[2] ? T.usage.span(Number(m[2])) : T.usage.other;
+    return m[1] === 'codex' ? span : T.usage.spanOf(span, m[1]!);
+  }
 
   /**
    * Percent used, or null when not reported. sdk.d.ts does not say the scale of this field (its
@@ -57,19 +92,22 @@
       {#if limits.length === 0}
         <p class="small muted">{T.usage.none}</p>
       {:else}
-        {#each limits as n (n.type ?? '')}
-          {@const p = percent(n)}
-          {@const r = resets(n)}
-          <div class="limit">
-            <div class="limit-head">
-              <span>{name(n)}</span>
-              {#if n.status === 'rejected'}<span class="limit-hit">{T.usage.reached}</span>{:else if p !== null}<span class="pct">{T.usage.used(p)}</span>{/if}
+        {#each groups as g (g.id)}
+          {#if groups.length > 1}<h3 class="program">{g.name}</h3>{/if}
+          {#each g.notices as n (usageKey(n))}
+            {@const p = percent(n)}
+            {@const r = resets(n)}
+            <div class="limit">
+              <div class="limit-head">
+                <span>{name(n)}</span>
+                {#if n.status === 'rejected'}<span class="limit-hit">{T.usage.reached}</span>{:else if p !== null}<span class="pct">{T.usage.used(p)}</span>{/if}
+              </div>
+              {#if p !== null}
+                <div class="bar" class:hot={n.status !== 'allowed'} role="progressbar" aria-valuenow={p} aria-valuemin="0" aria-valuemax="100" aria-label={groups.length > 1 ? `${g.name}: ${name(n)}` : name(n)}><i style:width="{p}%"></i></div>
+              {/if}
+              {#if r}<div class="small muted">{T.usage.resets(r)}</div>{/if}
             </div>
-            {#if p !== null}
-              <div class="bar" class:hot={n.status !== 'allowed'} role="progressbar" aria-valuenow={p} aria-valuemin="0" aria-valuemax="100" aria-label={name(n)}><i style:width="{p}%"></i></div>
-            {/if}
-            {#if r}<div class="small muted">{T.usage.resets(r)}</div>{/if}
-          </div>
+          {/each}
         {/each}
       {/if}
     </div>
@@ -113,6 +151,16 @@
   }
   .limit + .limit {
     margin-top: 10px;
+  }
+  /* A program's name over its windows, only when more than one program has reported. */
+  .program {
+    margin: 0 0 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .limit + .program {
+    margin-top: 14px;
   }
   .limit-head {
     display: flex;
