@@ -148,7 +148,7 @@ oom_policy='OOMPolicy=continue'
 
 cat > "$unit_dir/masthead.service" <<UNIT
 [Unit]
-Description=Masthead: a local app for a tiered team of Claude agents
+Description=Masthead: local teams of Claude Code and Codex agents
 After=network-online.target
 
 [Service]

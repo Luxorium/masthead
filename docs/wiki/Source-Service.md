@@ -64,7 +64,7 @@ Linux. The same unit that `scripts/install.sh` writes ([Installing](Source-Insta
 
 ```ini
 [Unit]
-Description=Masthead: a local app for a tiered team of Claude agents
+Description=Masthead: local teams of Claude Code and Codex agents
 After=network-online.target
 
 [Service]
