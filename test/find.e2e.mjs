@@ -46,6 +46,8 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   await search.fill('masthead-e2e');
   check('find: the search also matches the folder', (await names()).length === total);
   await search.fill('nothing-matches-this-xyz');
+  // The messages are searched too; "No chats match." comes once that search has answered.
+  await page.locator('aside.left nav .empty', { hasText: 'No chats match.' }).waitFor({ timeout: 5000 }).catch(() => {});
   check('find: no match says so, with a way back', (await page.locator('aside.left nav .empty', { hasText: 'No chats match.' }).isVisible()) && (await page.getByRole('button', { name: 'Show all chats' }).isVisible()));
   await page.screenshot({ path: `${shots}/10-find-no-match.png` });
   await page.getByRole('button', { name: 'Clear search' }).click();
@@ -66,6 +68,17 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   await axeCheck(page, 'chat search with a filter on');
   await working.click();
   check('find: pressing a filter again shows every chat', (await names()).length === total);
+  // Words that are in a message but in no title: the server searches the saved chats' text.
+  await search.fill('wombat helper');
+  const hit = page.locator('aside.left .hits .hit', { hasText: 'Wombat working' });
+  await hit.waitFor({ timeout: 5000 }).catch(() => {});
+  const hitText = (await hit.textContent().catch(() => '')) ?? '';
+  check('find: words found only in a message list the chat under "In messages", with a snippet', (await names()).length === 0 && (await page.locator('aside.left .label', { hasText: 'In messages' }).count()) === 1 && /wombat helper/i.test(hitText) && (await page.locator('aside.left nav .empty').count()) === 0);
+  await hit.click();
+  await page.waitForFunction(() => document.querySelector('header .title-btn')?.textContent?.startsWith('Wombat working'), null, { timeout: 5000 }).catch(() => {});
+  const highlighted = await page.locator('.item.highlight', { hasText: 'wombat helper' }).waitFor({ timeout: 3000 }).then(() => true, () => false);
+  check('find: opening a message result opens its chat and shows the message', ((await page.locator('header .title-btn').textContent()) ?? '').startsWith('Wombat working') && highlighted);
+  await search.fill('');
 
   // ---- 2. The tab title counts the answers waiting ----
   const badgeSum = async () => (await page.locator('aside.left nav .row .needs').allTextContents()).reduce((n, t) => n + Number(t), 0);
@@ -179,8 +192,10 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
     await page.keyboard.press(keyName);
     await page.waitForFunction((w) => document.querySelector('aside.left nav .row.active .name')?.textContent === w, want, { timeout: 5000 }).catch(() => {});
     const got = await activeName();
+    // Focus must already be off the message box, so the next key is a shortcut, not a typed letter.
+    if (await box.evaluate((el) => el === document.activeElement)) log(`find: ${keyName} left focus in the message box`);
     if (got !== want) log(`find: ${keyName} from ${JSON.stringify(order[from])} gave ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`);
-    return !!want && got === want;
+    return !!want && got === want && !(await box.evaluate((el) => el === document.activeElement));
   }
   const nextOk = await stepTo('j', 1);
   const keptFocus = await page.evaluate(() => !!document.activeElement?.closest('aside.left .row.active'));
@@ -202,7 +217,9 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   check('find: typing in the search box searches (j, k and m are letters there)', (await search.inputValue()) === 'quokka' && (await names()).length === 1);
   await page.keyboard.press('Escape');
   check('find: Esc in the search box clears it', (await search.inputValue()) === '' && (await names()).length === total);
-  await page.locator('aside.left nav .row.active .open').focus();
+  // ↑ on a chat whose last message is plain text (a question card's answer reads differently on screen).
+  await sidebarRow('Zebra notes').locator('.open').click();
+  await page.keyboard.press('Escape');
   await page.keyboard.press('m');
   await page.waitForTimeout(100);
   check('find: m goes to the message box', await box.evaluate((el) => el === document.activeElement));

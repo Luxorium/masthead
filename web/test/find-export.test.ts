@@ -90,6 +90,13 @@ describe('chatMarkdown', () => {
     expect(md).not.toContain('→');
   });
 
+  it('shows a question card the agent asked as its questions and choices', () => {
+    const ask = { id: id(), ts: 0, kind: 'tool', name: 'ask_person', input: { questions: [{ question: 'Which colour?', options: [{ label: 'Teal' }, { label: 'Red' }] }] }, done: true } as Item;
+    const md = chatMarkdown(base([ask, { ...user('Which colour? → Teal'), answers: [{ question: 'Which colour?', answer: 'Teal' }] } as Item]));
+    expect(md).toContain('## Alpha\n\n**Alpha asked you**\n\n- Which colour? (Teal, Red)\n\n## You\n\n**Your answer**\n\n- Which colour?: Teal');
+    expect(md).not.toContain('Asked you a question');
+  });
+
   it('says when earlier messages could not be loaded', () => {
     expect(chatMarkdown(base([], { incomplete: true }))).toContain('- Earlier messages could not be loaded');
   });

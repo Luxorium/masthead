@@ -16,6 +16,31 @@ Once you have a chat, a **Search chats** box sits at the top of the chat list.
 - When nothing matches, the list says **No chats match.** Press **Show all chats** to clear the search
   and the filter.
 
+### Words inside messages
+
+Once you type two letters or more, Masthead also looks for them inside the chats' messages, a moment
+after you stop typing. Chats found this way, and not already in the list by their title, show below it
+under **In messages**: the chat's title and a bit of the message around your words. While it looks,
+and nothing matched a title, the list says **Searching messages…**.
+
+- Every word you typed must be in the same message, in any order and any capitals. Accents count
+  here: "cafe" does not find "Café" inside a message.
+- It searches your messages, the agents' answers, and the tasks, reports and messages between
+  agents, in the main chat and in each helper's chat. It does not search the agents' thinking or tool
+  calls.
+- It looks at the newest 400 entries of each chat and of each helper's chat. Tool calls and thinking
+  count among them, so in a busy chat that is fewer messages.
+- It shows at most 20 chats, newest first, with one message each: the most recent that matches,
+  looking in the main chat first.
+- **Needs you** and **Working** apply to these chats too.
+- When it stopped early (it found 20 chats, or you have very many), it says **There may be more. Add
+  a word to narrow the search.**
+- Press a result to open its chat (the helper's chat, if the words were there). If the message is
+  among the newest ones the chat shows when it opens, Masthead scrolls to it and highlights it.
+- **No chats match.** shows only once the message search has found nothing too.
+- It needs a connection to the computer. It only reads your saved chats: nothing is stored or changed,
+  and your words are not written to any log.
+
 ## The number in the browser tab
 
 While questions or permission requests wait for you, the browser tab's title starts with how many,
@@ -56,6 +81,8 @@ The file holds:
 - the chat's title, its folder, when it started and when you exported it;
 - your messages and the agents' answers in order, as they were written (code included), with a
   heading each time the speaker changes ("You", "Alpha"…);
+- questions an agent asked you on a question card, under "Alpha asked you" (with the agent's name),
+  one line per question with its choices, for example "Which colour? (Teal, Red)";
 - your answers to question cards, under "Your answer", one line per question;
 - each tool call as one line, such as "Read `notes.md`", with "(failed)" when it failed;
 - tasks, reports and messages between agents, under headings such as "Asked by Alpha", "Bravo
@@ -99,7 +126,8 @@ outside closes it.
 - **/** shows the chat list if it is hidden and puts the cursor in **Search chats**.
 - **m** puts the cursor in the message box, closing the chat list or the team panel if it covers it.
 - **↑** puts the last message you sent in the chat on screen back into the empty box, to change and
-  send again. It does not send it.
+  send again. It does not send it. It skips your answers to question cards and brings back the last
+  message you typed.
 - **Esc never stops work.** No key stops, deletes or approves anything. In the search box, Esc first
   clears the search.
 - On a keyboard that types another alphabet, the keys where J, K and M are still work.

@@ -35,7 +35,8 @@ The chat list, the left column (or drawer). Props: `onhide` (the ⟨ button hide
 - Once there is at least one chat, [ChatSearch](#chatsearchsvelte): the search box and the "Needs you" and "Working" filters.
 - The chats from `find.shown` ([find.svelte.ts](#findsveltets)): `store.conversations`, in the order the server sends them, narrowed by the search and the filter. Each row: a pulsing dot when `c.busy`, the title, and a count badge "Needs your answer" from `store.waitingIn(id)` (approval summaries in version 2). The open chat is highlighted.
 - Delete (×), only with `mayAct`: the first press turns it into "Delete?" for 3 s; a second press sends `{t:'delete'}`.
-- Empty list: "Your chats appear here." When there are chats but none matches the search or filter: "No chats match." and a "Show all chats" button (`find.clear()`).
+- Empty list: "Your chats appear here." When there are chats but none matches the search or filter: "No chats match." and a "Show all chats" button (`find.clear()`). Since the search in messages (0.3.0) these show only when no chat was found in the messages either and no message search is pending (`find.textHits` empty, `find.searching` false).
+- While the search box holds 2 characters or more, [MessageHits](#messagehitssvelte) below the list: chats found by the text of their messages.
 - `UsageMeter`, only once some usage has been reported.
 - The foot: a red dot and "Not connected" only while disconnected, then the ⚙ button.
 
@@ -197,7 +198,7 @@ The usage line in the sidebar foot: "Usage" and the window closest to its limit 
 
 ## Finding, copying and shortcuts (`find/`)
 
-`web/src/lib/find/` holds the chat list's search and filters, Copy under an answer, Export as Markdown from the chat's ⋯ menu, the tab title's count and the keyboard shortcuts. It is all in the page: no server message, protocol field or on-disk format was added. The logic is in four pure files (`filter.ts`, `keys.ts`, `exportChat.ts`, `clipboard.ts`), the state in one object (`find.svelte.ts`), and the words in `T.find` ([Text and words](Source-Web-Text.md#textts)). What a person sees is on the guide page [Finding chats, copying, exporting and keyboard shortcuts](../guide/finding-copying-and-shortcuts.md).
+`web/src/lib/find/` holds the chat list's search and filters, Copy under an answer, Export as Markdown from the chat's ⋯ menu, the tab title's count and the keyboard shortcuts. It began all in the page. The search in messages' text (0.3.0) added the only server part: the `search` and `search_results` messages, additive in protocol 2 ([Browser/server protocol](Browser-Server-Protocol.md#page--server)), answered by `server/app/search.ts` ([Searching saved chats](Source-App.md#searching-saved-chats-searchts)). No on-disk format changed. The logic is in four pure files (`filter.ts`, `keys.ts`, `exportChat.ts`, `clipboard.ts`), the state in one object (`find.svelte.ts`), and the words in `T.find` ([Text and words](Source-Web-Text.md#textts)). What a person sees is on the guide page [Finding chats, copying, exporting and keyboard shortcuts](../guide/finding-copying-and-shortcuts.md).
 
 **Shortcut rules** (`keys.ts`, applied by `FindLayer`): nothing fires while the person types in a field, except ↑ in an empty message box; nothing fires with Ctrl, Alt or Cmd held (those belong to the browser and screen readers); nothing fires inside a widget with keys of its own (menus, list boxes, the team tree, tab lists, radio groups, sliders, dialogs, and the question, approval, device-request and tidy-up cards, which are `role="alertdialog"`); key repeats are ignored; Esc never stops work, it only leaves the message box or closes things; and no key stops, deletes or approves anything. The single keys can be turned off per device (WCAG 2.1.4, character key shortcuts).
 
@@ -227,7 +228,7 @@ So ↑ and Esc keep working with single keys turned off.
 
 ### find.svelte.ts
 
-`web/src/lib/find/find.svelte.ts` exports one object, `find`, and `focusChat()`. None of it is the server's business.
+`web/src/lib/find/find.svelte.ts` exports one object, `find`, `focusChat()` and the `TextHit` type. Only the search in messages' text talks to the server.
 
 | Field | Meaning |
 |---|---|
@@ -241,15 +242,26 @@ So ↑ and Esc keep working with single keys turned off.
 | `active` (derived) | A search or a filter is on. |
 | `waitingTotal` (derived) | `store.waitingIn()` summed over every chat: the tab title's count, the same counts as the list's badges. |
 | `needsCount`, `workingCount` (derived) | The numbers on the two filter buttons. |
+| `hits` | What the server found for `hitsQuery` (`TextHit[]`: `convId`, `agentId`, `itemId`, `snippet`). |
+| `hitsQuery` | The search term the hits are for. Hits for any other term are not shown. |
+| `partial` | The server said a cap stopped its search: there may be more. |
+| `searching` | A message search is waiting to be sent or answered. |
+| `textHits` (derived) | `{conv, hit}` pairs for "In messages": empty under 2 characters or when `hitsQuery` is not the trimmed `query`; leaves out chats no longer in `store.conversations` and chats already in `shown`; "Needs you" and "Working" apply as in `shown`. |
 
 Methods:
 
 - `setFilter(f)` turns a filter on, or off when it is already on; `clear()` empties the search and the filter.
-- `focusSearch()` opens the chat list if it is hidden, then focuses and selects `#chat-search`.
-- `step(dir)` opens the next or previous chat (`stepChat`). It walks `shown` while the list is open and a search or filter is on, otherwise every chat. It announces "Opened <title>". Opening a chat moves focus to the message box, so after a tick it puts focus back on the chat's row in the list (`aside.left .row.active .open`), or on the chat itself (`focusChat()`) when the list is hidden; the next j or k press then moves on instead of typing a letter.
-- `focusMessage()` closes the chat-list drawer on a narrow screen and the team drawer when the screen is not wide, then focuses `#message`.
-- `recall()` finds the last `user` item with text in `store.viewItems` (the chat on screen) and, only if the composer's text is empty, puts it there with the caret at the end. It does not send. Returns whether it did.
+- `focusSearch()` opens the chat list if it is hidden and draws it at once (`flushSync()`), then focuses and selects `#chat-search`, all within the key press.
+- `step(dir)` opens the next or previous chat (`stepChat`). It walks `shown` while the list is open and a search or filter is on, otherwise every chat. Opening a chat moves focus to the message box, so it draws the chat at once (`flushSync()`) and puts focus back on the chat's row in the list (`aside.left .row.active .open`), or on the chat itself (`focusChat()`) when the list is hidden, within the same key press: the next j, k or ? is never typed into the box. Then it announces "Opened <title>".
+- `focusMessage()` closes the chat-list drawer on a narrow screen and the team drawer when the screen is not wide, draws at once (`flushSync()`) if it closed one, then focuses `#message`. `focusSearch()`, `step()` and `focusMessage()` are synchronous: none waits for a tick or a timer.
+- `recall()` finds the last `user` item with text and no `answers` in `store.viewItems` (the chat on screen): an answer to a question card is not a typed message, so it is skipped and, only if the composer's text is empty, puts it there with the caret at the end. It does not send. Returns whether it did.
 - `exportChat()` exports the agent on screen (`store.viewAgent`: the main chat, or the helper's chat being viewed). `loadAll()` first loads every older page: every 40 ms it calls `store.loadEarlier()` when a page is not already loading (protocol version 2 `items` requests with a `before` cursor, `Store.PAGE` = 100 items), until `store.pages[id].more` is false. It gives up when 20 seconds have passed or the socket is not connected; the file is then built from what is loaded, with `incomplete` set. When another chat or another agent's chat is on screen (checked by `loadAll()` on every pass and again by `exportChat()` after it), the export is cancelled: no file, no download, no announcement, because `store.open()` has already emptied the old chat's items. The Markdown from `chatMarkdown()` is downloaded as a `text/markdown;charset=utf-8` Blob through a hidden `<a download>`, named by `safeFileName()` (with the helper's display name added for a helper's chat). The object URL is revoked after 60 s. It announces "Saved <file name>".
+
+Search in messages' text (0.3.0):
+
+- `queueTextSearch(query)`, called by `ChatSearch`'s `$effect` whenever `find.query` changes: clears the pending timer. Under 2 characters (trimmed), without protocol 2 (`store.v2`) or while not connected it sets `searching` to false and sends nothing. Otherwise it sets `searching` and, 250 ms later, sends `{t:'search', query, ref: 'find-<n>'}` through `store.request()`, with a new `n` each time; if the socket is gone by then, `searching` goes back to false.
+- `textResults(msg)`, called for every `search_results` (the module registers it with `store.listen()` when it loads): ignored unless `ref` is the latest one sent, so a late answer to an older term is dropped. It sets `hits`, `partial` and `hitsQuery` (the term that was sent) and clears `searching`.
+- `openHit(hit)`: opens the chat with `store.open(convId, agentId)`, or with no agent when the hit is in the main agent's chat. Then every 50 ms, for up to 3 s and only while that chat is still on screen, it waits for the agent's items; once they are there, and if the hit's item is among them, it calls `progress.showItem(itemId)` and [Transcript](#transcriptsvelte) scrolls to the message and highlights it. The first page loaded holds the newest 100 items (`Store.PAGE`) and the server searches 400, so an older hit opens the chat at its newest messages.
 
 `focusChat()` gives the chat's scrolling area (`main .scroll`) `tabindex="-1"` and focus, without scrolling.
 
@@ -286,6 +298,7 @@ The "Helper's chat" line is there only for a helper's chat, and the "Earlier mes
 
 - A `## You` or `## <Agent name>` heading each time the speaker changes; tool lines and picture lines sit under the agent that made them.
 - Tool calls: one line from `toolLine(name, input, false)` (the finished verb) and the target as a code span, with "(failed)" when `isError`.
+- A question card an agent asked (0.3.0: a `tool` item that `askQuestions()` in `tools.ts` reads as an `ask_person` call with well-formed questions) is not a tool line: "**Alpha asked you**" (`T.card.asked`), then one `- <question> (<choice>, <choice>)` line per question, without the brackets when it has no choices, each escaped with `inline()`.
 - Tasks, reports and messages from other agents: `## Asked by Alpha`, `## Bravo finished`, `## Bravo says` (the transcript's own words), each with its own heading.
 - Notices: quoted lines (`> `); an error notice starts with "**Problem:**".
 - Thinking items are left out. Pictures, the person's (`BlobRef[]`, or a 0.1.x count) or a tool's, become one line such as "_(2 pictures, not included)_".
@@ -330,9 +343,18 @@ Opening focuses the first item. ↓ and ↑ move (wrapping), Home and End go to 
 - `<input type="search" id="chat-search">` bound to `find.query`, with placeholder and `aria-label` "Search chats", no autocomplete or spell check. Filtering happens as the person types. Esc with text in the box clears it and calls `preventDefault()`, so `App` does not also close the drawer; a second Esc does.
 - × "Clear search" while there is text; it clears and puts focus back in the box.
 - A group "Show only" with two `aria-pressed` buttons, "Needs you" and "Working", each with its count when above 0 (`find.needsCount`, `find.workingCount`). Pressing one again turns it off; only one is on at a time.
-- A polite `.sr-only` live region saying "3 chats shown" (or "No chats match.") while a search or filter is on.
+- An `$effect` that calls `find.queueTextSearch(find.query)` whenever the box changes, so the messages are searched too ([find.svelte.ts](#findsveltets)).
+- A polite `.sr-only` live region (`spoken`) while a search or filter is on: "3 chats shown" for the chats listed and, once the message search has answered with any, "1 more found in messages" (`T.find.alsoInMessages`), joined by a comma ("2 chats shown, 1 more found in messages"). "No chats match." only when neither found any and no message search is pending; empty while one is pending with nothing listed.
 
 On touch screens the box and buttons are 44 px and the box uses 16 px text, so a phone does not zoom.
+
+### MessageHits.svelte
+
+`web/src/lib/find/MessageHits.svelte` (0.3.0), placed by [Sidebar](#sidebarsvelte) under the chat list while the search box holds 2 characters or more. Prop `onpick` (the sidebar's, so `App` closes the drawer on a narrow screen). The server does the reading ([search.ts](Source-App.md#searching-saved-chats-searchts)).
+
+- With `find.textHits`: the label "In messages" (`#msg-hits-label`) and a list it labels, one button per chat (keyed by `convId`) holding the chat's title and the snippet, each on one line and cut with an ellipsis by CSS. A click calls `find.openHit(hit)` and `onpick()`. Under the list, while `find.partial`: "There may be more. Add a word to narrow the search."
+- With no text hits, while `find.searching` and no chat matched by title: "Searching messages…".
+- Otherwise nothing. The buttons are 44 px tall on touch screens.
 
 ### CopyAnswer.svelte
 

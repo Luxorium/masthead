@@ -31,10 +31,10 @@
     if (dialogOpen()) return;
     e.preventDefault();
     if (sc === 'help') find.shortcutsOpen = true;
-    else if (sc === 'search') void find.focusSearch();
-    else if (sc === 'next') void find.step(1);
-    else if (sc === 'prev') void find.step(-1);
-    else if (sc === 'message') void find.focusMessage();
+    else if (sc === 'search') find.focusSearch();
+    else if (sc === 'next') find.step(1);
+    else if (sc === 'prev') find.step(-1);
+    else if (sc === 'message') find.focusMessage();
   }
 </script>
 

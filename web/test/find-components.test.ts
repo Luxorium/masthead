@@ -97,6 +97,51 @@ describe('chat list search and filters', () => {
     expect(rows(container)).toHaveLength(3);
   });
 
+  it('words also search the messages: chats found only by text show below, with a snippet, and open', async () => {
+    store.v2 = true;
+    const asked: Record<string, unknown>[] = [];
+    vi.spyOn(store, 'request').mockImplementation((m) => (asked.push(m), true));
+    const open = vi.spyOn(store, 'open').mockImplementation(() => {});
+    const { container } = render(Sidebar, { onhide: () => {} });
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'needle' } });
+    expect(container.textContent).toContain(T.find.searching);
+    expect(container.textContent).not.toContain(T.find.noMatch);
+    await new Promise((r) => setTimeout(r, 320));
+    const req = asked.find((m) => m.t === 'search')!;
+    expect(req.query).toBe('needle');
+    // An answer to an older search is ignored; the latest one is shown.
+    store.receive({ t: 'search_results', ref: 'find-0', hits: [{ convId: 'c3', agentId: 'alpha', itemId: 'x', snippet: 'old' }], partial: false } as never);
+    store.receive({ t: 'search_results', ref: req.ref, hits: [{ convId: 'c2', agentId: 'bravo', itemId: 'i9', snippet: '…the needle is here…' }, { convId: 'gone', agentId: 'a', itemId: 'y', snippet: 'deleted chat' }], partial: true } as never);
+    await tick();
+    const hit = screen.getByRole('button', { name: /Write a README.*the needle is here/ });
+    expect(container.textContent).toContain(T.find.inMessages);
+    expect(container.textContent).toContain(T.find.mayBeMore);
+    expect(container.textContent).not.toContain('old');
+    expect(container.textContent).not.toContain('deleted chat');
+    expect(container.textContent).not.toContain(T.find.noMatch);
+    await fireEvent.click(hit);
+    expect(open).toHaveBeenCalledWith('c2', 'bravo');
+    // A chat already listed by its title is not listed twice.
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'readme' } });
+    await new Promise((r) => setTimeout(r, 320));
+    const again = asked.filter((m) => m.t === 'search').at(-1)!;
+    store.receive({ t: 'search_results', ref: again.ref, hits: [{ convId: 'c2', agentId: 'alpha', itemId: 'z', snippet: 'readme text' }], partial: false } as never);
+    await tick();
+    expect(rows(container)).toEqual(['Write a README']);
+    expect(container.textContent).not.toContain(T.find.inMessages);
+    store.v2 = false;
+  });
+
+  it('one letter does not search the messages', async () => {
+    store.v2 = true;
+    const req = vi.spyOn(store, 'request').mockImplementation(() => true);
+    render(Sidebar, { onhide: () => {} });
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'z' } });
+    await new Promise((r) => setTimeout(r, 320));
+    expect(req).not.toHaveBeenCalled();
+    store.v2 = false;
+  });
+
   it('is not shown before there are chats', () => {
     store.conversations = [];
     render(Sidebar, { onhide: () => {} });
@@ -256,7 +301,9 @@ describe('keyboard shortcuts', () => {
     expect(open).not.toHaveBeenCalled();
     key(document.body, 'j');
     expect(open).toHaveBeenLastCalledWith('c2');
-    key(document.body, 'k');
+    // Focus is on the opened chat's row within the same key press, never left in the message box.
+    expect(document.activeElement?.closest('.row.active')).toBeTruthy();
+    key(document.activeElement!, 'k');
     expect(open).toHaveBeenLastCalledWith('c1');
   });
 
@@ -270,6 +317,14 @@ describe('keyboard shortcuts', () => {
     expect(box.value).toBe('last message');
     // Not again once there is text.
     expect(key(box, 'ArrowUp').defaultPrevented).toBe(false);
+    // An answer to a question card is not a typed message: ↑ skips it.
+    store.items = { alpha: [{ id: 'u1', ts: 0, kind: 'user', text: 'typed one' }, { id: 'u2', ts: 0, kind: 'user', text: 'Which? → A', answers: [{ question: 'Which?', answer: 'A' }] } as Item] };
+    box.value = '';
+    store.composer[store.composerKey]!.text = '';
+    await tick();
+    key(box, 'ArrowUp');
+    await tick();
+    expect(box.value).toBe('typed one');
   });
 
   it('Esc never stops work: in the message box it only leaves the box', async () => {

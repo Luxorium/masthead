@@ -40,7 +40,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
-| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/search.ts` | [Source-App](Source-App.md#searching-saved-chats-searchts) | [Browser/server protocol](Browser-Server-Protocol.md#page--server), [MessageHits](Source-Web-Components.md#messagehitssvelte) |
 | `server/app/clients.ts` | [Source-Clients](Source-Clients.md): [admit](Source-Clients.md#admitclient-msg-the-gate), [Sessions](Source-Clients.md#sessions-version-0-1-and-2), [Rings](Source-Clients.md#rings-seq-byte-cap-and-epoch), [Drafts](Source-Clients.md#drafts-deltas-and-draft_end) | [Browser/server protocol](Browser-Server-Protocol.md) |
 | `server/remote/access.ts` | [Source-Remote-Access](Source-Remote-Access.md): [setEnabled](Source-Remote-Access.md#setenabledon), [reconcile](Source-Remote-Access.md#reconcile), [state](Source-Remote-Access.md#state) | [Remote access](Remote-Access.md) |
 | `server/remote/authorise.ts` | [Source-Remote-Access](Source-Remote-Access.md): [authorise](Source-Remote-Access.md#authorisefacts-deps), [allowedMessage](Source-Remote-Access.md#allowedmessagerole-type-and-the-role-table) | [Security model](Security-Model.md) |
@@ -118,6 +119,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/find/ChatSearch.svelte` | [Web Components](Source-Web-Components.md#chatsearchsvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte) |
 | `web/src/lib/find/CopyAnswer.svelte` | [Web Components](Source-Web-Components.md#copyanswersvelte) | [Transcript items](Source-Web-Components.md#transcript-items) |
 | `web/src/lib/find/FindLayer.svelte` | [Web Components](Source-Web-Components.md#findlayersvelte) | [Accessibility](Source-Web-Front-End.md#accessibility) |
+| `web/src/lib/find/MessageHits.svelte` | [Web Components](Source-Web-Components.md#messagehitssvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [search.ts](Source-App.md#searching-saved-chats-searchts) |
 | `web/src/lib/find/ShortcutsDialog.svelte` | [Web Components](Source-Web-Components.md#shortcutsdialogsvelte) | [SettingsView](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |
 | `web/src/lib/find/clipboard.ts` | [Web Components](Source-Web-Components.md#clipboardts) | [markdown.ts](Source-Web-Front-End.md#rendering-markdown-safely-markdownts) |
 | `web/src/lib/find/exportChat.ts` | [Web Components](Source-Web-Components.md#exportchatts) | [Paged transcripts](Source-Web-Store.md#paged-transcripts) |
@@ -266,6 +268,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/prompts.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v1.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/protocol-v2.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/search.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [search.ts](Source-App.md#searching-saved-chats-searchts) |
 | `test/registry.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote-wiring.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/remote.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |

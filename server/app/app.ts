@@ -29,6 +29,7 @@ import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { RemoteAccess } from '../remote/access.js';
 import { ClientError, Hub, type Client } from './clients.js';
+import { searchChats, type SearchSource } from './search.js';
 import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
@@ -583,6 +584,12 @@ export class App implements ConversationHost {
         }
         return true;
       }
+      case 'search': {
+        // The chat list's search in saved chats' text: read-only, capped (search.ts). Never logged.
+        const result = searchChats(this.searchSource(), typeof msg.query === 'string' ? msg.query : '');
+        client.send({ t: 'search_results', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), ...result } as unknown as ServerMsg);
+        return true;
+      }
       case 'check_backends':
         // Any approved device may ask (read devices may not: it runs programs to check versions).
         void this.registry.detectAll().then(() => {
@@ -601,6 +608,23 @@ export class App implements ConversationHost {
       default:
         return false;
     }
+  }
+
+  /** Saved chats for searchChats: newest first, each chat's main agent first, then its helpers. */
+  private searchSource(): SearchSource {
+    return {
+      chats: () =>
+        [...this.conversations.values()]
+          .sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)
+          .map((c) => ({
+            id: c.meta.id,
+            agents: [...c.agents.values()]
+              .map((a) => a.info)
+              .sort((x, y) => (x.id === c.meta.leadId ? -1 : y.id === c.meta.leadId ? 1 : x.createdAt - y.createdAt))
+              .map((i) => i.id),
+          })),
+      items: (convId, agentId, limit) => this.store.readItems(convId, agentId, { limit }).items,
+    };
   }
 
   private requireRemote(): RemoteAccess {

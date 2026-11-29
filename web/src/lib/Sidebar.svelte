@@ -1,6 +1,7 @@
 <script lang="ts">
   import SettingsMenu from './SettingsMenu.svelte';
   import ChatSearch from './find/ChatSearch.svelte';
+  import MessageHits from './find/MessageHits.svelte';
   import { find } from './find/find.svelte.ts';
   import UsageMeter from './UsageMeter.svelte';
   import { store } from './store.svelte.ts';
@@ -60,12 +61,18 @@
       </div>
     {:else}
       {#if store.conversations.length > 0}
-        <p class="empty">{T.find.noMatch}</p>
-        <button class="btn show-all" onclick={() => find.clear()}>{T.find.showAll}</button>
+        {#if find.textHits.length === 0 && !find.searching}
+          <p class="empty">{T.find.noMatch}</p>
+          <button class="btn show-all" onclick={() => find.clear()}>{T.find.showAll}</button>
+        {/if}
       {:else}
         <p class="empty">{T.shell.noChats}</p>
       {/if}
     {/each}
+    {#if find.query.trim().length > 1}
+      <!-- Chats found by the text of their messages (web/src/lib/find, server/app/search.ts). -->
+      <MessageHits {onpick} />
+    {/if}
   </nav>
 
   {#if Object.keys(store.usage).length > 0}

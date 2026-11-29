@@ -6,6 +6,19 @@
 
   let box = $state<HTMLInputElement | null>(null);
 
+  // Words in the box also search the messages' text, on the server, a moment after typing stops.
+  $effect(() => find.queueTextSearch(find.query));
+
+  /** What the search left, for screen readers: nothing until the message search has answered. */
+  const spoken = $derived.by(() => {
+    if (!find.active) return '';
+    const parts = [];
+    if (find.shown.length) parts.push(T.find.shown(find.shown.length));
+    if (find.textHits.length) parts.push(T.find.alsoInMessages(find.textHits.length));
+    if (!parts.length && !find.searching) parts.push(T.find.noMatch);
+    return parts.join(', ');
+  });
+
   function clearSearch() {
     find.query = '';
     box?.focus();
@@ -45,7 +58,7 @@
     </button>
   </div>
   <!-- How many chats the search leaves, for screen readers (the list itself says it to the eye). -->
-  <div class="sr-only" aria-live="polite">{find.active ? T.find.shown(find.shown.length) : ''}</div>
+  <div class="sr-only" aria-live="polite">{spoken}</div>
 </div>
 
 <style>

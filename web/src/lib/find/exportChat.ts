@@ -4,7 +4,7 @@
 
 import { displayName, type Item } from '../../../../shared/protocol.ts';
 import { T } from '../text.ts';
-import { toolLine } from '../tools.ts';
+import { askQuestions, toolLine } from '../tools.ts';
 
 export interface ExportInput {
   title: string;
@@ -118,6 +118,13 @@ export function chatMarkdown(input: ExportInput): string {
         break;
       case 'tool': {
         say(name);
+        // A question card the agent asked (0.3.0 ask_person): the questions and their choices, not a tool line.
+        const asked = askQuestions(item);
+        if (asked) {
+          out.push('', `**${inline(T.card.asked(name))}**`, '');
+          for (const q of asked) out.push(`- ${inline(q.question)}${q.options.length ? ` (${q.options.map((o) => inline(o.label)).join(', ')})` : ''}`);
+          break;
+        }
         const line = toolLine(item.name, item.input, false);
         const target = line.target ? ` ${codeSpan(line.target)}` : '';
         out.push('', `- ${inline(line.verb)}${target}${item.isError ? ` (${T.transcript.failed})` : ''}`);
