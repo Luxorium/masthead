@@ -1,6 +1,6 @@
 # server/core/tools.ts
 
-**Role:** defines the **team tools** an agent uses to work with the rest of its team (`send_message`, `list_agents`, `read_archive`, `compact_team`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`). Since 0.2.0 the definitions are written once and are **backend-neutral**: each is a `ToolDef` (`server/backends/types.ts`: `name`, `description`, `input` as a JSON Schema, and `run(input) → Promise<string>`), and each backend binds them its own way (see [Backend interface](Backend-Interface.md)):
+**Role:** defines the **team tools** an agent uses to work with the rest of its team (`send_message`, `list_agents`, `read_archive`, `compact_team`, `ask_person`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`). Since 0.2.0 the definitions are written once and are **backend-neutral**: each is a `ToolDef` (`server/backends/types.ts`: `name`, `description`, `input` as a JSON Schema, and `run(input) → Promise<string>`), and each backend binds them its own way (see [Backend interface](Backend-Interface.md)):
 
 - **Claude Code**: `mcpServer()` in `server/backends/claude/mcp.ts` turns the JSON Schemas back into zod shapes and serves the tools from an in-process MCP server named `masthead` (`alwaysLoad: true`), so the model sees them as `mcp__masthead__<name>`. A result whose text starts with `Error:` is marked `isError`. See [Claude backend](Source-Backend-Claude.md).
 - **Codex**: dynamic tools; a result starting with `Error:` is returned with `success: false`. See [Codex backend](Source-Backend-Codex.md).
@@ -26,7 +26,9 @@ The interface the tools call. `Conversation` (`server/core/conversation.ts`) is 
 | `compactTeam?(caller, keep, note)` | `compact_team` (optional; left out when not implemented) |
 | `readArchive?(viewer, name?, page?, search?)` | `read_archive` (optional; left out when not implemented) |
 | `lean?(tier)` | Whether agents of that tier run light (`TierSpec.lean`); `Conversation.lean()` reads the conversation's own tier spec. When true, `spawn_agent`'s description says so. |
-| `caps?(agent)` | The agent's backend capabilities (`efforts`); all levels when not given. |
+| `ask?(agent, questions)` | `ask_person` (optional; left out when not implemented) |
+| `caps?(agent)` | The agent's own backend capabilities (`efforts`); all levels when not given. |
+| `tierCaps?(tier)` | The capabilities of the program a new agent of `tier` runs on (0.3.0: in a mixed team the tiers below may run on other programs). Without it, `caps(agent)` is used for every tier. |
 
 What each action checks and replies is on [server/core/conversation.ts](Source-Core-Conversation.md#teamactions-implementation).
 
@@ -41,8 +43,11 @@ What each action checks and replies is on [server/core/conversation.ts](Source-C
 Builds the tool list for one agent. Inside it:
 
 - `child = team.childTier(agent.tier)`; `isLead` = `agent.info.parentId === null`.
-- `levels`: the backend's effort levels (`team.caps?.(agent)?.efforts`, else all of `EFFORTS`), kept only if they are in `EFFORTS`, so there is never a `max` level.
-- `effort(description?)`: an enum schema over `levels`; `level(v)` returns `v` if it is one of `levels`, else `undefined`.
+- `known(list)`: the list (else all of `EFFORTS`), kept only where it is in `EFFORTS`, so there is never a `max` level.
+- `levels`: the agent's own program's levels, `known(team.caps?.(agent)?.efforts)`.
+- `tierLevels(tier)`: the levels of the program of `tier` (`team.tierCaps(tier)`, else the agent's own caps); `childLevels` is `tierLevels(child)`.
+- `belowLevels`: every level any tier below the agent has (the union over `child`, its child and so on, at most 10 tiers down), in `EFFORTS` order.
+- `effort(list, description?)`: an enum schema over `list`; `pick(list, v)` returns `v` if it is in `list`, else `undefined`; `level(v)` is `pick(levels, v)`.
 - `add(name, description, input, run)`: pushes a `ToolDef` whose `run` passes the raw input (or `{}`) to the handler.
 
 | Tool | Who gets it | Input | Calls |
@@ -51,10 +56,11 @@ Builds the tool list for one agent. Inside it:
 | `list_agents` | everyone | none | `team.list(agent)` |
 | `read_archive` | everyone, when `team.readArchive` exists | `name` (1–80), `page` (integer ≥ 1), `search` (1–100); all optional | `team.readArchive(agent, name, page ?? 1, search)` |
 | `compact_team` | the lead only, when `team.compactTeam` exists | `keep` (required: up to 100 items, each `{ name (1–80, required), why (0–200) }` or a bare name string (1–80), because leads often send a plain list of names), `note` (0–500) | `team.compactTeam(agent, keep, note)`, with a bare name read as `{ name, why: '' }` |
-| `spawn_agent` | agents whose tier has a child tier | `title` (1–60), `task` (1–60,000), `effort` (only if the backend has effort levels) | `team.spawn()`, with an unknown effort read as left out |
+| `ask_person` | the lead only, when `team.ask` exists | `questions`: 1–4, each with `question` (1–500), `options` (2–6, each a `label` of 1–100 and an optional `description` of 0–200) and an optional `multiSelect` (boolean) | `team.ask(agent, questions)`; the definition is `askToolDef()` in `server/core/ask.ts` |
+| `spawn_agent` | agents whose tier has a child tier | `title` (1–60), `task` (1–60,000), `effort` (over `childLevels`; only if the child tier's program has effort levels) | `team.spawn()`, with an unknown effort read as left out |
 | `stop_agent` | agents whose tier has a child tier | `name` (1–80) | `team.stop()` |
-| `set_effort` | everyone, when automatic effort is on and the backend has effort levels | `level`, `reason` (1–500) | `team.setOwnEffort()`, or "Error: unknown effort level." |
-| `set_agent_effort` | as `set_effort`, and only with a child tier | `name` (1–80), `level` | `team.setAgentEffort()`, or "Error: unknown effort level." |
+| `set_effort` | everyone, when automatic effort is on and the agent's own program has effort levels | `level` (over `levels`), `reason` (1–500) | `team.setOwnEffort()`, or "Error: unknown effort level." |
+| `set_agent_effort` | agents with a child tier, when automatic effort is on and some tier below has effort levels (since 0.3.0 independent of the agent's own levels) | `name` (1–80), `level` (over `belowLevels`) | `team.setAgentEffort()`, or "Error: unknown effort level."; the conversation also refuses a level the target's own program lacks |
 
 The tool descriptions, as the model reads them:
 
@@ -62,6 +68,7 @@ The tool descriptions, as the model reads them:
 - **`list_agents`**: "List the agents in this conversation: name, tier, status, effort, who started each and its task."
 - **`read_archive`**: "Read a finished or archived helper's chat by name, a page at a time. No name: the archived helpers and their reports." A finished helper is one that is done, stopped or failed, archived or not; never the lead or a working helper. `search`: "Only lines with this word".
 - **`compact_team`**: "When asked to tidy the team: name the finished helpers to keep and why. The rest are archived; their chats stay readable." `keep`: "Names, or {name, why}". `note`: "One line for the person". The lead has the tool all the time; calling it when no tidying was asked returns "Error: nobody asked to tidy the team now." See [Compact team](Compact-Team.md).
+- **`ask_person`**: "Ask the person to choose: they see your options as buttons and can also type their own answer. Use it instead of ending a message with a question. The answer arrives later as their message: end your turn unless you have other work that does not depend on it." `description`: "Optional, short"; `multiSelect`: "Several may be chosen". See [`ask_person`](#ask_person-servercoreaskts) below.
 - **`spawn_agent`**: "Start a <label> agent on a task. It knows only what you write in "task". It is given the next name from the phonetic alphabet (bravo, charlie, …); the reply tells you which. Returns at once; the agent's report arrives later as an <agent-report> message." When `team.lean?.(child)` is true it adds " It has no connected services (the person's MCP servers and connectors)." `title`: "A few words on its job, shown to the person, e.g. "Review the API layer"". `task`: "Everything the agent needs: goal, paths, constraints, what to send back". `effort`: "Thinking effort to start at. Leave out for low; raise only for work that needs careful reasoning".
 - **`stop_agent`**: "Stop an agent you started, or one started below it, together with everything under it. Only for work that is no longer wanted: a stopped agent sends no report. Never use it to wait for or collect a result."
 - **`set_effort`**: for the lead, "Change your own thinking effort from your next step on. Low is right for most work. Raise it when the task needs careful multi-step reasoning, subtle debugging or a design decision, or when you catch yourself making mistakes; lower it again afterwards. Change it at the start of a piece of work, not repeatedly." For others, "Ask to change your own thinking effort. Low is right for most work. Lowering applies at once. Raising needs the approval of the agent that started you: this sends the request and returns; keep working at your current level. If approved, the new level applies by itself from your next step; no message is sent. list_agents shows your current effort." `reason`: "One sentence on why".
@@ -70,6 +77,16 @@ The tool descriptions, as the model reads them:
 ## `send_message` and `wait`
 
 Only sub-agents get the `wait` input; the lead's schema has just `to` and `message`, because the lead is never left waiting for an answer. `Conversation.message()` then decides whether the wait counts: only a sub-agent may wait, and only for its **parent or the lead**, who are bound to see the question. If it counts, the sender gets an answer hold in its machine state (see [server/core/machine.ts](Source-Core-Machine.md)), the target's envelope gets the `'wait'` hint (see [server/core/prompts.ts](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint)), and the reply ends "End your turn when you have nothing else to do; you resume when the answer arrives." A wait for anyone else is not honoured: the message is still delivered and the reply ends "(Not waiting: you can wait only for your parent or the lead.)"
+
+## `ask_person` (`server/core/ask.ts`)
+
+The lead's way to ask the person, the same on every backend: Claude Code sees it as `mcp__masthead__ask_person`, Codex as the dynamic tool `ask_person`. It **returns at once**; the question stays open as a card and the answer comes later as the person's message (see [Permissions and questions](Permissions-and-Questions.md)). `ask.ts` holds the parts that do not need the conversation:
+
+- `askToolDef(ask)`: the `ToolDef` above; `run` passes `input.questions` to `ask`. The schema sets `additionalProperties: false` on each level.
+- `readQuestions(raw)`: checks what the model sent again, because a backend may not enforce the schema. Text is trimmed and cut to the limits (question 500, label 100, description 200). Errors: "Error: give one to four questions.", "Error: at most 4 questions at once.", "Error: every question needs its text.", two options of a question with the same label, fewer than 2 or more than 6 options (the message adds "the person can always type their own answer"), and "Error: two questions have the same text." (answers come back keyed by question text). Also used to read a saved question back.
+- `readOpenAsk(raw, leadId)`: a saved `OpenAsk`, or null unless it has an id, belongs to the lead and its questions pass `readQuestions`.
+- `answerMessage(asked, given)`: the person's answers (keyed by question text, as the page sends them) as one line per question, "Which colour? → Red"; a question without an answer reads "(no answer)", and an answer is cut to 4,000 characters. Returns `{text, answers}`.
+- The texts: `ASK_SHOWN` (the tool's result: "Shown to the person as a card. Their answer arrives later as their message: end your turn now unless you have other work that does not depend on it."), `ASK_STILL_OPEN` and `ASK_CLOSED` (put before what is delivered to the lead; see [server/core/conversation.ts](Source-Core-Conversation.md#the-leads-question-ask_person)), and `ASK_CLOSED_NOTICE` ("You closed the question without answering.", in the lead's chat).
 
 ## Callers
 
@@ -81,7 +98,7 @@ Only sub-agents get the `wait` input; the lead's schema has just `to` and `messa
 
 ## Tests
 
-`test/prompts.test.ts` ("tools: one neutral definition per agent; spawn only with a child tier; effort tools only with levels" and "tools: compact_team accepts plain names as well as {name, why}"). The actions behind the tools are tested in `test/conversation.test.ts` (`compact_team` and `read_archive` in the "compact: …", "auto: …" and "archived helpers …" tests). Read for this page, not run.
+`test/prompts.test.ts` ("tools: one neutral definition per agent; spawn only with a child tier; effort tools only with levels" and "tools: compact_team accepts plain names as well as {name, why}"). `test/mixed-team.test.ts` checks the levels per program: `spawn_agent`'s enum from the child's program, `set_agent_effort`'s union, and the refusal of a level the target's program lacks. `ask_person` is tested in `test/ask.test.ts`: "ask: the tool is the lead's only, …" and "ask: what the model sends is checked, …". The actions behind the tools are tested in `test/conversation.test.ts` (`compact_team` and `read_archive` in the "compact: …", "auto: …" and "archived helpers …" tests). Read for this page, not run.
 
 ## Related pages
 

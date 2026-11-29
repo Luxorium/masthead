@@ -24,7 +24,7 @@
 | `TodoWrite`, `TaskCreate`, `TaskUpdate` | Updated its task list / Updating its task list | none |
 | `Skill` | Used skill / Using skill | `skill` |
 | `ToolSearch` | Looked up a tool / Looking up a tool | `query`, on one line |
-| `AskUserQuestion` | Asked you a question / Asking you a question | none |
+| `AskUserQuestion`, `ask_person`, `mcp__masthead__ask_person` | Asked you a question / Asking you a question | none |
 | `mcp__masthead__spawn_agent` | Started a helper: / Starting a helper: | `title`, else `name` |
 | `mcp__masthead__send_message` | Messaged / Messaging | `to` |
 | `mcp__masthead__list_agents` | Checked the team / Checking the team | none |
@@ -44,7 +44,7 @@ A `null` or missing `input` is treated as `{}`. In `set_agent_effort`, a missing
 
 ### Codex tool names
 
-The Codex backend (`server/backends/codex/index.ts`) reports its own tools under names such as `shell`, `apply_patch`, `web_search` and `view_image`, and MCP calls as `mcp__<server>__<tool>`. `shell` and `apply_patch` are in the table (0.3.0). `web_search` and `view_image` are not, so they get the fallback: "Used web_search" with the `query`, "Used view_image" with the `path`. The page adds line counts to file changes itself (`changeStat()` in `web/src/lib/diff.ts`, see [Web components](Source-Web-Components.md#diffts-and-diffviewsvelte)). A Codex dynamic tool with a namespace shows as `<namespace>.<tool>`. Masthead's own team tools are Codex "dynamic tools" with bare names (`spawn_agent`, …). The runtime renames them to `mcp__masthead__<name>` before they reach items and activity lines (`server/runtime/agent.ts`), so they get the same friendly lines as on Claude. See [Codex backend](Source-Backend-Codex.md).
+The Codex backend (`server/backends/codex/index.ts`) reports its own tools under names such as `shell`, `apply_patch`, `web_search` and `view_image`, and MCP calls as `mcp__<server>__<tool>`. `shell` and `apply_patch` are in the table (0.3.0). `web_search` and `view_image` are not, so they get the fallback: "Used web_search" with the `query`, "Used view_image" with the `path`. The page adds line counts to file changes itself (`changeStat()` in `web/src/lib/diff.ts`, see [Web components](Source-Web-Components.md#diffts-and-diffviewsvelte)). A Codex dynamic tool with a namespace shows as `<namespace>.<tool>`. Masthead's own team tools are Codex "dynamic tools" with bare names (`spawn_agent`, …). The runtime renames them to `mcp__masthead__<name>` before they reach items and activity lines (`server/runtime/agent.ts`), so they get the same friendly lines as on Claude. See [Codex backend](Source-Backend-Codex.md). The bare `ask_person` is in the table as well.
 
 ## Callers
 

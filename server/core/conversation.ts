@@ -18,6 +18,8 @@ import {
   type Effort,
   type ImageAttachment,
   type Item,
+  type OpenAsk,
+  type QuestionAnswer,
   type RateLimitNotice,
   type Settings,
   type Tier,
@@ -29,6 +31,7 @@ import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
+import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
 import { rememberTeam } from '../settings/settings.js';
 
 /** What a conversation needs from the app around it. */
@@ -43,8 +46,15 @@ export interface ConversationHost {
   rateLimit(notice: RateLimitNotice): void;
   askPermission(conv: Conversation, agent: Agent, ask: PermissionAsk): Promise<PermissionAnswer>;
   cancelPermissions(agentId: string): void;
-  /** The backend agents run on, when not the default Claude Code (the fake, in tests and CI). */
-  backend?(tier: string): Backend | undefined;
+  /**
+   * The backend `backendId` (an agent's own program, or its tier's) if it can be used now. Without
+   * `backendId` the host looks the tier's program up itself (test hosts ignore both).
+   */
+  backend?(tier: string, backendId?: string): Backend | undefined;
+  /** Why program `backendId` cannot be used now, as a sentence; undefined when it can (or nobody knows). */
+  backendProblem?(backendId: string): string | undefined;
+  /** A program's name for agents ("Codex"); the id when unknown. */
+  backendLabel?(backendId: string): string;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
@@ -61,6 +71,10 @@ export interface ConversationHost {
   restartReason?(): string | null | undefined;
   /** Saves the conversation at once (not after the usual short delay): once-only marks must survive a crash loop. */
   saveNow?(conv: Conversation): void;
+  /** The lead asked the person with ask_person (also called for a question restored at start): show its card. */
+  askOpened?(conv: Conversation, ask: OpenAsk): void;
+  /** That question closed without the card being answered (replaced, or the person wrote instead): remove its card. */
+  askClosed?(conv: Conversation, id: string): void;
 }
 
 /** Suggest compacting the team once, past this many finished helpers… */
@@ -188,6 +202,14 @@ const MAX_AGENTS = 200;
 const MAX_AGENT_MESSAGES = 1000;
 const TASK_PREVIEW = 400;
 
+/**
+ * The program an agent of `tier` ran on before 0.3.0 stored it: what 0.2.x looked up at each launch (its
+ * tier in the settings, else in the conversation's copy of its team), else Claude Code.
+ */
+export function programOfTier(s: Settings, team: readonly TierSpec[] | undefined, tier: string): string {
+  return findTier(s, tier)?.backend ?? team?.find((t) => t.id === tier)?.backend ?? 'claude-code';
+}
+
 function slug(name: string): string {
   const s = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   return s || 'agent';
@@ -273,6 +295,8 @@ export class Conversation implements AgentHost, TeamActions {
     const conv = new Conversation(stored.meta, host);
     for (const a of stored.agents) {
       const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
+      // Before 0.3.0 an agent's program was not stored: it ran on what its tier named at each launch.
+      if (typeof info.backend !== 'string' || !info.backend) info.backend = programOfTier(host.settings(), stored.meta.team, info.tier);
       // A lead saved mid-turn: the server died under it (a clean stop records it in meta.leadCut instead).
       if (info.parentId === null && (info.status === 'running' || info.status === 'queued')) conv.meta.leadCut = true;
       if (info.status === 'queued' || info.status === 'running' || info.status === 'waiting') {
@@ -290,6 +314,7 @@ export class Conversation implements AgentHost, TeamActions {
     }
     const sent = stored.agentMessages;
     if (typeof sent === 'number' && Number.isFinite(sent)) conv.agentMessages = Math.min(MAX_AGENT_MESSAGES, Math.max(0, Math.trunc(sent)));
+    conv.restoreAsk(stored);
     const lost = conv.adoptTeam();
     // Deferred: the app only keeps items of a conversation it has registered, which happens after this returns.
     queueMicrotask(() => {
@@ -439,6 +464,7 @@ export class Conversation implements AgentHost, TeamActions {
       agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}) })),
       stoppedByPerson: [...this.states].filter(([id, st]) => st.stoppedByPerson && this.agents.has(id)).map(([id]) => id),
       agentMessages: this.agentMessages,
+      ...this.storedAsk(),
     };
   }
 
@@ -461,6 +487,7 @@ export class Conversation implements AgentHost, TeamActions {
       ...p,
       convId: this.meta.id,
       model: this.spec(p.tier).model,
+      backend: this.spec(p.tier).backend,
       createdAt: Date.now(),
       usage: { context: 0, contextMax: 1_000_000, output: 0, costUsd: 0, turns: 0 },
     };
@@ -531,10 +558,11 @@ export class Conversation implements AgentHost, TeamActions {
   // ---- the person ----
 
   /** A message typed by the person, to the lead or straight to another agent. */
-  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[]): void {
+  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[], answers?: QuestionAnswer[]): void {
     const target = (agentId && this.agents.get(agentId)) || this.lead;
     if (this.meta.title === 'New conversation' && target === this.lead && text.trim()) this.meta.title = titleFrom(text);
-    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}) });
+    if (target === this.lead) this.personWroteToLead();
+    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}), ...(answers?.length ? { answers } : {}) });
     if (this.archivedAgent(target)) {
       target.addItem({ kind: 'notice', level: 'error', text: `"${target.name}" is archived. Restore it from the archived helpers to message it.` });
       return;
@@ -649,12 +677,24 @@ export class Conversation implements AgentHost, TeamActions {
   settings(): Settings {
     return this.host.settings();
   }
+  /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
+  backendId(agent: Agent): string {
+    return agent.info.backend || this.spec(agent.tier).backend;
+  }
   backend(agent: Agent): Backend | undefined {
-    return this.host.backend?.(agent.tier);
+    return this.host.backend?.(agent.tier, this.backendId(agent));
+  }
+  /** Why the agent's program cannot be used now (for its launch failure); undefined when it can. */
+  backendProblem(agent: Agent): string | undefined {
+    return this.host.backendProblem?.(this.backendId(agent));
   }
   /** What the agent's backend supports, for the tools (effort levels); all four when no backend is known. */
   caps(agent: Agent): { efforts: Effort[] } {
     return this.backend(agent)?.caps ?? { efforts: [...EFFORTS] };
+  }
+  /** What the program of `tier` supports (a new agent of it runs there); all four when not known. */
+  tierCaps(tier: Tier): { efforts: Effort[] } {
+    return this.host.backend?.(tier, this.spec(tier).backend)?.caps ?? { efforts: [...EFFORTS] };
   }
   /** Agents of this tier run without the person's connected services (for spawn_agent's description). */
   lean(tier: Tier): boolean {
@@ -884,6 +924,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Delivers a message from an agent or from Masthead; held while the recipient is paused at a usage limit. */
   private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead'): void {
+    if (agent === this.lead) content = this.withAskNote(content);
     this.apply(agent, { type: 'Input', from });
     if (this.st(agent).holds.pause) {
       const list = this.held.get(agent.id) ?? [];
@@ -1347,6 +1388,76 @@ export class Conversation implements AgentHost, TeamActions {
 
   // ---- TeamActions: what the agents' tools do ----
 
+  // ---- the lead's questions to the person (ask_person; server/core/ask.ts) ----
+
+  /** The open ask_person question, if any: one per conversation, saved with it. */
+  private openAsk: OpenAsk | null = null;
+  /** The person closed the lead's question without answering; the next delivery to the lead says so once. */
+  private askDismissed = false;
+
+  /** The open question, for the app to show its card (also after a restart). */
+  openQuestion(): OpenAsk | null {
+    return this.openAsk;
+  }
+
+  /** ask_person: opens the question (replacing an open one) and returns at once. */
+  ask(agent: Agent, raw: unknown): string {
+    if (!this.isLead(agent)) return 'Error: only the lead can ask the person.';
+    const questions = readQuestions(raw);
+    if (typeof questions === 'string') return questions;
+    if (this.openAsk) this.host.askClosed?.(this, this.openAsk.id);
+    this.openAsk = { id: randomUUID(), agentId: agent.id, questions, ts: this.now() };
+    this.askDismissed = false;
+    this.host.askOpened?.(this, this.openAsk);
+    this.host.metaChanged(this);
+    return ASK_SHOWN;
+  }
+
+  /** The person answered the card (answers keyed by question text): it goes to the lead as their message. */
+  answerAsk(id: string, given: Record<string, unknown>): void {
+    const ask = this.openAsk;
+    if (!ask || ask.id !== id) return;
+    this.openAsk = null;
+    const { text, answers } = answerMessage(ask.questions, given);
+    this.userSend(text, undefined, undefined, undefined, answers);
+  }
+
+  /** The person closed the card without answering: no turn starts; the lead hears of it with its next message. */
+  dismissAsk(id: string): void {
+    if (!this.openAsk || this.openAsk.id !== id) return;
+    this.openAsk = null;
+    this.askDismissed = true;
+    this.lead.addItem({ kind: 'notice', level: 'info', text: ASK_CLOSED_NOTICE });
+    this.host.metaChanged(this);
+  }
+
+  /** Anything the person sends the lead answers its question in their own words: the card goes. */
+  private personWroteToLead(): void {
+    if (this.openAsk) {
+      this.host.askClosed?.(this, this.openAsk.id);
+      this.openAsk = null;
+    }
+    this.askDismissed = false;
+  }
+
+  /** What an agent or Masthead sends the lead, with a line on its question when there is one to give. */
+  private withAskNote(content: string): string {
+    if (this.openAsk) return `${ASK_STILL_OPEN}\n\n${content}`;
+    if (!this.askDismissed) return content;
+    this.askDismissed = false;
+    this.host.metaChanged(this);
+    return `${ASK_CLOSED}\n\n${content}`;
+  }
+
+  private storedAsk(): Pick<StoredConversation, 'ask' | 'askDismissed'> {
+    return { ...(this.openAsk ? { ask: this.openAsk } : {}), ...(this.askDismissed ? { askDismissed: true } : {}) };
+  }
+
+  private restoreAsk(stored: StoredConversation): void {
+    this.openAsk = readOpenAsk(stored.ask, this.meta.leadId);
+    this.askDismissed = !this.openAsk && stored.askDismissed === true;
+  }
+
   autoEffort(): boolean {
     return this.host.settings().autoEffort;
   }
@@ -1366,6 +1477,9 @@ export class Conversation implements AgentHost, TeamActions {
     const s = this.host.settings();
     const cap = this.spec(tier).max;
     if (cap <= 0) return `Error: ${this.label(tier)} agents are switched off in the settings. Do this work yourself.`;
+    // A level on a program that is missing or signed out cannot start; the rest of the team works.
+    const problem = this.host.backendProblem?.(this.spec(tier).backend);
+    if (problem) return `Error: ${this.label(tier)} agents cannot start: ${problem} Do this work yourself.`;
     if (this.agents.size >= MAX_AGENTS) return `Error: this conversation already has ${MAX_AGENTS} agents. Reuse one with send_message.`;
     if (!task.trim()) return 'Error: the task is empty.';
 
@@ -1395,6 +1509,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.archivedAgent(target)) return `Error: "${target.name}" is archived and cannot be woken. Read its chat with read_archive.`;
     if (!target.live && this.st(target).stoppedByPerson) return `Error: the person stopped "${target.name}"; only they can wake it.`;
     if (this.tierOff(target)) return `Error: ${this.label(target.tier)} agents are switched off in the settings, so "${target.name}" cannot be woken.`;
+    const problem = !target.live ? this.backendProblem(target) : undefined;
+    if (problem) return `Error: "${target.name}" cannot be woken: ${problem}`;
     if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
     this.agentMessages++;
     const wasLive = target.live;
@@ -1430,6 +1546,8 @@ export class Conversation implements AgentHost, TeamActions {
     const now = this.now();
     const awake = this.active();
     const archived = [...this.agents.values()].filter((a) => this.archivedAgent(a)).length;
+    // A team on more than one program names each agent's (nothing extra for one program).
+    const mixed = new Set([...this.agents.values()].map((a) => this.backendId(a))).size > 1;
     const lines = [...this.agents.values()].filter((a) => !this.archivedAgent(a)).map((a) => {
       const by = this.parent(a)?.name;
       const you = a === viewer ? ' (you)' : '';
@@ -1452,7 +1570,8 @@ export class Conversation implements AgentHost, TeamActions {
       if (a.info.usage.costUsd > 0) facts.push(`$${a.info.usage.costUsd.toFixed(2)}`);
       facts.push(`${a.info.effort} effort`);
       if (by) facts.push(`started by ${by}`);
-      return `- ${a.name}${you}: ${this.label(a.tier)}, ${facts.join(', ')}${task}`;
+      const on = mixed ? ` on ${this.host.backendLabel?.(this.backendId(a)) ?? this.backendId(a)}` : '';
+      return `- ${a.name}${you}: ${this.label(a.tier)}${on}, ${facts.join(', ')}${task}`;
     });
     if (archived) lines.push(`${archived} archived helper${archived > 1 ? 's' : ''}: read ${archived > 1 ? 'their chats' : 'its chat'} with read_archive.`);
     return lines.join('\n');
@@ -1506,6 +1625,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (!this.isAncestor(caller, target)) return 'Error: you can only set the effort of agents started by you or below you.';
     const ceiling = this.spec(target.tier).effort;
     if (effortRank(level) > effortRank(ceiling)) return `Error: ${this.label(target.tier)} agents may go up to ${ceiling} effort. The person sets that limit.`;
+    // In a mixed team the target may run on a program with other levels than the caller's.
+    if (!this.caps(target).efforts.includes(level)) return `Error: "${target.name}" runs on a program without ${level} effort.`;
     const before = target.info.effort;
     if (before === level) return `"${target.name}" is already at ${level} effort.`;
     target.setEffort(level);

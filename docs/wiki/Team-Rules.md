@@ -25,7 +25,17 @@ The rule "only the tier directly below" is enforced twice: an agent of the last 
 
 Tier names shown to agents and people come from `Conversation.label(tier)`: the tier's `label`, or `modelLabel(model)` ("Opus 5.5") when it has none. A tier whose profile was deleted reads as switched off (`spec()` returns it with `max: 0`), so its agents still show and can be stopped, but none start.
 
-A sub-agent's model is fixed when it is created (`newInfo()` copies it). The runtime re-reads the lead's model from its tier at each launch and on a settings change (`launch()` and `applySettings()` in `server/runtime/agent.ts`, using `Agent.isLead`: no parent), for every profile. An agent whose tier no profile lists any more keeps its own model and effort.
+A sub-agent's model is fixed when it is created (`newInfo()` copies it). The runtime re-reads the lead's model from its tier at each launch and on a settings change (`launch()` and `applySettings()` in `server/runtime/agent.ts`, using `Agent.isLead`: no parent), for every profile, while the tier stays on the lead's own program (`followsTierModel()`). An agent whose tier no profile lists any more keeps its own model and effort.
+
+## Mixed teams
+
+From 0.3.0 the tiers of one profile may run on different programs. Each agent's program is fixed when it is created: `newInfo()` copies the tier's `backend` into `AgentInfo.backend`, as it copies `model`, and `Conversation.backendId(agent)` reads it back (the tier's backend for an agent without one). A helper keeps its program when its tier is moved; so does a lead, together with its model. Older conversations get the field on load (`programOfTier()`, see [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams)).
+
+- **A tier whose program cannot be used now** (missing, too old, signed out): `spawn()` refuses with "Error: <label> agents cannot start: <reason> Do this work yourself.", where the reason comes from `host.backendProblem()` (the registry's `unavailableReason()`). The rest of the team works.
+- **Waking**: `message()` refuses to wake an agent that is not live when its own program cannot be used: 'Error: "X" cannot be woken: <reason>'.
+- **Launching**: a launch that finds the agent's program gone fails with the same reason (`Agent.noBackend()` in `server/runtime/agent.ts`) instead of the neutral "No agent backend is available" text.
+- **Effort**: each tool lists the levels of the program it acts on (`spawn_agent` the child tier's, `set_agent_effort` those of every tier below), and `setAgentEffort()` refuses a level the target's program lacks. See [Thinking effort](Thinking-Effort.md#levels-per-backend).
+- **`list_agents`** adds " on <Program>" after each agent's tier when the conversation's agents use more than one program.
 
 ## Names and titles
 
@@ -47,9 +57,9 @@ The parent gives a **title** instead: a few words on the job, cut to 60 characte
 
 ## Starting an agent
 
-`spawn_agent` (`title`, `task`, optional `effort` when the backend has effort levels) calls `Conversation.spawn()`, which:
+`spawn_agent` (`title`, `task`, optional `effort` when the child tier's program has effort levels) calls `Conversation.spawn()`, which:
 
-1. finds the child tier, and refuses if there is none, if its `max` is 0, at 200 agents, or for an empty task;
+1. finds the child tier, and refuses if there is none, if its `max` is 0, if its program cannot be used now (see [Mixed teams](#mixed-teams)), at 200 agents, or for an empty task;
 2. picks the name and cleans the title;
 3. works out the starting effort (with automatic effort on, the `effort` argument or `low`, capped at the tier's ceiling; with it off, the ceiling);
 4. creates the `Agent` with `owesReport: true` and the task as its seed, and stores `initial(false)` as its machine state (`queued`, owes a report);
@@ -88,19 +98,19 @@ Only a sub-agent can wait: the lead's `send_message` has no `wait` input. `messa
 
 `send_message` calls `Conversation.message(from, to, text, wait)`:
 
-- Any agent can message any agent in the conversation by name, including the lead and finished agents. It cannot message itself ("Error: that is you."), an archived helper (see below), an agent the person stopped ('Error: the person stopped "X"; only they can wake it.'), or a finished agent of a tier that is off.
+- Any agent can message any agent in the conversation by name, including the lead and finished agents. It cannot message itself ("Error: that is you."), an archived helper (see below), an agent the person stopped ('Error: the person stopped "X"; only they can wake it.'), a finished agent of a tier that is off, or an agent that is not live on a program that cannot be used now ('Error: "X" cannot be woken: <reason>').
 - A finished target is woken (`Woken`, then the message is delivered and its runtime resumes the session).
 - The target gets an `inbound` item and the text in `messageEnvelope()`. When the sender is not the target's parent, the line 'To answer, use send_message to "X".' follows; a message from the parent gets none, because the report answers it.
 - Messages to an agent paused at a usage limit are held and delivered in order when the pause ends.
 - The reply is 'Delivered to "X" (status).', where status is the target's status before, "the lead", or "was done, now resuming". When the sender woke an agent that reports to someone else: ' Its report goes to "Y"; it answers you only with send_message.'
 
-`list_agents` (`Conversation.list()`) gives one line per agent that is not archived: its status (with the activity when running; "paused until HH:MM (usage limit)"; "waiting on a background command for 4m"), "for 3m" while live or "ended 5m ago", context and cost when non-zero, effort, who started it, and its title.
+`list_agents` (`Conversation.list()`) gives one line per agent that is not archived: its status (with the activity when running; "paused until HH:MM (usage limit)"; "waiting on a background command for 4m"), "for 3m" while live or "ended 5m ago", context and cost when non-zero, effort, who started it, and its title. When the conversation's agents use more than one program, each line names the agent's program after its tier ("- bravo: <label> on Codex, …", the name from `host.backendLabel()`).
 
 The person can type to any agent directly (`userSend()` with an `agentId`); the message goes in as a plain user message, not in an envelope, and passes a usage-limit pause.
 
 ## Who may ask the person
 
-Only the lead talks to the person. The runtime opens each session with `canAskPerson: this.isLead` (`launch()` in `server/runtime/agent.ts`), so only the lead of any profile may ask; the Claude backend then disallows `AskUserQuestion`, and the Codex backend answers such a request with no answers. Sub-agents' prompt says "You cannot ask the person anything. If you are blocked, ask "X" with send_message and wait: true." Tool approval requests are separate: any agent's tool use can raise one; see [Safety model](Safety-Model.md).
+Only the lead talks to the person. It asks with the team tool `ask_person`, which `teamToolDefs()` gives to the lead only and `Conversation.ask()` checks again; it returns at once, the person sees a card, and their answer arrives as their message ([Permissions and questions](Permissions-and-Questions.md)). Since 0.3.0 Claude Code's own `AskUserQuestion` is disallowed for every agent. The runtime still opens each session with `canAskPerson: this.isLead` (`launch()` in `server/runtime/agent.ts`): the Codex backend answers a non-lead's `request_user_input` with no answers. Sub-agents' prompt says "You cannot ask the person anything. If you are blocked, ask "X" with send_message and wait: true." Tool approval requests are separate: any agent's tool use can raise one; see [Safety model](Safety-Model.md).
 
 ## Stopping
 

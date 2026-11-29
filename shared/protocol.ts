@@ -184,6 +184,11 @@ export interface Settings {
   maxRunMinutes: number;
   /** Folder a new conversation starts in. */
   defaultCwd: string;
+  /**
+   * The person answered the one-time notice about teams whose second level leaves out connected
+   * services (the default before 0.2.1, kept in saved teams). Missing: not answered yet (0.3.0).
+   */
+  leanNoticeDone?: boolean;
 }
 
 export const MAX_PER_TIER = 12;
@@ -224,6 +229,11 @@ export interface AgentInfo {
   task: string;
   status: AgentStatus;
   model: string;
+  /**
+   * The agent program it runs on (a backend id such as `claude-code` or `codex`), fixed when it is
+   * created, as `model` is. Missing in data from before 0.3.0: filled in when the conversation loads.
+   */
+  backend?: string;
   effort: Effort;
   createdAt: number;
   endedAt?: number;
@@ -253,7 +263,14 @@ interface ItemBase {
 
 /** One entry in an agent's transcript as the app shows it. */
 export type Item =
-  | (ItemBase & { kind: 'user'; text: string; /** 0.1.x: a count; 0.2.0: the stored images. */ images?: number | BlobRef[] })
+  | (ItemBase & {
+      kind: 'user';
+      text: string;
+      /** 0.1.x: a count; 0.2.0: the stored images. */
+      images?: number | BlobRef[];
+      /** 0.3.0: the person answered the lead's ask_person card; `text` says the same in words. */
+      answers?: QuestionAnswer[];
+    })
   | (ItemBase & { kind: 'text'; text: string })
   | (ItemBase & { kind: 'thinking'; text: string })
   | (ItemBase & {
@@ -356,6 +373,26 @@ export interface Question {
   multiSelect?: boolean;
 }
 
+/** One answer to a question the lead asked with ask_person, as stored on the person's message. */
+export interface QuestionAnswer {
+  question: string;
+  answer: string;
+}
+
+/** Masthead's own question tool (server/core/tools.ts), as Claude Code (MCP) and Codex (dynamic tool) name it. */
+export const ASK_TOOL = 'ask_person';
+export function isAskTool(name: string): boolean {
+  return name === ASK_TOOL || name === `mcp__masthead__${ASK_TOOL}`;
+}
+
+/** A question the lead asked with ask_person that is still open (saved with the conversation). */
+export interface OpenAsk {
+  id: string;
+  agentId: string;
+  questions: Question[];
+  ts: number;
+}
+
 export interface PermissionRequest {
   id: string;
   convId: string;
@@ -390,6 +427,8 @@ export interface ImageAttachment {
 export interface RateLimitNotice {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   type?: string;
+  /** The agent program that reported it (a backend id); missing in notices from before 0.3.0. */
+  backend?: string;
   utilization?: number;
   resetsAt?: number;
 }

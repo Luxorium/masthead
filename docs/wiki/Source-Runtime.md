@@ -25,7 +25,8 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `processLost(agent, message, usageLimit?)` | The process went away without being asked, or a start failed. | Cancels open approvals; `ProcessLost` event (`conversation.ts` line 571). |
 | `backgroundIdle?(agent)` | Optional. Background work ended, the last turn is over, and no new turn started within `BACKGROUND_GRACE_MS`. | `BackgroundIdle` event (`conversation.ts` line 576). |
 | `storeImage?(agent, data, mediaType)` | Optional. Stores an image from a tool result; returns `{ ref }` or `{ error }`. | Stores it as a blob of the conversation, or `{ error: 'images are not stored here' }` when the app has no store. |
-| `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with a neutral not-found error (tests use `query`). | `host.backend(agent.tier)`; the app looks up the tier's `backend` in its profile (`'claude-code'` when the tier names none) and the registry returns undefined for one that is not available. |
+| `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with `backendProblem()`'s reason, or a neutral not-found error (tests use `query`). | `host.backend(agent.tier, backendId(agent))`: the agent's own program (`info.backend`, fixed when it was created; since 0.3.0), else its tier's `backend`; the registry returns undefined for one that is not available. |
+| `backendProblem?(agent)` | Optional (0.3.0). Why this agent's program cannot be used now, as a sentence, for the failure it is given (`noBackend()`). | `host.backendProblem(backendId(agent))`: the registry's `unavailableReason()`, e.g. "Codex is not signed in. Run `codex login`." |
 | `query?` | Optional test seam: a stand-in for the Agent SDK's `query()`. Only tests set it. | Not set. |
 
 ### `UsageLimit` (line 57)
@@ -93,6 +94,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `limited` | This process hit the usage limit; its later results only repeat that. |
 | `lastLimit` | The usage limit this process last reported. |
 | `midTurnDelivery` | Whether the current backend takes messages during a turn (`BackendCaps.midTurnDelivery`), set at launch. |
+| `backendId` | The id of the backend the current or last session ran on, set at launch (line 543); put on the session's usage notices (0.3.0). |
 | `afterTurn` | Messages kept back until the running turn ends, for a backend without mid-turn delivery; emptied by `sessionGone()`. |
 | `teamTools` | Names of the team tools given to the current session (from `toolsForSession()`). |
 | `compactRun` | The running `compact()` promise; while set, `deliver()` puts messages in `backlog`. |
@@ -117,7 +119,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `end(status, error?)` | 761 | Cancels a queued slot request, increases `generation`, clears `starting`, marks `closing`, clears backlog, unanswered and run texts, drops held messages, clears `limited`, closes the session (`graceful` for `done` with no background work; `now` for `stopped`, `failed`, or `done` while background commands run), clears the background set, releases the slot, sets the status. |
 | `dispose()` | 781 | Like `end()` but always closes at once and leaves the status alone. Used by `Conversation.shutdown()` for agents that are not live sub-agents (the lead and finished agents). |
 | `setEffort(level)` | 797 | Sets `info.effort`, broadcasts, and calls `session.setEffort(level)` on a running session; if that throws or rejects (and the session is still the same), the process is marked `stale`. |
-| `applySettings(settings)` | 818 | Only with a usable process (`launch()` reads settings anyway). Effort: the agent's level capped at the tier's ceiling with `autoEffort`, else the tier's level, through `setEffort()`. Lead only: a changed model is set on `info` and sent with `session.setModel`; no `setModel`, or a rejection, marks `stale`. A change of `autoEffort` since launch marks `stale` (tools are built at launch). A changed `permissionMode` (against `permissionMode`, the mode the session has) is sent at once with `session.setPermissionMode(mode)`, so a message delivered right after goes out under it; no such method, a throw or a rejection marks `stale` (line 936). Called by `Conversation.settingsChanged()`. |
+| `applySettings(settings)` | 818 | Only with a usable process (`launch()` reads settings anyway). Effort: the agent's level capped at the tier's ceiling with `autoEffort`, else the tier's level, through `setEffort()`. Lead only, and only while its tier stays on the lead's program (`followsTierModel()`): a changed model is set on `info` and sent with `session.setModel`; no `setModel`, or a rejection, marks `stale`. A change of `autoEffort` since launch marks `stale` (tools are built at launch). A changed `permissionMode` (against `permissionMode`, the mode the session has) is sent at once with `session.setPermissionMode(mode)`, so a message delivered right after goes out under it; no such method, a throw or a rejection marks `stale` (line 936). Called by `Conversation.settingsChanged()`. |
 | `compact()` | 849 | See [Compaction](#compaction-compact). |
 | `refreshContext()` | 914 | If the session has `contextUsage`, reads `{ used, max }` into `usage.context`/`contextMax` (ignored if the session changed meanwhile or the call fails). |
 
@@ -128,6 +130,9 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `userMessage(content)` | 294 | Wraps content as a `Msg` with a fresh id and adds the id to `unanswered`. Every message goes through it, so the unanswered rule sees all of them. |
 | `ensureProcess()` | 300 | Returns if a start is in progress or a usable process exists. Sets `starting`, notes `generation`, asks the scheduler for a slot (owner = parent id, or the conversation id for the lead), shows `queued` only if the slot was not granted by the next microtask, then waits for `exited`. If the generation changed meanwhile, gives the slot back (unless a newer start or a session now holds it) and does not launch. Otherwise `launch()`; an exception becomes `processLost`. A refused slot: `SlotCancelled` is dropped quietly, anything else (e.g. `TierOff`) goes to `processLost`. |
 | `backendFor()` | 340 | `host.backend?.(this)`; if that gives nothing and `host.query` is set (tests), a `ClaudeBackend` with that `query` and `claudePath()`; otherwise null. There is no silent default. |
+| `markedUnusable()` | 384 | The tier's settings entry when the settings mark it `unusable` (an invalid program name) and the agent runs on that tier's program (or has none recorded); else undefined. An agent kept on another program is not stopped by its tier's mark. |
+| `noBackend()` | 390 | The failure text when no backend can be had: `host.backendProblem?.(this)` (the program's own reason, since 0.3.0), else "No agent backend is available: the program this tier runs on was not found on this machine." |
+| `followsTierModel(settings)` | 398 | True for the lead while its tier stays on the lead's program (or the tier is not found, or the lead has no program recorded). A lead whose tier moved to another program keeps its program and model: its session belongs to that program. |
 | `launch()` | 348 | See below. |
 | `events()` | 431 | The `SessionEvents` given to `backend.open()`; see the table below. |
 | `toolsForSession()` | 483 | `host.tools(this)`, recording the names in `teamTools`. |
@@ -154,15 +159,15 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 
 ```mermaid
 flowchart TD
-  A[launch] --> A0{"tier marked unusable<br/>in the settings?"}
+  A[launch] --> A0{"markedUnusable():<br/>tier marked unusable, on this agent's program?"}
   A0 -- yes --> A1["clear unanswered and backlog, release slot,<br/>processLost('This team's … level can't be used: …')"]
   A0 -- no --> B{backendFor}
-  B -- null --> B1["clear unanswered and backlog, release slot,<br/>processLost('No agent backend is available: …')"]
-  B -- backend --> C["tierSettings(settings): lead takes the tier's model"]
+  B -- null --> B1["clear unanswered and backlog, release slot,<br/>processLost(noBackend())"]
+  B -- backend --> C["tierSettings(settings): lead takes the tier's model<br/>while followsTierModel()"]
   C --> D["effort = autoEffort ? capEffort(effort, ceiling) : ceiling"]
   D --> E["sent = seed (new session only) + backlog; backlog emptied<br/>(a compaction run sends nothing yet and keeps the backlog)"]
   E --> F["reset: resumedFrom, launchedAutoEffort, limits, limited, lastLimit,<br/>stale, inTurn, background, closing"]
-  F --> G["backend.open(spec, events())<br/>spec: resume?, model, effort, cwd, env (scratchEnv), dirs [scratch]?, instructions = systemAppend(... tmpDir, caps),<br/>tools = toolsForSession(), canAskPerson = lead, permissionMode, lean"]
+  F --> G["backend.open(spec, events())<br/>spec: resume?, model, effort, cwd, env (scratchEnv), dirs [scratch]?, instructions = systemAppend(... tmpDir, caps),<br/>tools = toolsForSession() (ask_person for the lead), canAskPerson = lead, permissionMode, lean"]
   G -- throws --> G1["release slot, processLost(message)"]
   G -- session --> H["session.send(id, content) for each of sent;<br/>midTurnDelivery from caps; status running (not for a compaction run);<br/>exited = session.ended → sessionGone if still current"]
 ```
@@ -185,7 +190,7 @@ flowchart TD
 | `toolStarted(t)` | A `tool` item with id `tool-<id>`, kept in `openTools`; activity line from `describeTool()`. A team tool reported under its bare name (Codex) is shown as `mcp__masthead__<name>`, the form the page and `describeTool()` know. |
 | `toolFinished(t)` | The tool item done, result clipped to 12,000 characters. Images go to `host.storeImage`; the refs are put on the item, a failure is written into the result next to `[image]`. When no tool is open any more, the activity line is cleared. |
 | `turnEnded(r)` | `handleResult`. |
-| `rateLimit(n)` | Passed to the host and kept in `limits` by window. |
+| `rateLimit(n)` | Passed to the host with `backend` set to `backendId` (the program it came from; since 0.3.0, so a mixed team's two programs keep their own windows), and kept in `limits` by window. |
 | `background(ids)` | `backgroundChanged`. |
 | `usage(u)` | `onUsage`. |
 | `exited(r)` | `onExited`. |
@@ -195,7 +200,7 @@ flowchart TD
 
 ## Compaction: `compact()`
 
-`compact(): Promise<{ ok, error? }>` compacts the agent's memory for the team's compact step ([Compact team](Compact-Team.md)). It refuses (`ok: false`) while the agent is in a turn, has unanswered input or is starting; returns `ok: true` with nothing to do for an agent that never had a session; and returns the same promise to a second caller. An agent without a process fails at once when its tier is marked `unusable` or no backend can be found, and gives up with "No free place to run it came up within a minute; try again later." when no slot frees within 60 s (the slot request is cancelled). Otherwise its session is resumed quietly: `launch()` sends nothing and sets no status (so a finished agent stays done), holds a slot meanwhile, and `closeQuietly()` closes it and gives the slot back afterwards. Messages delivered during compaction wait in the backlog and are delivered afterwards. It is not a turn: no `turnEnded`, no turn counted, `lastText` and the report debt unchanged; the context size is read again afterwards. Tested on the fake backend and live on Claude Code (`test/compact.live.ts`, Haiku, 2026-11-27: passed).
+`compact(): Promise<{ ok, error? }>` compacts the agent's memory for the team's compact step ([Compact team](Compact-Team.md)). It refuses (`ok: false`) while the agent is in a turn, has unanswered input or is starting; returns `ok: true` with nothing to do for an agent that never had a session; and returns the same promise to a second caller. An agent without a process fails at once when its tier is marked `unusable` (`markedUnusable()`) or no backend can be found (with `noBackend()`'s text), and gives up with "No free place to run it came up within a minute; try again later." when no slot frees within 60 s (the slot request is cancelled). Otherwise its session is resumed quietly: `launch()` sends nothing and sets no status (so a finished agent stays done), holds a slot meanwhile, and `closeQuietly()` closes it and gives the slot back afterwards. Messages delivered during compaction wait in the backlog and are delivered afterwards. It is not a turn: no `turnEnded`, no turn counted, `lastText` and the report debt unchanged; the context size is read again afterwards. Tested on the fake backend and live on Claude Code (`test/compact.live.ts`, Haiku, 2026-11-27: passed).
 
 ## Every rule kept from 0.1.x and where it lives now
 
@@ -219,7 +224,7 @@ flowchart TD
 | **Context size at every turn end** (read while the process is still up). | `handleResult()` calls `refreshContext()` (line 636) for every agent, before `turnEnded`, when the run ends normally (not at a usage limit, not while more input is unanswered). | `contextUsage()` → `Query.getContextUsage()`. | `turnEnded()` calls it again for the lead (`conversation.ts` line 562). |
 | **Tiers read with `findTier`**, falling back to the 0.1.x `tiers` view. | `tierSettings()` (line 499). | — | — |
 | **System text with the backend's caps.** | `launch()`: `systemAppend({ …, caps })`. | Appended to the `claude_code` preset. | `server/core/prompts.ts`. |
-| **Backend choice.** No silent default: no backend → the agent fails with "No agent backend is available: the program this tier runs on was not found on this machine." `host.query` is only a test seam. | `backendFor()` (line 340), `launch()`. | — | `backend(agent)` (`conversation.ts` line 511) → the app's registry. |
+| **Backend choice.** No silent default: no backend → the agent fails with its program's reason (`noBackend()`, since 0.3.0), or "No agent backend is available: the program this tier runs on was not found on this machine." when the host gives none. `host.query` is only a test seam. | `backendFor()` (line 340), `launch()`. | — | `backend(agent)` (`conversation.ts` line 674) → the app's registry, with the agent's own program. |
 | **Neutral texts.** Notices and errors written by the runtime name no CLI ("the program this tier runs on", "The agent process ended unexpectedly."). | `launch()`, `onExited()`. | — | — |
 
 Not in the runtime any more (now in the Claude adapter): the `Channel` input stream, `DISALLOWED` tools, `STDERR_KEEP`, `toolResultText`, the SDK `Options`, the `[ede_diagnostic]` filter and the interrupted flag.

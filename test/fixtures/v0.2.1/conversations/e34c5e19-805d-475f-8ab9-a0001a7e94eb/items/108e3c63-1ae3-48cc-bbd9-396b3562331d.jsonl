@@ -1,0 +1,6 @@
+{"id":"3c727844-a4bb-42cd-8e9f-a18c8d779c45","ts":1795927587797,"kind":"user","text":"Call the tool spawn_agent with input {\"title\":\"codex helper\",\"task\":\"Reply with exactly the word fruit\"}"}
+{"id":"tool-tool-45bd37b9-e292-4ab2-8472-deaae4b86ad3","ts":1795927587819,"kind":"tool","name":"mcp__masthead__spawn_agent","input":{"title":"codex helper","task":"Reply with exactly the word fruit"},"done":false}
+{"id":"tool-tool-45bd37b9-e292-4ab2-8472-deaae4b86ad3","ts":1795927587819,"kind":"tool","name":"mcp__masthead__spawn_agent","done":true,"result":"Started gpt-6-luna agent \"bravo\" (codex helper) at low effort. Its report will arrive as a message when it finishes.","isError":false}
+{"id":"ec15e92e-add4-4f53-93af-64004a96ec25","ts":1795927587862,"kind":"inbound","via":"report","from":"bravo","text":"fruit","status":"done"}
+{"id":"1c6a60bf-2b09-44d7-884d-c35fd9270487","ts":1795927587922,"kind":"text","text":"Tool result: Started gpt-6-luna agent \"bravo\" (codex helper) at low effort. Its report will arrive as a message when it finishes.\n\nfruit"}
+{"id":"08d094d1-dceb-4e99-a0b0-5a32a24761c4","ts":1795927587986,"kind":"text","text":"Fake reply: <agent-report from=\"bravo\" tier=\"codex:1\" status=\"done\">"}

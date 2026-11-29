@@ -71,6 +71,8 @@ export function toolLine(name: string, input: unknown, live = false): ToolLine {
     case 'ToolSearch':
       return { verb: v('Looked up a tool', 'Looking up a tool'), target: oneLine(str(i.query)) };
     case 'AskUserQuestion':
+    case 'ask_person':
+    case 'mcp__masthead__ask_person':
       return { verb: v('Asked you a question', 'Asking you a question') };
     case 'mcp__masthead__spawn_agent':
       return { verb: v('Started a helper:', 'Starting a helper:'), target: str(i.title) ?? str(i.name) };

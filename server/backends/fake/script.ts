@@ -9,7 +9,9 @@
  * - "Count slowly …"                            -> a slow turn, so messages can arrive during it
  * Markers, for what the conformance prompts do not cover:
  * - [[think]]          a thinking block          - [[image]]        a tool result with an image
- * - [[question]]       a question to the person  - [[background]] / [[background 200ms]] a background
+ * - [[question]]       a question to the person (the program's own, blocking)
+ * - [[ask]] / [[ask-several]]  the lead asks with Masthead's ask_person: one question, or two (the
+ *   second multi-select)                          - [[background]] / [[background 200ms]] a background
  *   task, then a turn the backend starts by itself  - [[background-silent]] the task ends, no turn
  * - [[limit]] / [[limit 60s]]  the usage limit   - [[error text]]   an ordinary failed turn
  * - [[crash]]          the process dies
@@ -35,6 +37,12 @@ export type Step =
   | { kind: 'edit' }
   | { kind: 'compact' };
 
+/** The questions of [[ask]] (the first) and [[ask-several]] (both). */
+export const FAKE_ASK = [
+  { question: 'Which colour?', options: [{ label: 'Teal', description: 'Calm and cool' }, { label: 'Red' }, { label: 'Amber' }] },
+  { question: 'Which sizes?', options: [{ label: 'Small' }, { label: 'Medium' }, { label: 'Large' }], multiSelect: true },
+];
+
 function duration(v: string | undefined): number | undefined {
   if (!v) return undefined;
   // A unit is required ("200ms", "60s"): a bare number is ignored, so "[[limit 60]]" cannot mean 60 ms.
@@ -50,6 +58,8 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
     if (name === 'think') steps.push({ kind: 'think', text: arg?.trim() || 'Thinking about it.' });
     else if (name === 'image') steps.push({ kind: 'image' });
     else if (name === 'question') steps.push({ kind: 'question' });
+    else if (name === 'ask') steps.push({ kind: 'tool', name: 'ask_person', input: { questions: [FAKE_ASK[0]] } });
+    else if (name === 'ask-several') steps.push({ kind: 'tool', name: 'ask_person', input: { questions: FAKE_ASK } });
     else if (name === 'background') steps.push({ kind: 'background', ms: duration(arg), silent: false });
     else if (name === 'background-silent') steps.push({ kind: 'background', ms: duration(arg), silent: true });
     else if (name === 'limit') steps.push({ kind: 'limit', seconds: (duration(arg) ?? 60_000) / 1000 });
