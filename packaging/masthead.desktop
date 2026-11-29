@@ -3,7 +3,7 @@ Type=Application
 Name=Masthead
 Comment=Run local teams with Claude Code and Codex
 # scripts/install.sh replaces Exec with the full path of the installed command and drops this comment.
-Exec=masthead
+Exec=masthead open
 Icon=masthead
 Terminal=false
 Categories=Development;Utility;

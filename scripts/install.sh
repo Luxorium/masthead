@@ -167,7 +167,7 @@ WantedBy=default.target
 UNIT
 
 # The launcher entry runs the command by its full path; ~/.local/bin is often not on a desktop session's PATH.
-desktop_exec="Exec=$(desktop_quote "$bin/masthead")"
+desktop_exec="Exec=$(desktop_quote "$bin/masthead") open"
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     Exec=*) printf '%s\n' "$desktop_exec" ;;
@@ -183,9 +183,9 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
   systemctl --user restart masthead.service
   echo "Masthead is running as a user service and will start when you log in."
 else
-  echo "systemd user services are not available here; start it with: masthead"
+  echo "systemd user services are not available here; start it with: masthead serve"
 fi
 rm -rf "${lib:?}.old"
 
 case ":$PATH:" in *":$bin:"*) ;; *) echo "Note: $bin is not on your PATH. Add it to run \`masthead\`." ;; esac
-echo "Done. Open it with: masthead"
+echo "Done. Open it with: masthead open"

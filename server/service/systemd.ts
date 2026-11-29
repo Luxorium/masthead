@@ -99,7 +99,7 @@ export function systemdService(deps: Deps): ServiceManager {
     kind: 'systemd',
     async install(o) {
       if (deps.run('systemctl', sc('show-environment')).status !== 0) {
-        throw new ServiceError('systemd user services are not available here; start Masthead with: masthead');
+        throw new ServiceError('systemd user services are not available here; start Masthead with: masthead serve');
       }
       const file = unitPath(deps.home);
       const content = unitContent(o, deps.home);

@@ -45,7 +45,7 @@ flowchart TD
   G --> H["write .desktop entry (full path) and copy icon"]
   H --> I{"systemd user<br/>session available?"}
   I -- yes --> J["daemon-reload; enable; restart"]
-  I -- no --> K["print: start it with masthead"]
+  I -- no --> K["print: start it with masthead serve"]
   J --> L["remove masthead.old"]
   K --> L
 ```
@@ -84,12 +84,15 @@ Step by step:
    - All `Environment=` values go through `unit_quote`.
    - `ExecStopPost=` (`stop_post`) and `OOMPolicy=continue` (`oom_policy`), new in 0.2.1, written right after the `Environment=` lines. The text is the same, word for word, as `STOP_POST` and `OOM_POLICY` in `server/service/systemd.ts` (the script's comment says so, and `test/service.test.ts` checks it). After every stop the first writes systemd's result, exit code, exit status and the cgroup's out-of-memory kill count to `$XDG_RUNTIME_DIR/masthead-last-stop`, which the next start reads to say the computer ran out of memory; the second keeps the service running when the kernel's out-of-memory killer picks one process in it (an agent's browser) instead of stopping every agent ([server/service](Source-Service.md#systemdts)). A unit written by an older `install.sh` lacks both until the script is run again; `masthead doctor` warns about it.
    - `Restart=on-failure`, `RestartSec=2`, `TimeoutStopSec=10`, `After=network-online.target`, and `WantedBy=default.target`, so it starts at login.
-10. **Desktop entry and icon.** It reads `packaging/masthead.desktop` line by line: the `Exec=` line becomes `Exec=` plus `desktop_quote` of the full path of `~/.local/bin/masthead` (a desktop session's `PATH` often lacks `~/.local/bin`), every line starting with `#` is dropped, and the rest is copied. It copies `packaging/masthead.svg` to the icons folder.
-11. **Start.** If `systemctl` exists and `systemctl --user show-environment` works, it runs `daemon-reload`, `enable --quiet masthead.service` and `restart masthead.service`, and says it is running as a user service. Otherwise it prints "start it with: masthead".
+10. **Desktop entry and icon.** It reads `packaging/masthead.desktop` line by line: the `Exec=` line becomes `Exec=` plus `desktop_quote` of the full path of `~/.local/bin/masthead` (a desktop session's `PATH` often lacks `~/.local/bin`) and the `open` argument, every line starting with `#` is dropped, and the rest is copied. It copies `packaging/masthead.svg` to the icons folder.
+11. **Start.** If `systemctl` exists and `systemctl --user show-environment` works, it runs `daemon-reload`, `enable --quiet masthead.service` and `restart masthead.service`, and says it is running as a user service. Otherwise it prints "start it with: masthead serve".
 12. **Clean-up.** It deletes `masthead.old`. If a command in step 11 failed, `set -e` stops the script first, and `masthead.old` is left behind until the next run.
-13. It warns if `~/.local/bin` is not on `PATH`, and prints "Done. Open it with: masthead".
+13. It warns if `~/.local/bin` is not on `PATH`, and prints "Done. Open it with: masthead open".
 
-The service always serves port 7717. The launcher's `masthead`, `masthead stop` and `masthead status` use systemd only for the unit's port; any other port is a separate copy handled over HTTP (see [Command-line launcher](Command-Line-Launcher.md)). A clean `masthead stop` makes the server exit with code 0, so `Restart=on-failure` does not start it again.
+The service defaults to port 7717. The launcher can read the unit's port for `masthead open`,
+`masthead stop` and `masthead status`. It talks to separate copies on other ports over HTTP.
+A clean `masthead stop` makes the server exit with code 0, so `Restart=on-failure` leaves it stopped.
+See [Command-line launcher](Command-Line-Launcher.md).
 
 ## `path.sh`
 
@@ -99,7 +102,7 @@ The service always serves port 7717. The launcher's `masthead`, `masthead stop` 
 
 | File | Content | Status |
 |---|---|---|
-| `packaging/masthead.desktop` | `Type=Application`, `Name=Masthead`, `Comment=Run local teams with Claude Code and Codex`, `Exec=masthead` (replaced on install), `Icon=masthead`, `Terminal=false`, `Categories=Development;Utility;`, `StartupNotify=false`, and a `#` comment saying the installer replaces `Exec`. It puts Masthead in the Linux desktop's application launcher. | used by `install.sh` |
+| `packaging/masthead.desktop` | `Type=Application`, `Name=Masthead`, `Comment=Run local teams with Claude Code and Codex`, `Exec=masthead open` (replaced on install), `Icon=masthead`, `Terminal=false`, `Categories=Development;Utility;`, `StartupNotify=false`, and a `#` comment saying the installer replaces `Exec`. It puts Masthead in the Linux desktop's application launcher. | used by `install.sh` |
 | `packaging/masthead.svg` | A 32×32 icon: a dark rounded square with three light bars of falling length, like lines of text, over a thin blue line. `Icon=masthead` finds it by name in the hicolor theme. | used by `install.sh` |
 | `packaging/README.md` | Lists the outlines below and their status. Says nothing there is published yet, that every outline installs the GitHub release tarball, and that the package (`@luxorium/masthead`, `private: true`) is not on npm. | – |
 | `packaging/homebrew/masthead.rb` | A tap formula (`Luxorium/homebrew-tap`): `depends_on "node"`, installs the npm tarball with `npm install *std_npm_args --os=none --cpu=none`, links the `bin`. A `service do` block runs `masthead serve`, restarts only after a crash, logs to `var/log/masthead.log`. Its test checks `masthead --version`. URL and `sha256` are placeholders. | outline, not published |
