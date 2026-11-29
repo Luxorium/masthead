@@ -489,7 +489,7 @@ try {
       if (reports.length < 3) return false;
       if (!needTable) return true;
       const last = reports[reports.length - 1];
-      return [...document.querySelectorAll('.md.assistant table')].some((t) => last.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
+      return [...document.querySelectorAll('.item[data-item] .md.assistant table')].some((t) => last.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
     },
     !fake,
     { timeout: 180_000 },
@@ -503,7 +503,7 @@ try {
   check('a report is folded to one line', (await report.locator('.gist').count()) === 1 && (await report.locator('.inbound-body').count()) === 0);
   await report.locator('.gist').click();
   check('a folded report opens on click', (await report.locator('.inbound-body').count()) === 1);
-  if (!fake) check('the final answer has a table', (await page.locator('.md.assistant table').count()) >= 1);
+  if (!fake) check('the final answer has a table', (await page.locator('.item[data-item] .md.assistant table').count()) >= 1);
   // Usage: a quiet line in the sidebar once Claude Code has reported usage; it opens into each window.
   const usageLine = page.locator('.usage .summary');
   if (await usageLine.count()) {
@@ -515,7 +515,7 @@ try {
 
   // Reload: the conversation comes back from disk.
   await page.reload();
-  await page.waitForSelector(fake ? '.inbound.report' : '.md.assistant table');
+  await page.waitForSelector(fake ? '.inbound.report' : '.item[data-item] .md.assistant table');
   check('the conversation survives a reload', (await page.locator('.user .bubble').count()) === (fake ? 3 : 1));
   check('the sidebar lists it', (await page.locator('aside.left .row').count()) >= 1);
 

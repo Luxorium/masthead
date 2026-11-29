@@ -14,6 +14,10 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   if (!(await page.locator('aside.left').count())) await page.getByRole('button', { name: 'Show chats' }).first().click();
   const box = page.locator('.composer textarea');
   const sidebarRow = (title) => page.locator('aside.left nav .row', { hasText: title });
+  // A committed reply sits in a transcript item. Its streaming draft may still be visible until draft_end.
+  const zebraReply = (view) => view.locator('.item[data-item]', {
+    has: view.locator('.md.assistant', { hasText: 'Fake reply: Zebra' }),
+  });
 
   /** Starts a chat with a message and waits until the server made it. */
   async function newChat(text) {
@@ -25,7 +29,8 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   }
   // An answer with Markdown in it (and a thinking block that must not be exported).
   await newChat('Zebra notes with **bold** text\n[[think]]');
-  await page.locator('.md.assistant', { hasText: 'Fake reply: Zebra' }).waitFor({ timeout: 15_000 });
+  await zebraReply(page).waitFor({ timeout: 15_000 });
+  await page.locator('.md.assistant.streaming').waitFor({ state: 'hidden', timeout: 5000 });
   // A question for the person: this chat "needs you".
   await newChat('Quokka question\n[[question]]');
   await page.locator('.card[role="alertdialog"]', { hasText: 'Which colour?' }).waitFor({ timeout: 15_000 });
@@ -102,7 +107,7 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   // ---- 3. Copy a whole answer ----
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await sidebarRow('Zebra notes').locator('.open').click();
-  const answer = page.locator('.item', { has: page.locator('.md.assistant', { hasText: 'Fake reply: Zebra' }) }).last();
+  const answer = zebraReply(page).last();
   await answer.waitFor();
   await answer.hover();
   const copyBtn = answer.locator('button.copy-answer');
@@ -273,8 +278,8 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
     await p.screenshot({ path: `${shots}/11-phone-search-light.png` });
     await axeCheck(p, 'phone, chat search');
     await p.locator('aside.left nav .row .open', { hasText: 'Zebra notes' }).tap();
-    await p.locator('.md.assistant', { hasText: 'Fake reply: Zebra' }).waitFor();
-    const pcopy = p.locator('.item', { has: p.locator('.md.assistant', { hasText: 'Fake reply: Zebra' }) }).last().locator('button.copy-answer');
+    const pcopy = zebraReply(p).last().locator('button.copy-answer');
+    await pcopy.waitFor();
     check('phone: Copy shows without hover and is at least 44 px', (await pcopy.evaluate((el) => getComputedStyle(el.parentElement).opacity)) === '1' && (await tall(pcopy)));
     await pcopy.tap();
     await p.waitForFunction(() => document.querySelector('.copy-answer')?.textContent?.trim() === 'Copied', null, { timeout: 3000 }).catch(() => {});
