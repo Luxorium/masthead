@@ -26,7 +26,8 @@ A team has levels, each named after the model it uses. With the built-in Claude 
    under the one that started it, with its model and its job. Under each name a line says what it
    is doing: **Working**, **Waiting its turn**, **Waiting**, **Idle**, **Done**, **Failed** or
    **Stopped**. A working helper also shows what it is doing right now and for how long. When you
-   have more than one team, the panel names the team this chat uses.
+   have more than one team, the panel names the team this chat uses. In a chat whose agents run
+   on both Claude Code and Codex, each name also shows the program it runs on.
    While the main assistant waits for helpers, **Waiting for N helpers** names them; open it to see
    what each is doing.
 3. The small arrow beside a name hides or shows the helpers under it.
@@ -43,16 +44,18 @@ A team has levels, each named after the model it uses. With the built-in Claude 
 
 Turn on **Show team controls** in the settings to see these in the Team panel:
 
-- **Helpers at a time**: how many helpers of a level may work at once, across all your chats.
-  More than that wait (**Waiting its turn**). **Off** means that level starts none.
-- **Thinking time** (or **Thinking time up to**): **Short**, **Medium**, **Long** or **Longest**.
-  Longer thinking is more careful and uses more of your plan.
+- **How many can work at once**: how many helpers of a level may work at the same time, across all
+  your chats. More than that wait (**Waiting its turn**). **Off** means that level starts none.
+- **Thinking time** (or **Longest thinking time** when they decide for themselves): **Short**,
+  **Medium**, **Long** or **Longest**, as far as the level's model offers them. Longer thinking is
+  more careful and uses more of your plan.
+- On a team that uses both Claude Code and Codex, each level says which it **Runs on**.
 
 Other settings that shape the team:
 
 - **Let them decide how long to think** (shown when **Show team controls** is on): everyone starts with short thinking time; the main
   assistant raises its own, helpers ask the one above them.
-- **Keep light**, set per level when you edit a team (see
+- **Leave out connected services**, set per level when you edit a team (see
   [Teams and agent programs](teams-and-agent-programs.md)): agents on that level cannot use your
   connected services and tools, so they start faster and use less. The main assistant knows which
   levels cannot.
@@ -71,6 +74,10 @@ Closing the browser tab does not stop anything.
 
 ## Usage
 
-Under the chat list, **Usage** shows (**not reported yet** until an agent has run) how much of your Claude plan you have used (for example
-**This session (5 hours)** and **This week, all models**). Near the limit a banner says **You are
-close to your Claude usage limit.** At the limit, helpers pause and carry on when it resets.
+Under the chat list, **Usage** shows how much of your plan you have used: the limit closest to being
+reached, such as **80% used** (**not reported yet** until an agent has run). Click it to see every
+limit (for example **This session (5 hours)** and **This week, all models** for Claude; Codex limits
+are named by their length, such as **5 hours** or **This week**). When both Claude Code and Codex
+have reported, the line says whose limit it is, such as **Codex: 80% used**, and each program's
+limits are listed under its name. Near the limit a banner says **You are close to your Claude usage
+limit.** (or **your Codex usage limit**). At the limit, helpers pause and carry on when it resets.

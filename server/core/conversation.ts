@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Backend, PermissionAnswer, PermissionAsk, ToolDef } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope, ToolDef } from '../backends/types.js';
 import {
   CLAUDE_PROFILE,
   EFFORTS,
@@ -13,11 +13,14 @@ import {
   type BlobRef,
   type CompactKeep,
   type CompactState,
+  type CompactTrigger,
   type ConversationMeta,
   type Draft,
   type Effort,
   type ImageAttachment,
   type Item,
+  type OpenAsk,
+  type QuestionAnswer,
   type RateLimitNotice,
   type Settings,
   type Tier,
@@ -30,7 +33,9 @@ import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
+import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
 import { rememberTeam } from '../settings/settings.js';
+import { HELPER_RETRY_MS, Limiter, TIDY_CHECK_MS, TIDY_HELPERS, TIDY_PARALLEL, compactTokens, historyLines, memoryFull, programWindow, withRun } from './tidy.js';
 
 /** What a conversation needs from the app around it. */
 export interface ConversationHost {
@@ -44,12 +49,24 @@ export interface ConversationHost {
   rateLimit(notice: RateLimitNotice): void;
   askPermission(conv: Conversation, agent: Agent, ask: PermissionAsk): Promise<PermissionAnswer>;
   cancelPermissions(agentId: string): void;
-  /** The backend agents run on, when not the default Claude Code (the fake, in tests and CI). */
-  backend?(tier: string): Backend | undefined;
+  /**
+   * The backend `backendId` (an agent's own program, or its tier's) if it can be used now. Without
+   * `backendId` the host looks the tier's program up itself (test hosts ignore both).
+   */
+  backend?(tier: string, backendId?: string): Backend | undefined;
+  /** Why program `backendId` cannot be used now, as a sentence; undefined when it can (or nobody knows). */
+  backendProblem?(backendId: string): string | undefined;
+  /** A program's name for agents ("Codex"); the id when unknown. */
+  backendLabel?(backendId: string): string;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
   scratchDir?(convId: string): string | undefined;
+  /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
+  processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
+  agentProcessesEnded?(convId: string, agentId: string): void;
+  conversationStopped?(convId: string): void;
+  restartLine?(convId: string, agentId: string, cutOff: boolean): string | null;
   /** Tests replace the clock; the app uses the real one. */
   clock?: Clock;
   /** An agent's transcript from storage (for read_archive). */
@@ -62,23 +79,13 @@ export interface ConversationHost {
   restartReason?(): string | null | undefined;
   /** Saves the conversation at once (not after the usual short delay): once-only marks must survive a crash loop. */
   saveNow?(conv: Conversation): void;
+  /** The lead asked the person with ask_person (also called for a question restored at start): show its card. */
+  askOpened?(conv: Conversation, ask: OpenAsk): void;
+  /** That question closed without the card being answered (replaced, or the person wrote instead): remove its card. */
+  askClosed?(conv: Conversation, id: string): void;
 }
 
-/** Suggest compacting the team once, past this many finished helpers… */
-const COMPACT_SUGGEST_HELPERS = 10;
-/** …or past this share of the lead's memory. */
-const COMPACT_SUGGEST_MEMORY = 0.7;
-/** …or past this many tokens in it, whichever comes first (a 1M window reaches 70% only at 700k). */
-const COMPACT_SUGGEST_TOKENS = 200_000;
-/** Whether the lead's memory counts as full, and how to say so. */
-function memoryFull(u: { context: number; contextMax: number }): { full: boolean; words: string } {
-  const share = u.contextMax > 0 ? u.context / u.contextMax : 0;
-  if (share >= COMPACT_SUGGEST_MEMORY) return { full: true, words: `${Math.round(share * 100)}% full` };
-  if (u.context >= COMPACT_SUGGEST_TOKENS) return { full: true, words: `at ${Math.round(u.context / 1000)}k tokens` };
-  return { full: false, words: '' };
-}
-/** How many helpers compact their memory at once. */
-const COMPACT_PARALLEL = 3;
+// When tidying runs (thresholds, triggers, what each may do): server/core/tidy.ts.
 /** What the person is told when tidying ends (no "memory freed" figure: the backend reports it only after the next turn). */
 export function compactSummary(c: CompactState, stayed: number): string {
   const n = c.archive.length;
@@ -189,6 +196,29 @@ const MAX_AGENTS = 200;
 const MAX_AGENT_MESSAGES = 1000;
 const TASK_PREVIEW = 400;
 
+/**
+ * The program for an agent saved before 0.3.0 stored one: its tier's in the settings (what 0.2.x looked
+ * up at each launch), else in the conversation's copy of its team (a deleted team's chat stays on its
+ * program, where 0.2.x fell back to Claude Code), else Claude Code.
+ */
+export function programOfTier(s: Settings, team: readonly TierSpec[] | undefined, tier: string): string {
+  return findTier(s, tier)?.backend ?? team?.find((t) => t.id === tier)?.backend ?? 'claude-code';
+}
+
+/**
+ * A stored program that cannot be right after a return from 0.2.x, which keeps `backend` (it copies
+ * `info` whole) but runs a lead on its tier's program with its tier's model. A lead whose model is its
+ * tier's while its program is not the tier's ran there under 0.2.x (in 0.3.0 a lead whose tier moved keeps
+ * its old program's model), so it moves to the tier's program. The tier is the settings', else the one in
+ * the conversation's copy of its team (0.2.x kept that copy in step until the team was deleted). Its saved
+ * session is kept: one 0.2.x made there resumes; one from the old program is not found, and the agent
+ * starts fresh once. Helpers keep their model in 0.2.x too, so their stored program still matches it.
+ */
+export function storedProgram(s: Settings, team: readonly TierSpec[] | undefined, info: AgentInfo): string | undefined {
+  const t = info.parentId === null ? (findTier(s, info.tier) ?? team?.find((x) => x.id === info.tier)) : undefined;
+  return t && t.backend !== info.backend && t.model === info.model ? t.backend : info.backend;
+}
+
 function slug(name: string): string {
   const s = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   return s || 'agent';
@@ -274,6 +304,9 @@ export class Conversation implements AgentHost, TeamActions {
     const conv = new Conversation(stored.meta, host);
     for (const a of stored.agents) {
       const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
+      // Before 0.3.0 an agent's program was not stored: it ran on what its tier named at each launch.
+      if (typeof info.backend !== 'string' || !info.backend) info.backend = programOfTier(host.settings(), stored.meta.team, info.tier);
+      else info.backend = storedProgram(host.settings(), stored.meta.team, info);
       // A lead saved mid-turn: the server died under it (a clean stop records it in meta.leadCut instead).
       if (info.parentId === null && (info.status === 'running' || info.status === 'queued')) conv.meta.leadCut = true;
       if (info.status === 'queued' || info.status === 'running' || info.status === 'waiting') {
@@ -282,7 +315,11 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null), meter: storedMeter(a.meter) }));
+      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null), meter: storedMeter(a.meter) });
+      // What the restart did to the programs it had left running, told with its next message: a helper the
+      // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
+      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId !== null && info.error === CLOSED_WHILE_WORKING) ?? null;
+      conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
     for (const id of stopped) {
@@ -291,6 +328,7 @@ export class Conversation implements AgentHost, TeamActions {
     }
     const sent = stored.agentMessages;
     if (typeof sent === 'number' && Number.isFinite(sent)) conv.agentMessages = Math.min(MAX_AGENT_MESSAGES, Math.max(0, Math.trunc(sent)));
+    conv.restoreAsk(stored);
     const lost = conv.adoptTeam();
     // Deferred: the app only keeps items of a conversation it has registered, which happens after this returns.
     queueMicrotask(() => {
@@ -349,6 +387,8 @@ export class Conversation implements AgentHost, TeamActions {
       const pictures = Array.isArray(unanswered.images) && unanswered.images.length ? ' It had pictures, which are not sent again; ask the person for them if you need them.' : '';
       parts.push(`[Masthead was restarted before you answered the person's message below, so it is sent again. You may have started on it already: check before repeating work.${pictures}]\n\n${unanswered.text}`);
     }
+    // The restart turn also says what became of the programs the lead had left running.
+    this.lead.restartLine ??= this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null;
     this.deliverTo(this.lead, parts.join('\n\n'), 'masthead');
     this.touch();
     // The marks are on disk before anything else can happen: a crash loop must not send it all again.
@@ -440,6 +480,7 @@ export class Conversation implements AgentHost, TeamActions {
       agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}), ...(a.meterStored ? { meter: a.meterStored } : {}) })),
       stoppedByPerson: [...this.states].filter(([id, st]) => st.stoppedByPerson && this.agents.has(id)).map(([id]) => id),
       agentMessages: this.agentMessages,
+      ...this.storedAsk(),
     };
   }
 
@@ -462,6 +503,7 @@ export class Conversation implements AgentHost, TeamActions {
       ...p,
       convId: this.meta.id,
       model: this.spec(p.tier).model,
+      backend: this.spec(p.tier).backend,
       createdAt: Date.now(),
       usage: { context: 0, contextMax: 1_000_000, output: 0, costUsd: 0, turns: 0 },
     };
@@ -532,10 +574,11 @@ export class Conversation implements AgentHost, TeamActions {
   // ---- the person ----
 
   /** A message typed by the person, to the lead or straight to another agent. */
-  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[]): void {
+  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[], answers?: QuestionAnswer[]): void {
     const target = (agentId && this.agents.get(agentId)) || this.lead;
     if (this.meta.title === 'New conversation' && target === this.lead && text.trim()) this.meta.title = titleFrom(text);
-    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}) });
+    if (target === this.lead) this.personWroteToLead();
+    target.addItem({ kind: 'user', text, ...(refs?.length ? { images: refs } : images?.length ? { images: images.length } : {}), ...(answers?.length ? { answers } : {}) });
     if (this.archivedAgent(target)) {
       target.addItem({ kind: 'notice', level: 'error', text: `"${target.name}" is archived. Restore it from the archived helpers to message it.` });
       return;
@@ -570,6 +613,7 @@ export class Conversation implements AgentHost, TeamActions {
       this.held.delete(target.id);
       for (const m of held) target.deliver(m);
     }
+    if (!this.isLead(target) && !target.live) this.helperMemoryCheck(target, 'wake');
     this.apply(target, { type: 'Input', from: 'person' });
     target.deliver(Agent.imageContent(content, images));
     this.touch();
@@ -589,6 +633,8 @@ export class Conversation implements AgentHost, TeamActions {
       void agent.interrupt();
       // The lead keeps its session; its pause ends, and if it was only waiting on those agents it goes idle.
       this.apply(agent, { type: 'Stop', by: 'person', why });
+      // Programs agents left running on their own (and any kept from before a restart) go too.
+      this.host.conversationStopped?.(this.meta.id);
       return;
     }
     for (const c of this.children(agent)) this.stopTree(c, why, 'person');
@@ -622,6 +668,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Ends every process when the app shuts down. */
   shutdown(): void {
+    this.closed = true;
     sleepWatchers.delete(this.sleepWatcher);
     this.stopTimer?.();
     this.stopTimer = null;
@@ -650,12 +697,30 @@ export class Conversation implements AgentHost, TeamActions {
   settings(): Settings {
     return this.host.settings();
   }
+  /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
+  backendId(agent: Agent): string {
+    return agent.info.backend || this.spec(agent.tier).backend;
+  }
   backend(agent: Agent): Backend | undefined {
-    return this.host.backend?.(agent.tier);
+    return this.host.backend?.(agent.tier, this.backendId(agent));
+  }
+  /** Why the agent's program cannot be used now, for the person (with what to do) and for agents; undefined when it can. */
+  backendProblem(agent: Agent): { person: string; agents: string } | undefined {
+    const id = this.backendId(agent);
+    const person = this.host.backendProblem?.(id);
+    return person ? { person, agents: this.programMissing(id) ?? person } : undefined;
+  }
+  /** Said to agents, so without the person's install or sign-in steps; undefined when the program can be used. */
+  private programMissing(backendId: string): string | undefined {
+    return this.host.backendProblem?.(backendId) ? `${this.host.backendLabel?.(backendId) ?? backendId} is not available on this computer.` : undefined;
   }
   /** What the agent's backend supports, for the tools (effort levels); all four when no backend is known. */
   caps(agent: Agent): { efforts: Effort[] } {
     return this.backend(agent)?.caps ?? { efforts: [...EFFORTS] };
+  }
+  /** What the program of `tier` supports (a new agent of it runs there); all four when not known. */
+  tierCaps(tier: Tier): { efforts: Effort[] } {
+    return this.host.backend?.(tier, this.spec(tier).backend)?.caps ?? { efforts: [...EFFORTS] };
   }
   /** Agents of this tier run without the person's connected services (for spawn_agent's description). */
   lean(tier: Tier): boolean {
@@ -669,6 +734,16 @@ export class Conversation implements AgentHost, TeamActions {
   }
   scratchDir(_agent: Agent): string | undefined {
     return this.host.scratchDir?.(this.meta.id);
+  }
+  processScope(agent: Agent): ProcessScope | undefined {
+    return this.host.processScope?.(this.meta.id, agent.id, agent.name);
+  }
+  processesEnded(agent: Agent): void {
+    this.host.agentProcessesEnded?.(this.meta.id, agent.id);
+  }
+  /** The lead's program works with a window whose 70 % is the compactTokens setting, while tidying is automatic (tidy.ts). */
+  memoryWindow(agent: Agent): number | undefined {
+    return this.isLead(agent) && this.autoCompactOn() ? programWindow(compactTokens(this.host.settings())) : undefined;
   }
   parentName(agent: Agent): string | null {
     return this.parent(agent)?.name ?? null;
@@ -714,7 +789,13 @@ export class Conversation implements AgentHost, TeamActions {
     this.tellReportWaits(agent, st);
     // Its turn is over: agents waiting for its answer are reminded, or told there is none.
     if (st.phase !== 'ended' && !fx.some((f) => f.type === 'end')) this.checkWaitsOn(agent, outcome.interrupted);
-    if (this.isLead(agent) && !outcome.interrupted && !outcome.error) this.leadTurnEndedForCompact();
+    if (this.isLead(agent)) {
+      if (!outcome.interrupted && !outcome.error) this.leadTurnEndedForCompact();
+      else if (this.meta.compact?.phase === 'compacting') void this.runCompact(); // between turns all the same
+    } else if (st.phase === 'waiting') {
+      // Once the backend has closed the turn (checked again then: a message may have come meanwhile).
+      setImmediate(() => !this.closed && this.helperMemoryCheck(agent, 'waiting'));
+    }
   }
 
   /** Helpers whose parent was told their report waits on a background command, this run. */
@@ -734,11 +815,18 @@ export class Conversation implements AgentHost, TeamActions {
     parent.addItem({ kind: 'notice', level: 'info', text: `"${agent.name}" has finished its turn but is waiting on a background command; its report comes when that ends (at most ${BACKGROUND_WAIT_MS / 60_000} minutes).` });
   }
 
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
+  /** A helper's backend said something the person should see in the main chat too: named, in the lead's transcript. */
+  helperNotice(agent: Agent, text: string): void {
+    this.lead.addItem({ kind: 'notice', level: 'info', text: `${agent.name}${agent.info.title ? ` (${agent.info.title})` : ''}: ${text}` });
+  }
+
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean, brief?: string): void {
+    // A helper out of memory: the person sees it in the main chat too, not only in the helper's row.
+    if (outOfMemory && !this.isLead(agent)) this.lead.addItem({ kind: 'notice', level: 'error', text: `${agent.name}: ${message}` });
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
-    this.apply(agent, { type: 'ProcessLost', error: message, usageLimit });
+    this.apply(agent, { type: 'ProcessLost', error: message, usageLimit, ...(brief ? { brief } : {}) });
   }
 
   /** Background commands ended and no new turn followed: move the agent on if nothing else holds it. */
@@ -835,6 +923,7 @@ export class Conversation implements AgentHost, TeamActions {
         agent.end(f.kind, f.error);
         // Nobody can wait for its answer any more.
         this.releaseWaitsOn(agent);
+        if (!this.isLead(agent)) this.tidySoon('finished');
         return;
       case 'setEffortLow':
         agent.setEffort('low');
@@ -885,6 +974,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Delivers a message from an agent or from Masthead; held while the recipient is paused at a usage limit. */
   private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead'): void {
+    if (agent === this.lead) content = this.withAskNote(content);
     this.apply(agent, { type: 'Input', from });
     if (this.st(agent).holds.pause) {
       const list = this.held.get(agent.id) ?? [];
@@ -903,6 +993,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (!canReceive) return;
     parent.addItem({ kind: 'inbound', via: 'report', from: child.name, text: text.trim() || '(no report text)', status: child.status });
     this.deliverTo(parent, reportEnvelope(child.name, child.tier, status, text), 'agent');
+    if (this.isLead(parent)) this.tidySoon('report');
   }
 
   private hasBackgroundWork(agent: Agent): boolean {
@@ -923,10 +1014,13 @@ export class Conversation implements AgentHost, TeamActions {
 
   private needsTimer(): boolean {
     const runLimit = this.host.settings().maxRunMinutes > 0;
+    // While anything works, the tidying thresholds are checked every TIDY_CHECK_MS (tidy.ts).
+    const tidy = this.autoCompactOn();
     for (const a of this.agents.values()) {
       const st = this.states.get(a.id);
       if (st?.holds.pause || st?.holds.backgroundSince !== undefined) return true;
       if (runLimit && a.live && !this.isLead(a)) return true;
+      if (tidy && (a.live || (this.isLead(a) && a.busy))) return true;
     }
     return false;
   }
@@ -942,6 +1036,10 @@ export class Conversation implements AgentHost, TeamActions {
       if (!this.states.has(a.id)) continue;
       // Already in a turn (the person woke it): the pause just ends; a note would cost an extra turn.
       this.apply(a, { type: 'Tick', maxRunMs, backgroundCapMs: BACKGROUND_WAIT_MS }, { inTurn: a.status === 'running' && a.busy });
+    }
+    if (this.now() - this.lastTidyTick >= TIDY_CHECK_MS) {
+      this.lastTidyTick = this.now();
+      this.tidyCheck('timer');
     }
     if (!this.needsTimer()) {
       this.stopTimer?.();
@@ -1014,11 +1112,11 @@ export class Conversation implements AgentHost, TeamActions {
   private compactHint(): string | undefined {
     if (this.autoCompactOn() || this.meta.compactSuggested || this.compactRunning()) return undefined;
     const finished = this.archivable().length;
-    const memory = memoryFull(this.lead.info.usage);
-    if (finished < COMPACT_SUGGEST_HELPERS && !memory.full) return undefined;
+    const memory = this.memory(this.lead);
+    if (finished < TIDY_HELPERS && !memory.full) return undefined;
     this.meta.compactSuggested = true;
     this.host.metaChanged(this);
-    const why = finished >= COMPACT_SUGGEST_HELPERS ? `the team has ${finished} finished helpers` : `your memory is ${memory.words}`;
+    const why = finished >= TIDY_HELPERS ? `the team has ${finished} finished helpers` : `your memory is ${memory.words}`;
     return `Masthead: ${why}. You may suggest once, in your reply, that the person type /compact to tidy the team.`;
   }
 
@@ -1031,6 +1129,8 @@ export class Conversation implements AgentHost, TeamActions {
   setAutoCompact(on: boolean): void {
     this.meta.autoCompact = on ? undefined : false;
     this.host.metaChanged(this);
+    // The lead's program window follows (it is relaunched between turns to take it).
+    (this.lead as { applySettings?: (s: Settings) => void }).applySettings?.(this.host.settings());
   }
 
   /** Helpers finished so far, archived ones included (the cool-down counts these). */
@@ -1051,6 +1151,7 @@ export class Conversation implements AgentHost, TeamActions {
     }
     if (c?.phase === 'asked' && c.askedAnswered) {
       this.setCompact({ ...c, phase: 'cancelled' });
+      this.recordRun(c, 'cancelled');
       this.lead.addItem({ kind: 'notice', level: 'info', text: 'The lead did not choose who to keep, so the team was not tidied.' });
       return;
     }
@@ -1058,22 +1159,60 @@ export class Conversation implements AgentHost, TeamActions {
       this.setCompact({ ...c, askedAnswered: true }); // its next turn end is the one that reads the request
       return;
     }
-    if (!this.autoCompactOn() || this.compactRunning() || this.st(this.lead).holds.approvals > 0) return;
+    this.tidyCheck('turn-end');
+  }
+
+  /**
+   * Whether to start tidying now, from any trigger (tidy.ts): past a threshold and outside the cool-down,
+   * with automatic tidying on, no tidy running, and nothing of the person's open for the lead. The
+   * helper count may start it mid-turn; a full memory only while the lead is between turns.
+   */
+  private tidyCheck(trigger: CompactTrigger): void {
+    const lead = this.lead;
+    // Not while the person has an approval, a question card (ask_person) or a pause open for the lead.
+    if (!lead || !this.autoCompactOn() || this.compactRunning() || this.st(lead).holds.approvals > 0 || this.openAsk || this.st(lead).holds.pause) return;
     const finishedNow = this.finishedTotal();
     const archivable = this.archivable().length;
-    const memory = memoryFull(this.lead.info.usage);
+    const memory = this.memory(lead);
     const mark = this.meta.compactMark ?? { finished: 0, memoryArmed: true };
-    // Memory re-arms once it has dropped below the mark again (after a compaction).
+    // Memory re-arms once it has dropped below the mark again (after a compaction); that check starts nothing.
     if (!mark.memoryArmed && !memory.full) {
       this.meta.compactMark = { ...mark, memoryArmed: true };
       this.host.metaChanged(this);
       return;
     }
-    const helpers = archivable >= COMPACT_SUGGEST_HELPERS && finishedNow >= mark.finished + COMPACT_SUGGEST_HELPERS;
-    const full = mark.memoryArmed && memory.full;
+    const helpers = archivable >= TIDY_HELPERS && finishedNow >= mark.finished + TIDY_HELPERS;
+    // During a turn the lead's own program compacts it (Agent memoryWindow); Masthead's /compact waits.
+    const full = mark.memoryArmed && memory.full && !this.inTurn(lead);
     if (!helpers && !full) return;
     this.meta.compactMark = { finished: finishedNow, memoryArmed: !full && mark.memoryArmed };
-    this.startCompact('', { auto: true, reason: helpers ? `the team has ${archivable} finished helpers` : `the lead's memory is ${memory.words}` });
+    this.startCompact('', { auto: true, trigger, reason: helpers ? `the team has ${archivable} finished helpers` : `the lead's memory is ${memory.words}` });
+  }
+
+  /** Checks the thresholds once, soon: several events in a row (a report and a helper ending) make one check. */
+  private tidySoon(trigger: CompactTrigger): void {
+    if (this.tidyQueued || !this.autoCompactOn()) return;
+    this.tidyQueued = trigger;
+    setImmediate(() => {
+      const t = this.tidyQueued;
+      this.tidyQueued = null;
+      if (t && !this.closed) this.tidyCheck(t);
+    });
+  }
+  private tidyQueued: CompactTrigger | null = null;
+  /** Set by shutdown(): no check runs afterwards. */
+  private closed = false;
+  /** When the slow timer last checked the thresholds (wall clock). */
+  private lastTidyTick = 0;
+
+  /** An agent is in a turn (or about to start one): its memory cannot be compacted by Masthead now. */
+  private inTurn(a: Agent): boolean {
+    return a.status === 'running' || a.status === 'queued' || a.busy;
+  }
+
+  /** Whether an agent's memory counts as full (tidy.ts memoryFull with the compactTokens setting). */
+  private memory(a: Agent): { full: boolean; words: string } {
+    return memoryFull(a.info.usage, compactTokens(this.host.settings()));
   }
 
   /**
@@ -1081,7 +1220,7 @@ export class Conversation implements AgentHost, TeamActions {
    * started it (`auto`). The lead is asked to call compact_team; with nothing to archive, everyone just
    * compacts its memory.
    */
-  startCompact(words: string, opts: { auto?: boolean; reason?: string } = {}): void {
+  startCompact(words: string, opts: { auto?: boolean; reason?: string; trigger?: CompactTrigger } = {}): void {
     const lead = this.lead;
     if (!opts.auto) lead.addItem({ kind: 'user', text: `/compact${words ? ` ${words}` : ''}` });
     if (this.compactRunning()) {
@@ -1094,6 +1233,7 @@ export class Conversation implements AgentHost, TeamActions {
       phase: 'asked',
       auto: this.autoCompactOn(),
       ...(opts.reason ? { reason: opts.reason } : {}),
+      trigger: opts.trigger ?? (opts.auto ? 'turn-end' : 'person'),
       keep: [],
       archive: [],
       note: words,
@@ -1167,6 +1307,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (!c || c.id !== id || c.phase !== 'proposed') return;
     if (!accept) {
       this.setCompact({ ...c, phase: 'cancelled' });
+      this.recordRun(c, 'cancelled');
       this.lead.addItem({ kind: 'notice', level: 'info', text: 'The person declined the team compaction.' });
       return;
     }
@@ -1190,6 +1331,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (this.archivedAgent(a) && a.info.archived === undefined) {
         a.info.archived = now;
         this.host.agentChanged(this, a);
+        this.host.agentProcessesEnded?.(this.meta.id, a.id);
       }
     }
     this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });
@@ -1228,7 +1370,7 @@ export class Conversation implements AgentHost, TeamActions {
           finish(name, await this.compactOne(name));
         }
       };
-      await Promise.all(Array.from({ length: COMPACT_PARALLEL }, worker));
+      await Promise.all(Array.from({ length: TIDY_PARALLEL }, worker));
       const c = active();
       if (!c) return;
       if (c.pending.includes(leadName)) {
@@ -1241,6 +1383,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (!end) return;
       this.setCompact({ ...end, phase: 'done' });
       this.lead.addItem({ kind: 'notice', level: 'info', text: compactSummary(end, this.compactOrder().length) });
+      this.recordRun(end, 'done');
     } finally {
       this.compacting = false;
     }
@@ -1251,9 +1394,74 @@ export class Conversation implements AgentHost, TeamActions {
     const a = this.find(name);
     if (!a || this.archivedAgent(a)) return undefined;
     if (a.status === 'running' || a.status === 'queued' || (a.busy && !this.isLead(a))) return { name, why: 'still working' };
-    const compact = (a as { compact?: () => Promise<{ ok: boolean; error?: string }> }).compact;
-    const r = compact ? await compact.call(a).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) })) : { ok: false, error: 'this agent program cannot compact its memory' };
+    const r = await this.compactAgent(a);
     return r.ok ? undefined : { name, why: r.error ?? 'compaction failed' };
+  }
+
+  /** Compactions running or waiting in this conversation: TIDY_PARALLEL at once, team tidies and helpers' own together. */
+  private readonly compactions = new Limiter(TIDY_PARALLEL);
+
+  /** Runs one agent's compaction in turn with the others; a helper hears afterwards who it is and what it owes. */
+  private compactAgent(a: Agent): Promise<{ ok: boolean; error?: string }> {
+    const compact = (a as { compact?: (o?: { note?: string }) => Promise<{ ok: boolean; error?: string }> }).compact;
+    if (!compact) return Promise.resolve({ ok: false, error: 'this agent program cannot compact its memory' });
+    const note = this.isLead(a) ? undefined : this.compactNote(a);
+    return this.compactions.run(() => compact.call(a, note ? { note } : undefined)).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) }));
+  }
+
+  /** Put before a compacted helper's next message, once: the summary may have dropped who it works for. */
+  private compactNote(a: Agent): string {
+    const parent = this.parent(a);
+    const task = a.info.task.replace(/\s+/g, ' ').trim();
+    const waits = this.liveChildren(a).map((c) => c.name);
+    const said = task.length > 300 ? `${task.slice(0, 299)}…` : task || '(see above)';
+    return `[Masthead compacted your memory. You are ${a.name}${parent ? `, started by ${parent.name}` : ''}. Your task: ${said}${/[.!?…]$/.test(said) ? '' : '.'}${a.owesReport && parent ? ` Your final message is your report to ${parent.name}.` : ''}${waits.length ? ` Still working for you: ${waits.join(', ')}.` : ''}]`;
+  }
+
+  /** Adds a finished or cancelled tidy to the history kept with the chat, and tells the page. */
+  private recordRun(c: CompactState, outcome: 'done' | 'cancelled'): void {
+    const failed = new Set(c.failed.map((f) => f.name));
+    const compacted = outcome === 'done' ? this.compactOrder().filter((n) => !failed.has(n)) : [];
+    const archived = c.phase === 'asked' || c.phase === 'proposed' ? [] : c.archive;
+    this.addRun({ at: c.startedAt, ms: Math.max(0, this.now() - c.startedAt), trigger: c.trigger ?? (c.auto ? 'turn-end' : 'person'), ...(c.reason ? { reason: c.reason } : {}), outcome, archived, compacted, failed: c.failed });
+  }
+
+  private addRun(run: Parameters<typeof withRun>[1]): void {
+    this.meta.compactHistory = withRun(this.meta.compactHistory, run);
+    this.host.metaChanged(this);
+    this.host.compactChanged?.(this);
+  }
+
+  // ---- a helper's own memory (tidy.ts) ----
+
+  /** Helpers whose own compaction failed lately, and when: not tried again for HELPER_RETRY_MS. */
+  private helperFailed = new Map<string, number>();
+
+  /**
+   * A helper whose memory is full compacts at a safe point: `waiting` when its turn ended and it waits
+   * with its process up; `wake` just before the next piece of work is delivered to a finished one (the
+   * message waits in its backlog until the compaction ends). Only with a free place among
+   * TIDY_PARALLEL: a helper never queues for this.
+   */
+  private helperMemoryCheck(a: Agent, at: 'waiting' | 'wake'): void {
+    if (this.isLead(a) || !this.autoCompactOn() || this.archivedAgent(a) || !a.sessionId) return;
+    const compacting = (a as { compacting?: boolean }).compacting;
+    if (compacting || this.hasBackgroundWork(a) || this.compactions.running >= TIDY_PARALLEL) return;
+    if (at === 'waiting' && (this.st(a).phase !== 'waiting' || a.busy || !a.hasProcess)) return;
+    if (at === 'wake' && (a.busy || a.hasProcess)) return;
+    if (this.now() - (this.helperFailed.get(a.id) ?? -Infinity) < HELPER_RETRY_MS) return;
+    // A tidy compacts this one anyway (it is in its list): no second compaction.
+    if (this.meta.compact?.phase === 'compacting' && this.meta.compact.pending.includes(a.name)) return;
+    const memory = this.memory(a);
+    if (!memory.full) return;
+    const started = this.now();
+    const reason = `${a.name}'s memory is ${memory.words}`;
+    void this.compactAgent(a).then((r) => {
+      if (r.ok) this.helperFailed.delete(a.id);
+      else this.helperFailed.set(a.id, this.now());
+      if (this.closed) return;
+      this.addRun({ at: started, ms: Math.max(0, this.now() - started), trigger: 'helper-memory', reason, outcome: 'done', archived: [], compacted: r.ok ? [a.name] : [], failed: r.ok ? [] : [{ name: a.name, why: r.error ?? 'compaction failed' }] });
+    });
   }
 
   /** The person cancels the compaction (until its compacting step ends). Archived helpers stay archived. */
@@ -1261,6 +1469,7 @@ export class Conversation implements AgentHost, TeamActions {
     const c = this.meta.compact;
     if (!c || !this.compactRunning()) return;
     this.setCompact({ ...c, phase: 'cancelled' });
+    this.recordRun(c, 'cancelled');
     this.lead.addItem({ kind: 'notice', level: 'info', text: 'Team compaction cancelled.' });
   }
 
@@ -1281,6 +1490,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (c.phase === 'asked') {
       // The lead's request was cut off with its process; the person can type /compact again.
       this.setCompact({ ...c, phase: 'cancelled' });
+      this.recordRun(c, 'cancelled');
       this.lead.addItem({ kind: 'notice', level: 'info', text: 'Masthead restarted before the lead proposed a compaction. Type /compact again to start over.' });
     } else if (c.phase === 'archiving') this.archiveAndCompact();
     else if (c.phase === 'compacting') void this.runCompact();
@@ -1293,7 +1503,9 @@ export class Conversation implements AgentHost, TeamActions {
   readArchive(_viewer: Agent, name?: string, page = 1, search?: string): string {
     const archived = [...this.agents.values()].filter((a) => this.archivedAgent(a));
     if (!name) {
-      if (!archived.length) return 'No archived helpers.';
+      const runs = historyLines(this.meta.compactHistory?.slice(-5), (ms) => new Date(ms).toISOString().slice(0, 16).replace('T', ' '));
+      const tidies = runs.length ? `\n\nLast tidying runs (UTC):\n${runs.join('\n')}` : '';
+      if (!archived.length) return `No archived helpers.${tidies}`;
       return archived
         .map((a) => {
           const job = a.info.title || a.info.task.replace(/\s+/g, ' ').slice(0, 120);
@@ -1301,7 +1513,7 @@ export class Conversation implements AgentHost, TeamActions {
           const report = this.lastWords(a);
           return `- ${a.name}: ${this.label(a.tier)}${job ? `, ${job}` : ''}, archived ${when}${report ? `\n  Report: ${report}` : ''}`;
         })
-        .join('\n');
+        .join('\n') + tidies;
     }
     // Any finished helper's chat, archived or not; never the lead's, nor a helper still working.
     const a = this.find(name);
@@ -1348,6 +1560,76 @@ export class Conversation implements AgentHost, TeamActions {
 
   // ---- TeamActions: what the agents' tools do ----
 
+  // ---- the lead's questions to the person (ask_person; server/core/ask.ts) ----
+
+  /** The open ask_person question, if any: one per conversation, saved with it. */
+  private openAsk: OpenAsk | null = null;
+  /** The person closed the lead's question without answering; the next delivery to the lead says so once. */
+  private askDismissed = false;
+
+  /** The open question, for the app to show its card (also after a restart). */
+  openQuestion(): OpenAsk | null {
+    return this.openAsk;
+  }
+
+  /** ask_person: opens the question (replacing an open one) and returns at once. */
+  ask(agent: Agent, raw: unknown): string {
+    if (!this.isLead(agent)) return 'Error: only the lead can ask the person.';
+    const questions = readQuestions(raw);
+    if (typeof questions === 'string') return questions;
+    if (this.openAsk) this.host.askClosed?.(this, this.openAsk.id);
+    this.openAsk = { id: randomUUID(), agentId: agent.id, questions, ts: this.now() };
+    this.askDismissed = false;
+    this.host.askOpened?.(this, this.openAsk);
+    this.host.metaChanged(this);
+    return ASK_SHOWN;
+  }
+
+  /** The person answered the card (answers keyed by question text): it goes to the lead as their message. */
+  answerAsk(id: string, given: Record<string, unknown>): void {
+    const ask = this.openAsk;
+    if (!ask || ask.id !== id) return;
+    this.openAsk = null;
+    const { text, answers } = answerMessage(ask.questions, given);
+    this.userSend(text, undefined, undefined, undefined, answers);
+  }
+
+  /** The person closed the card without answering: no turn starts; the lead hears of it with its next message. */
+  dismissAsk(id: string): void {
+    if (!this.openAsk || this.openAsk.id !== id) return;
+    this.openAsk = null;
+    this.askDismissed = true;
+    this.lead.addItem({ kind: 'notice', level: 'info', text: ASK_CLOSED_NOTICE });
+    this.host.metaChanged(this);
+  }
+
+  /** Anything the person sends the lead answers its question in their own words: the card goes. */
+  private personWroteToLead(): void {
+    if (this.openAsk) {
+      this.host.askClosed?.(this, this.openAsk.id);
+      this.openAsk = null;
+    }
+    this.askDismissed = false;
+  }
+
+  /** What an agent or Masthead sends the lead, with a line on its question when there is one to give. */
+  private withAskNote(content: string): string {
+    if (this.openAsk) return `${ASK_STILL_OPEN}\n\n${content}`;
+    if (!this.askDismissed) return content;
+    this.askDismissed = false;
+    this.host.metaChanged(this);
+    return `${ASK_CLOSED}\n\n${content}`;
+  }
+
+  private storedAsk(): Pick<StoredConversation, 'ask' | 'askDismissed'> {
+    return { ...(this.openAsk ? { ask: this.openAsk } : {}), ...(this.askDismissed ? { askDismissed: true } : {}) };
+  }
+
+  private restoreAsk(stored: StoredConversation): void {
+    this.openAsk = readOpenAsk(stored.ask, this.meta.leadId);
+    this.askDismissed = !this.openAsk && stored.askDismissed === true;
+  }
+
   autoEffort(): boolean {
     return this.host.settings().autoEffort;
   }
@@ -1367,6 +1649,11 @@ export class Conversation implements AgentHost, TeamActions {
     const s = this.host.settings();
     const cap = this.spec(tier).max;
     if (cap <= 0) return `Error: ${this.label(tier)} agents are switched off in the settings. Do this work yourself.`;
+    // A level on a program that is missing or signed out cannot start; the rest of the team works.
+    const problem = this.programMissing(this.spec(tier).backend);
+    if (problem) return `Error: ${this.label(tier)} agents cannot start: ${problem} Do this work yourself or ask another agent, and tell the person if it matters.`;
+    // The tool lists the levels the tier's program had when the caller launched; the tier may have moved since.
+    if (effort && !this.tierCaps(tier).efforts.includes(effort)) return `Error: ${this.label(tier)} agents run on a program without ${effort} effort. Leave effort out or pick another.`;
     if (this.agents.size >= MAX_AGENTS) return `Error: this conversation already has ${MAX_AGENTS} agents. Reuse one with send_message.`;
     if (!task.trim()) return 'Error: the task is empty.';
 
@@ -1396,6 +1683,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.archivedAgent(target)) return `Error: "${target.name}" is archived and cannot be woken. Read its chat with read_archive.`;
     if (!target.live && this.st(target).stoppedByPerson) return `Error: the person stopped "${target.name}"; only they can wake it.`;
     if (this.tierOff(target)) return `Error: ${this.label(target.tier)} agents are switched off in the settings, so "${target.name}" cannot be woken.`;
+    const problem = !target.live ? this.backendProblem(target)?.agents : undefined;
+    if (problem) return `Error: "${target.name}" cannot be woken: ${problem} Do this work yourself or ask another agent.`;
     if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
     this.agentMessages++;
     const wasLive = target.live;
@@ -1414,6 +1703,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (waits && target === this.lead) {
       target.addItem({ kind: 'notice', level: 'info', text: `"${from.name}" is waiting for an answer to this. You can also answer it yourself by messaging ${from.name} directly.` });
     }
+    // A finished helper whose memory is full compacts first; the message waits until it has.
+    if (!wasLive && !this.isLead(target)) this.helperMemoryCheck(target, 'wake');
     // A message from the parent is answered by the report; anyone else needs send_message.
     this.deliverTo(target, messageEnvelope(from.name, from.tier, text, waits ? 'wait' : parent !== from ? 'reply' : undefined), 'agent');
     this.touch();
@@ -1431,6 +1722,8 @@ export class Conversation implements AgentHost, TeamActions {
     const now = this.now();
     const awake = this.active();
     const archived = [...this.agents.values()].filter((a) => this.archivedAgent(a)).length;
+    // A team on more than one program names each agent's (nothing extra for one program).
+    const mixed = new Set([...this.agents.values()].map((a) => this.backendId(a))).size > 1;
     const lines = [...this.agents.values()].filter((a) => !this.archivedAgent(a)).map((a) => {
       const by = this.parent(a)?.name;
       const you = a === viewer ? ' (you)' : '';
@@ -1453,7 +1746,8 @@ export class Conversation implements AgentHost, TeamActions {
       if (a.info.usage.costUsd > 0) facts.push(costFact(a.info.usage));
       facts.push(`${a.info.effort} effort`);
       if (by) facts.push(`started by ${by}`);
-      return `- ${a.name}${you}: ${this.label(a.tier)}, ${facts.join(', ')}${task}`;
+      const on = mixed ? ` on ${this.host.backendLabel?.(this.backendId(a)) ?? this.backendId(a)}` : '';
+      return `- ${a.name}${you}: ${this.label(a.tier)}${on}, ${facts.join(', ')}${task}`;
     });
     if (archived) lines.push(`${archived} archived helper${archived > 1 ? 's' : ''}: read ${archived > 1 ? 'their chats' : 'its chat'} with read_archive.`);
     return lines.join('\n');
@@ -1507,6 +1801,8 @@ export class Conversation implements AgentHost, TeamActions {
     if (!this.isAncestor(caller, target)) return 'Error: you can only set the effort of agents started by you or below you.';
     const ceiling = this.spec(target.tier).effort;
     if (effortRank(level) > effortRank(ceiling)) return `Error: ${this.label(target.tier)} agents may go up to ${ceiling} effort. The person sets that limit.`;
+    // In a mixed team the target may run on a program with other levels than the caller's.
+    if (!this.caps(target).efforts.includes(level)) return `Error: "${target.name}" runs on a program without ${level} effort.`;
     const before = target.info.effort;
     if (before === level) return `"${target.name}" is already at ${level} effort.`;
     target.setEffort(level);

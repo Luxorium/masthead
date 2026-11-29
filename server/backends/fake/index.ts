@@ -43,6 +43,11 @@ export const FAKE_MODELS: ModelInfo[] = [
 ];
 
 export interface FakeOptions {
+  /** Its backend id and name (default `fake`, "Fake backend"): a test of a mixed team runs two fakes. */
+  id?: string;
+  label?: string;
+  /** What detect() reports over "available and signed in", e.g. a program that is not signed in. */
+  detected?: Partial<BackendInfo>;
   caps?: Partial<BackendCaps>;
   models?: ModelInfo[];
   /** Pause between steps, in ms. 0 (default) keeps unit tests fast; the browser test may use more. */
@@ -55,27 +60,48 @@ export interface FakeOptions {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * A second scripted program for the browser test of a mixed team (MASTHEAD_FAKE_SECOND=1, or `missing`
+ * for one that is not signed in). It has Codex's differences: no per-session environment, no background
+ * commands, no effort change on a running session.
+ */
+export function secondFake(mode: string | undefined, stepMs: number): FakeBackend | null {
+  if (mode !== '1' && mode !== 'missing') return null;
+  return new FakeBackend({
+    id: 'fake-2',
+    label: 'Second fake program',
+    stepMs,
+    caps: { sessionEnv: false, background: false, liveEffort: false },
+    models: [{ id: 'fake-2-mini', label: 'Fake Mini', efforts: ['low', 'medium', 'high'], nativeEffort: { low: 'low', medium: 'medium', high: 'high' }, contextWindow: 100_000, default: true }],
+    ...(mode === 'missing' ? { detected: { available: false, signedIn: false, error: 'Second fake program is not signed in. Sign in to it, then press “Check again”.' } } : {}),
+  });
+}
+
 /** A 1×1 red PNG. */
 export const FAKE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 
 export class FakeBackend implements Backend {
-  readonly id = 'fake';
-  readonly label = 'Fake backend';
+  readonly id: string;
+  readonly label: string;
   readonly caps: BackendCaps;
   readonly sessions: FakeSession[] = [];
   /** Session id -> what the session remembers (its last reply word), as a CLI's session files would. */
-  readonly stored = new Map<string, { lastWord: string | null }>();
-  readonly opts: Required<Omit<FakeOptions, 'caps' | 'models'>>;
+  readonly stored = new Map<string, { lastWord: string | null; extra?: number }>();
+  readonly opts: Required<Omit<FakeOptions, 'caps' | 'models' | 'id' | 'label' | 'detected'>>;
+  private detected: Partial<BackendInfo>;
   private modelList: ModelInfo[];
 
   constructor(opts: FakeOptions = {}) {
+    this.id = opts.id ?? 'fake';
+    this.label = opts.label ?? 'Fake backend';
+    this.detected = opts.detected ?? {};
     this.caps = { ...FAKE_CAPS, ...opts.caps };
     this.modelList = opts.models ?? FAKE_MODELS;
     this.opts = { stepMs: opts.stepMs ?? 0, slowMs: opts.slowMs ?? 150, backgroundMs: opts.backgroundMs ?? 50 };
   }
 
   async detect(): Promise<BackendInfo> {
-    return { id: this.id, label: this.label, available: true, path: null, version: 'fake-1', signedIn: true };
+    return { id: this.id, label: this.label, available: true, path: null, version: 'fake-1', signedIn: true, ...this.detected };
   }
 
   async models(): Promise<ModelInfo[]> {
@@ -205,6 +231,7 @@ export class FakeSession implements Session {
     this.compactions += 1;
     await sleep(this.step || 1);
     if (this.dead) throw new Error('The fake session ended during compaction.');
+    this.memory().extra = 0; // what [[memory]] added is summarized away
     this.ev.compacted?.();
   }
   /** How many times compact() ran. */
@@ -212,11 +239,16 @@ export class FakeSession implements Session {
 
   async contextUsage(): Promise<{ used: number; max: number }> {
     const max = FAKE_MODELS.find((m) => m.id === this.model)?.contextWindow;
-    return { used: 1000 + this.turns * 500, max: max ?? 200_000 };
+    return { used: this.used(), max: max ?? 200_000 };
   }
 
-  private memory() {
+  private memory(): { lastWord: string | null; extra?: number } {
     return this.backend.stored.get(this.sessionId ?? '') ?? { lastWord: null };
+  }
+
+  /** The context it reports: a little per turn, plus what [[memory]] added since the last compaction. */
+  private used(): number {
+    return 1000 + this.turns * 500 + (this.memory().extra ?? 0);
   }
 
   private async pump(): Promise<void> {
@@ -298,7 +330,7 @@ export class FakeSession implements Session {
       await this.stream(text);
       this.ev.text(text, error !== undefined);
     }
-    this.ev.usage({ context: 1000 + this.turns * 500, output: text.length });
+    this.ev.usage({ context: this.used(), output: text.length });
     const consumed = !this.backend.caps.consumedIds ? null : selfStarted ? [] : batch.filter((m) => done.has(m.id) || interrupted).map((m) => m.id);
     this.ev.turnEnded({ consumed, text, error, apiError, interrupted });
   }
@@ -338,6 +370,8 @@ export class FakeSession implements Session {
         try {
           const result = await def.run(step.input);
           this.ev.toolFinished({ id, result, isError: result.startsWith('Error:') });
+          // ask_person: the lead ends its turn, as the tool tells it to.
+          if (step.name === 'ask_person' && !result.startsWith('Error:')) return { text: 'I asked you.' };
           return { text: `Tool result: ${result}` };
         } catch (e) {
           const msg = (e as Error)?.message || String(e);
@@ -387,6 +421,30 @@ export class FakeSession implements Session {
         this.ev.toolFinished({ id, result: `ran: ${step.command}`, isError: false });
         return { text: `Ran ${step.command}${answer.decision === 'always' ? ' (always allowed)' : ''}.` };
       }
+      case 'edit': {
+        // Claude Code's Edit input (sdk-tools.d.ts FileEditInput), long enough that the page folds it.
+        const id = `tool-${randomUUID()}`;
+        const steps = Array.from({ length: 40 }, (_, k) => `- Step ${k + 1}: check the result`);
+        const input = {
+          file_path: `${this.spec.cwd}/notes.md`,
+          old_string: '# Plan\n\n- Draft the outline\n- Ask for review',
+          new_string: ['# Plan', '', '- Write the outline', `- A long line that a narrow screen has to wrap: ${'more words '.repeat(14).trim()}`, ...steps, '- Ask for review'].join('\n'),
+        };
+        this.ev.toolStarted({ id, name: 'Edit', input });
+        if (this.permissionMode !== 'bypassPermissions') {
+          const ctl = new AbortController();
+          this.asks.add(ctl);
+          const answer = await this.ev.askPermission({ kind: 'file', toolName: 'Edit', input, canAlways: this.backend.caps.approvalsAlways, signal: ctl.signal });
+          this.asks.delete(ctl);
+          if (ctl.signal.aborted) return { stopTurn: true };
+          if (answer.decision === 'deny') {
+            this.ev.toolFinished({ id, result: answer.message ?? 'Denied.', isError: true });
+            return { text: 'Edit denied.' };
+          }
+        }
+        this.ev.toolFinished({ id, result: 'The file was updated.', isError: false });
+        return { text: 'Edited notes.md.' };
+      }
       case 'slow':
         await sleep(this.backend.opts.slowMs);
         return { text: step.text };
@@ -405,6 +463,12 @@ export class FakeSession implements Session {
         return { error: step.message, stopTurn: true };
       case 'crash':
         return { crash: true };
+      case 'memory': {
+        const m = this.memory();
+        m.extra = (m.extra ?? 0) + step.tokens;
+        this.ev.usage({ context: this.used() });
+        return {};
+      }
       case 'compact': {
         // Keep the first finished helper list_agents shows, so the summary has a "kept … because …".
         const list = await this.run({ kind: 'tool', name: 'list_agents', input: {} });

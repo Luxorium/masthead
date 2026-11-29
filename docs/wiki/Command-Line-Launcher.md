@@ -2,7 +2,7 @@
 
 `masthead` is the command you run. It is the compiled [server/main.ts](Source-Main.md) (`dist/server/main.js`), with its argument parsing in [server/cli.ts](Source-Cli.md). `scripts/install.sh` installs a small shell script, `~/.local/bin/masthead`, that runs that file with the Node it found; a global npm install puts the same file on `PATH`. The same file is the **launcher** (it starts a server if needed and opens the browser), the **server** itself (`masthead serve`), the **service installer** (`masthead service`) and the **set-up check** (`masthead doctor`). Folders differ per platform ([server/paths.ts](Source-Paths.md)); what differs between Linux, macOS and Windows is summed up on [Platforms](Platforms.md).
 
-> Checked against the 0.2.0 source on branch `next` (2026-11-27, including the working-tree change that makes commands follow the installed service's port). The behaviour described here is read from the code, not verified by running. The macOS and Windows paths are not verified on those systems.
+> Checked against the 0.2.0 source on branch `next` (2026-11-27); commands following the installed service's port (`commandPort()`) are part of 0.2.0. The behaviour described here is read from the code, not verified by running. The macOS and Windows paths are not verified on those systems. The doctor rows and `uninstall` note for 0.3.0-beta.1 (branch `work/agent-scopes`, 2026-11-28) were read from the code, not run.
 
 ## Commands
 
@@ -128,7 +128,7 @@ The page saves the key in that browser for this address and removes it from the 
 - `install` first asks the server on the port how many conversations are working (`busy` in `/api/health`). If any are and `--force` is not given: `Masthead has agents working in <n> conversation(s); installing restarts it and stops them. Run again when they have finished, or with --force.`, exit 1.
 - The service gets the port you asked for (`--port` or `MASTHEAD_PORT`) when it is not 7717. Without either, the port is that of the service already installed (see the options above), so installing again keeps its port. On Linux and macOS it also gets a cleaned `PATH`, the Claude Code that was found (`MASTHEAD_CLAUDE`) and `MASTHEAD_DATA_DIR`/`MASTHEAD_CONFIG_DIR` and `XDG_CONFIG_HOME`/`XDG_DATA_HOME` if set; `status` shows the data folder the service uses. On Windows only the port is passed; `install` says so when `MASTHEAD_CLAUDE`, `MASTHEAD_*_DIR` or `XDG_*` were set, so you can set them with `setx`.
 - A value containing a line break (or NUL) is refused before anything is written. A step that fails after the file was written removes what was written (and the task or agent) before the error.
-- `uninstall` first turns off Masthead's own Tailscale entry if remote access was on (or prints `tailscale serve --https=<port> off` to run). Uninstalling when nothing is installed says `Nothing was installed.`
+- `uninstall` first turns off Masthead's own Tailscale entry if remote access was on (or prints `tailscale serve --https=<port> off` to run). On Linux it also stops the agents' scopes of the service's data folder (0.3.0; programs kept with `keepAgentProcesses` are not bound to the service). Uninstalling when nothing is installed says `Nothing was installed.`
 - `status` prints `statusSummary()` (`server/service/common.ts`): whether Masthead answers on the port and who started it, e.g. `Installed (taskscheduler). Masthead is running on port 7727, started by hand; the service starts it at login. (<detail>)`, or `Not installed (<kind>). Masthead is not running on port N.` After `install` the same line is printed, once Masthead answers (or after about 5 s); when a copy started by hand holds the port, it adds how to hand over: `masthead stop`, then `masthead service install` again.
 - A step that must succeed and fails prints `<command> <args> failed: <reason>`, exit 1.
 
@@ -144,14 +144,17 @@ The page saves the key in that browser for this address and removes it from the 
 |---|---|---|
 | Node.js | older than 22 | |
 | Claude Code | not found, or its version cannot be read | |
+| Codex, and any other agent program a saved team uses (one line each, 0.3.0) | not usable (missing, too old or not signed in) while it is some team's main assistant's program | not usable while only helper levels use it; usable with a detection warning; a program Masthead does not know. Each line says the version, path, whether it is signed in as far as its CLI says, and which teams use it; Codex is always listed, as a plain note when no team uses it |
 | Config folder, Data folder | not a folder, or not writable | it does not exist yet |
 | Secret | it is a folder, or (not on Windows) others can read it | it does not exist yet |
 | Port N | another program answers there, or it could not be checked | |
 | Service | installed but not running; it could not be checked | not installed, none on this platform, or its state is unknown; on Linux, a unit written by a Masthead before 0.2.1 (`OOMPolicy` not `continue`: running out of memory would stop every agent; or no `ExecStopPost=` line with `masthead-last-stop`: an out-of-memory restart could not be reported); the fix is `masthead service install`, or `scripts/install.sh` again |
-| Service memory (Linux, while the service runs) | | the service, with every agent's tools and browsers, uses half the computer's RAM or more. The line also says how many child processes it has |
+| Service memory (Linux, while the service runs) | | the programs in the service use half the computer's RAM or more (programs' own memory, `memory.stat` `anon`). The line also says how many other processes run there and the largest. With agents in scopes of their own (0.3.0) it counts Masthead itself only |
+| Agent processes (0.3.0; every platform, on Linux when it can be read) | | `systemd-run` is not on `PATH`, or the agents' scopes use half the RAM or more. Otherwise it says which way agents' programs are grouped: on Linux as the service, each in its own systemd scope, with their memory, any kept from before the last restart, the limit and keeping; else why not ([scopes.ts](Source-Service.md#scopests)) |
 | Temporary folder (Linux, only when `/tmp` is in memory, tmpfs) | | `/tmp` is smaller than 2 GB or less than a fifth of it is free. Masthead's agents use their own scratch folders on disk ([server/service](Source-Service.md#scratchts)); other programs still use `/tmp` |
 | SDK private binary | | the Agent SDK's unused private copy of Claude Code is installed |
 | Keep awake | | the tool is missing, or the platform has none |
+| Log file (0.3.0) | | never: it shows where Masthead's own log is (`<data folder>/masthead.log`) and its size |
 
 Exit 0 when no check failed (warnings allowed), else 1. `--json` prints the same checks as JSON with the same exit code.
 

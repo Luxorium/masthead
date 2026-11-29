@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { doctor, doctorExitCode, formatChecks, SCRATCH_WARN_BYTES, sdkBinaryPackage, systemDoctorFs, type Check, type DoctorDeps } from '../server/doctor.ts';
+import { doctor, doctorExitCode, formatChecks, SCRATCH_WARN_BYTES, sdkBinaryPackage, systemDoctorFs, teamsFromSettings, type Check, type DoctorDeps, type ProgramInfo } from '../server/doctor.ts';
 import type { ServiceManager, ServiceStatus } from '../server/service/types.ts';
 import { VERSION } from '../shared/protocol.ts';
 
@@ -137,8 +137,12 @@ test('doctor: the SDK private binary package warns with the reinstall fix', asyn
   const c = byName(await doctor(deps({ sdkBinary: () => '/g/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64' })), 'SDK');
   assert.ok(c.ok && c.warn);
   // npm ignores --omit=optional for a global install; --os=none --cpu=none skips the platform package.
-  // Masthead is not on the npm registry: the fix names this version's release tarball.
-  assert.ok(c.fix!.endsWith(`npm i -g --os=none --cpu=none https://github.com/Luxorium/masthead/releases/download/v${VERSION}/luxorium-masthead-${VERSION}.tgz`), c.fix);
+  // Masthead is not on the npm registry: the fix names this version's release tarball, to download and
+  // check first, because npm 12 refuses to install from an address.
+  assert.ok(c.fix!.includes(`download https://github.com/Luxorium/masthead/releases/download/v${VERSION}/luxorium-masthead-${VERSION}.tgz and the release's SHA256SUMS`), c.fix);
+  assert.ok(c.fix!.includes(`npm i -g --os=none --cpu=none ./luxorium-masthead-${VERSION}.tgz`), c.fix);
+  assert.ok(c.fix!.includes('docs/guide/installing.md'), c.fix);
+  assert.doesNotMatch(c.fix!, /npm i(nstall)? -g[^(]*https:/, 'npm is never handed the address');
   assert.ok(!c.fix!.includes('@luxorium'));
   // The resolver tries <platform>-<arch>, then the musl build.
   const asked: string[] = [];
@@ -224,4 +228,46 @@ test('doctor: says how much the scratch folders hold, warning past the limit', a
 
   const partial = byName(await doctor(deps({ scratch: () => usage(1229 * MB, true) })), 'Scratch');
   assert.match(partial.detail, /^at least 1\.2 GB in 4 chats; largest: 3f2a9c1e 900 MB/);
+});
+
+test('doctor: each agent program the teams use is reported (found, version, signed in); one no team uses is a plain note', async () => {
+  const codex = (over: Partial<ProgramInfo> = {}): ProgramInfo => ({ label: 'Codex', available: true, path: '/u/bin/codex', version: '0.172.0', signedIn: true, ...over });
+  const claudeOnly = [{ label: 'Claude', programs: ['claude-code', 'claude-code'] }];
+  const mixed = [...claudeOnly, { label: 'Mixed', programs: ['claude-code', 'codex'] }];
+  const codexLed = [...claudeOnly, { label: 'Codex', programs: ['codex', 'codex'] }];
+  const run = async (teams: typeof mixed, info: ProgramInfo | null) => byName(await doctor(deps({ teams: () => teams, detectProgram: async () => info })), 'Codex');
+
+  assert.deepEqual(await run(mixed, codex()), { name: 'Codex', ok: true, detail: '0.172.0 at /u/bin/codex, signed in; used by Mixed' });
+  // No team uses it: a note, never a problem, found or not.
+  assert.deepEqual(await run(claudeOnly, codex()), { name: 'Codex', ok: true, detail: '0.172.0 at /u/bin/codex, signed in; no team uses it' });
+  assert.deepEqual(await run(claudeOnly, codex({ available: false, path: null, version: null, signedIn: null, error: 'Codex was not found.' })), { name: 'Codex', ok: true, detail: 'not found; no team uses it' });
+  // Only helper levels use it: a warning; a team's main assistant: a failure.
+  const signedOut = codex({ available: false, signedIn: false, error: 'Codex is not signed in. Run `codex login`.' });
+  const helpersOnly = await run(mixed, signedOut);
+  assert.equal(helpersOnly.ok, true);
+  assert.equal(helpersOnly.warn, true);
+  assert.equal(helpersOnly.detail, '0.172.0 at /u/bin/codex, not signed in; used by Mixed (only for helpers, which cannot start)');
+  assert.equal(helpersOnly.fix, 'Codex is not signed in. Run `codex login`.');
+  const lead = await run(codexLed, signedOut);
+  assert.equal(lead.ok, false);
+  assert.equal(doctorExitCode([lead]), 1);
+  // An untested version is ok with a note; sign-in that cannot be told is said so.
+  const untested = await run(mixed, codex({ signedIn: null, warning: 'Codex 0.180.0 has not been tested with Masthead (tested: 0.172.x).' }));
+  assert.equal(untested.warn, true);
+  assert.match(untested.detail, /sign-in not known/);
+  // A program Masthead does not know, named by a hand-edited team.
+  const odd = byName(await doctor(deps({ teams: () => [{ label: 'Odd', programs: ['other'] }], detectProgram: async (id) => (id === 'codex' ? codex() : null) })), 'other');
+  assert.equal(odd.warn, true);
+  assert.match(odd.detail, /does not know this agent program; used by Odd/);
+  // Without the probes (older callers), no program lines.
+  assert.equal((await doctor(deps())).some((c) => c.name === 'Codex'), false);
+});
+
+test('doctor: the teams are read from a settings file defensively', () => {
+  assert.deepEqual(teamsFromSettings(null), [{ label: 'Claude', programs: ['claude-code', 'claude-code', 'claude-code', 'claude-code'] }]);
+  assert.deepEqual(teamsFromSettings({ profiles: 'x' }).map((t) => t.label), ['Claude']);
+  assert.deepEqual(
+    teamsFromSettings({ profiles: [{ id: 'claude', label: 'Claude', tiers: [{ backend: 'claude-code' }] }, { id: 'm', label: 'Mixed', tiers: [{ backend: 'claude-code' }, { backend: 'codex' }, {}] }, null, { id: 'bad' }] }),
+    [{ label: 'Claude', programs: ['claude-code'] }, { label: 'Mixed', programs: ['claude-code', 'codex', 'claude-code'] }],
+  );
 });

@@ -145,7 +145,7 @@ Details and the pairing flow are on [Remote access](Remote-Access.md). In short:
 - **No shutdown, little health.** `/api/shutdown` is `404`; `/api/health` answers only `{name}`.
 - **Roles.** Every message a device sends passes one gate (`Hub.admit()` in `server/app/clients.ts`,
   using `allowedMessage()`): `full` may do everything the local page can except manage remote access
-  and devices; `approve` may read, answer approvals, stop work, and answer or cancel tidying the team; `read` may only read, including archived helpers' chats. Restoring an archived helper and switching automatic tidying need `full`; see the table on [Remote access](Remote-Access.md#what-a-remote-device-can-and-cannot-do). A device must
+  and devices; `approve` may read, answer approvals, stop work, and answer or cancel tidying the team; `read` may only read, including archived helpers' chats and searching the text of saved chats. Restoring an archived helper and switching automatic tidying need `full`; see the table on [Remote access](Remote-Access.md#what-a-remote-device-can-and-cannot-do). A device must
   say hello with protocol 2 before anything, and reads a conversation's details only while subscribed.
 
 ## Page headers

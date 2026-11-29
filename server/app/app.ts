@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { Backend, PermissionAnswer, PermissionAsk } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope } from '../backends/types.js';
+import { makeSpawnAppServer } from '../backends/codex/cli.js';
+import { realTreeDeps } from '../backends/proctree.js';
+import { AgentScopes, agentKey, createAgentScopes } from '../service/scopes.js';
 import { fakeBackendSelected } from '../backends/fake/index.js';
 import { BackendRegistry } from '../backends/registry.js';
 import {
@@ -21,7 +24,7 @@ import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
 import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
-import { CLAUDE_PROFILE, findTier } from '../../shared/protocol.js';
+import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
 import type { BlobRef } from '../storage/blobs.js';
@@ -29,23 +32,33 @@ import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { RemoteAccess } from '../remote/access.js';
 import { ClientError, Hub, type Client } from './clients.js';
+import { searchChats, type SearchSource } from './search.js';
 import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
 export type { Client } from './clients.js';
 
+/** One usage window of one program: two programs may both have, say, a five-hour window. */
+export function usageKey(n: RateLimitNotice): string {
+  return `${n.backend ?? ''}|${n.type ?? ''}`;
+}
+
 /**
  * The usage notices saved by an earlier run (`{ version: 1, notices }`), without those whose window has
- * already reset (their figures no longer hold). A missing or unreadable file is no notices.
+ * already reset (their figures no longer hold). A missing or unreadable file is no notices. A notice
+ * saved before 0.3.0 does not say its program: Codex's window ids are `<limit>:<span>`, Claude Code's
+ * are plain names.
  */
 export function loadUsage(file: string, now = Date.now()): RateLimitNotice[] {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; notices?: unknown };
     if (raw.version !== 1 || !Array.isArray(raw.notices)) return [];
-    return raw.notices.filter(
-      (n): n is RateLimitNotice =>
-        !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
-    );
+    return raw.notices
+      .filter(
+        (n): n is RateLimitNotice =>
+          !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
+      )
+      .map((n) => ({ ...n, backend: noticeProgram(n) }));
   } catch {
     return [];
   }
@@ -59,6 +72,8 @@ interface PendingPermission {
   /** The backend's kind of ask, for the permission mode's auto-allow (autoAllowPending). */
   askKind: PermissionAsk['kind'];
   resolve(answer: PermissionAnswer): void;
+  /** The lead's ask_person question: saved with its conversation, so a stop or shutdown leaves it open. */
+  ask?: true;
 }
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -95,11 +110,11 @@ export class App implements ConversationHost {
    * `settingsFile` is where changes to the settings are written. Tests pass their own file so they
    * never touch the person's real settings.
    */
-  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null } = {}) {
+  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
     this.lastRestart = opts.restartReason ?? null;
     // The latest usage notice of each kind, kept across restarts so a new tab has them at once.
     this.usageFile = opts.usageFile !== undefined ? opts.usageFile : opts.store ? null : join(DATA_DIR, 'usage.json');
-    if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(n.type ?? '', n);
+    if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(usageKey(n), n);
     // Agents' temporary folders: the real one for a real start; tests pass their own, or none.
     this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : scratchRoot(process.platform, process.env, HOME, DATA_DIR);
     this.remote = opts.remote ?? null;
@@ -112,16 +127,30 @@ export class App implements ConversationHost {
     // variables for it, and the page can never choose it.
     const fakeOnly = fakeBackendSelected(process.env);
     this.claude = fakeOnly ? { path: null, version: 'fake backend (tests only)' } : (opts.claude ?? (opts.registry ? { path: null, version: null } : findClaude()));
-    this.registry = opts.registry ?? new BackendRegistry({ claude: this.claude, ...(opts.claude ? {} : { findClaude }) });
+    // Agents' programs in groups of their own: only for a real start as a Linux user service (scopes.ts); tests pass their own.
+    const settings = () => this.currentSettings;
+    this.scopes = opts.scopes !== undefined ? opts.scopes : opts.store ? null : createAgentScopes({ platform: process.platform, env: process.env, dataDir: DATA_DIR, settings });
+    // Codex's one app-server in its own scope when there are scopes (why it ended comes from the registry's default).
+    const codex = this.scopes ? { codex: { spawnAppServer: makeSpawnAppServer(realTreeDeps, () => this.scopes?.forShared('codex')) } } : {};
+    this.registry = opts.registry ?? new BackendRegistry({ claude: this.claude, ...(opts.claude ? {} : { findClaude }), ...codex });
     // Detect every backend in the background; a usable Codex adds its generated team profile. Only
     // for a real start (no Claude Code or registry handed in): tests decide themselves when to detect.
     if (!opts.claude && !opts.registry) void this.registry.detectAll().then(() => this.backendsDetected(), () => {});
     this.store = opts.store ?? new Store();
     // Limits come from whichever profile the tier belongs to.
     this.scheduler = new Scheduler((tier) => tierLimit(this.currentSettings, tier));
-    for (const stored of this.store.loadAll()) {
+    const saved = this.store.loadAll();
+    // Programs left from before this start: kept for agents that still exist (keepAgentProcesses), else stopped.
+    if (this.scopes) {
+      const keepable = new Set(saved.flatMap((c) => c.agents.filter((a) => a.info.archived === undefined).map((a) => agentKey(c.meta.id, a.info.id))));
+      this.safely('agent scopes', () => void this.scopes!.settleLeftovers((key) => keepable.has(key)));
+    }
+    for (const stored of saved) {
       const conv = Conversation.restore(this, stored);
       this.conversations.set(conv.meta.id, conv);
+      // A question the lead asked before the restart is still waiting: its card comes back.
+      const ask = conv.openQuestion();
+      if (ask) this.askOpened(conv, ask);
       // Images no transcript refers to any more (a conversation saved by an older run, a failed send).
       this.safely('images', () => void this.store.collectBlobs(conv.meta.id));
     }
@@ -134,6 +163,22 @@ export class App implements ConversationHost {
 
   /** The root of the conversations' scratch folders, or null for none. */
   private readonly scratch: string | null;
+
+  /** Agents' process groups (Linux, as a systemd user service), or null: agents run as before. */
+  private readonly scopes: AgentScopes | null;
+
+  processScope(convId: string, agentId: string, name: string): ProcessScope | undefined {
+    return this.scopes?.forAgent(convId, agentId, name);
+  }
+  agentProcessesEnded(convId: string, agentId: string): void {
+    this.scopes?.agentEnded(convId, agentId);
+  }
+  conversationStopped(convId: string): void {
+    this.scopes?.conversationStopped(convId);
+  }
+  restartLine(convId: string, agentId: string, cutOff: boolean): string | null {
+    return this.scopes?.restartLine(convId, agentId, cutOff) ?? null;
+  }
 
   /**
    * Removes scratch folders of deleted conversations, and of those that were neither active nor
@@ -161,9 +206,18 @@ export class App implements ConversationHost {
 
   // ---- ConversationHost ----
 
-  /** The backend a tier runs on, if it can be used now. */
-  backend(tier: string): Backend | undefined {
-    return this.registry.get(findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
+  /** Backend `backendId` (an agent's own program), else the one tier `tier` names, if it can be used now. */
+  backend(tier: string, backendId?: string): Backend | undefined {
+    return this.registry.get(backendId ?? findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
+  }
+
+  /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
+  backendProblem(backendId: string): string | undefined {
+    return this.registry.get(backendId) ? undefined : this.registry.unavailableReason(backendId);
+  }
+
+  backendLabel(backendId: string): string {
+    return this.registry.label(backendId);
   }
 
   /** After detection: add generated team profiles (the Codex team when Codex is usable). */
@@ -213,7 +267,7 @@ export class App implements ConversationHost {
   /** The team-compaction flow changed: every tab hears the state, and which agents are archived. */
   compactChanged(conv: Conversation): void {
     if (this.conversations.get(conv.meta.id) !== conv) return;
-    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null } as unknown as ServerMsg);
+    this.broadcast({ t: 'compact', convId: conv.meta.id, compact: conv.meta.compact ?? null, history: conv.meta.compactHistory ?? [] } as unknown as ServerMsg);
     this.broadcast({ t: 'archived', convId: conv.meta.id, agents: conv.infos().filter((a) => a.archived !== undefined) } as unknown as ServerMsg);
   }
 
@@ -234,7 +288,7 @@ export class App implements ConversationHost {
   }
 
   rateLimit(notice: RateLimitNotice): void {
-    this.usage.set(notice.type ?? '', notice);
+    this.usage.set(usageKey(notice), notice);
     const file = this.usageFile;
     if (file) this.safely('usage notices', () => writeFileAtomic(file, JSON.stringify({ version: 1, notices: [...this.usage.values()] })));
     this.broadcast({ t: 'rate_limit', notice });
@@ -272,8 +326,40 @@ export class App implements ConversationHost {
 
   cancelPermissions(agentId: string): void {
     for (const p of [...this.pending.values()]) {
-      if (p.request.agentId === agentId) p.resolve({ decision: 'deny', message: 'The agent was stopped.' });
+      if (p.request.agentId === agentId && !p.ask) p.resolve({ decision: 'deny', message: 'The agent was stopped.' });
     }
+  }
+
+  /**
+   * The lead's ask_person question as a question card. It holds no backend promise: the answer goes to
+   * the conversation, which sends it to the lead as the person's message; Skip ('deny') closes it.
+   */
+  askOpened(conv: Conversation, ask: OpenAsk): void {
+    const lead = conv.agents.get(ask.agentId);
+    const request: PermissionRequest = {
+      id: ask.id,
+      convId: conv.meta.id,
+      agentId: ask.agentId,
+      agentName: lead?.name ?? 'alpha',
+      kind: 'question',
+      toolName: ASK_TOOL,
+      input: { questions: ask.questions },
+      canAlways: false,
+      questions: ask.questions,
+      ts: ask.ts,
+    };
+    const resolve = (answer: PermissionAnswer) => {
+      if (!this.pending.delete(request.id)) return;
+      this.broadcast({ t: 'permission_resolved', requestId: request.id });
+      if (answer.decision === 'deny') conv.dismissAsk(request.id);
+      else conv.answerAsk(request.id, answer.answers ?? {});
+    };
+    this.pending.set(request.id, { request, askKind: 'question', resolve, ask: true });
+    this.broadcast({ t: 'permission_request', request });
+  }
+
+  askClosed(_conv: Conversation, id: string): void {
+    if (this.pending.delete(id)) this.broadcast({ t: 'permission_resolved', requestId: id });
   }
 
   // ---- persistence ----
@@ -336,7 +422,10 @@ export class App implements ConversationHost {
 
   shutdown(): void {
     this.awake?.stop();
-    for (const p of [...this.pending.values()]) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
+    // First, so stopping each agent below does not stop the programs keepAgentProcesses keeps.
+    this.scopes?.shutdown();
+    // The lead's questions stay open: they are saved with their conversations and shown again at start.
+    for (const p of [...this.pending.values()]) if (!p.ask) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
     for (const conv of this.conversations.values()) conv.shutdown();
     this.flush();
     void this.registry.dispose();
@@ -386,7 +475,7 @@ export class App implements ConversationHost {
     const backends = client && this.hub.isV2(client) ? { backends: this.registry.status() satisfies BackendStatusV2[] } : {};
     // Files this Masthead will not write over (written by a newer version, or unreadable), said plainly.
     const problems = client && this.hub.isV2(client) ? this.problems() : [];
-    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.currentSettings, conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()] };
+    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.currentSettings, conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()], ...(this.scopes ? { agentGroups: true } : {}) };
   }
 
   /** Every tab, in the protocol version it speaks; see clients.ts. */
@@ -527,6 +616,12 @@ export class App implements ConversationHost {
         }
         return true;
       }
+      case 'search': {
+        // The chat list's search in saved chats' text: read-only, capped (search.ts). Never logged.
+        const result = searchChats(this.searchSource(), typeof msg.query === 'string' ? msg.query : '');
+        client.send({ t: 'search_results', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), ...result } as unknown as ServerMsg);
+        return true;
+      }
       case 'check_backends':
         // Any approved device may ask (read devices may not: it runs programs to check versions).
         void this.registry.detectAll().then(() => {
@@ -545,6 +640,23 @@ export class App implements ConversationHost {
       default:
         return false;
     }
+  }
+
+  /** Saved chats for searchChats: newest first, each chat's main agent first, then its helpers. */
+  private searchSource(): SearchSource {
+    return {
+      chats: () =>
+        [...this.conversations.values()]
+          .sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)
+          .map((c) => ({
+            id: c.meta.id,
+            agents: [...c.agents.values()]
+              .map((a) => a.info)
+              .sort((x, y) => (x.id === c.meta.leadId ? -1 : y.id === c.meta.leadId ? 1 : x.createdAt - y.createdAt))
+              .map((i) => i.id),
+          })),
+      items: (convId, agentId, limit) => this.store.readItems(convId, agentId, { limit }).items,
+    };
   }
 
   private requireRemote(): RemoteAccess {
@@ -681,6 +793,7 @@ export class App implements ConversationHost {
         const conv = this.conv(msg.convId);
         conv.stopAll();
         conv.shutdown();
+        for (const p of [...this.pending.values()]) if (p.ask && p.request.convId === conv.meta.id) this.askClosed(conv, p.request.id);
         const timer = this.dirty.get(conv.meta.id);
         if (timer) clearTimeout(timer);
         this.dirty.delete(conv.meta.id);
@@ -688,6 +801,7 @@ export class App implements ConversationHost {
         this.busy.delete(conv.meta.id);
         this.keepAwake();
         this.store.deleteConversation(conv.meta.id);
+        this.scopes?.conversationDeleted(conv.meta.id);
         if (this.scratch) this.safely('scratch folder', () => removeScratch(this.scratch!, conv.meta.id));
         this.broadcast({ t: 'deleted', convId: conv.meta.id });
         this.broadcast({ t: 'conversations', conversations: this.metas() });
@@ -706,6 +820,7 @@ export class App implements ConversationHost {
     this.currentSettings = next;
     this.safely('settings', () => saveSettings(next, this.settingsFile));
     this.keepAwake();
+    this.scopes?.settingsChanged();
     this.scheduler.limitsChanged();
     // Running agents take up what can change without restarting them.
     for (const conv of this.conversations.values()) conv.settingsChanged();

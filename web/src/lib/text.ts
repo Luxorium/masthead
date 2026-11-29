@@ -2,6 +2,7 @@
 // No translations yet; keeping the text here makes wording reviews (and a later translation) one file.
 // Functions take what varies (names, counts, times); everything else is a plain string.
 
+import { noticeProgram, type RateLimitNotice } from '../../../shared/protocol.ts';
 import type { RemoteRole } from './remote/types.ts';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -54,10 +55,65 @@ export const T = {
   },
 
   banner: {
-    limitReached: "You've reached your Claude usage limit.",
-    limitNear: 'You are close to your Claude usage limit.',
+    /** `plan`: whose limit, from the notice's program (`planName`). */
+    limitReached: (plan: string) => `You've reached your ${plan} usage limit.`,
+    limitNear: (plan: string) => `You are close to your ${plan} usage limit.`,
     resets: (when: string) => `It resets ${when}.`,
     dismiss: 'Dismiss',
+  },
+
+  // Chat search and filters, copying an answer, exporting a chat, and keyboard shortcuts (web/src/lib/find).
+  find: {
+    search: 'Search chats',
+    clearSearch: 'Clear search',
+    showOnly: 'Show only',
+    needsYou: 'Needs you',
+    working: 'Working',
+    noMatch: 'No chats match.',
+    showAll: 'Show all chats',
+    shown: (n: number) => (n === 0 ? 'No chats match.' : `${plural(n, 'chat', 'chats')} shown`),
+    alsoInMessages: (n: number) => `${plural(n, 'more', 'more')} found in messages`,
+    inMessages: 'In messages',
+    searching: 'Searching messages…',
+    mayBeMore: 'There may be more. Add a word to narrow the search.',
+    copy: 'Copy',
+    copyAnswer: 'Copy this answer',
+    copied: 'Copied',
+    copyFailedShort: "Couldn't copy",
+    copyFailed: "Couldn't copy. Select the text and copy it instead.",
+    chatMenu: 'Chat options',
+    rename: 'Rename',
+    export: 'Export as Markdown',
+    exporting: 'Preparing…',
+    exported: (file: string) => `Saved ${file}`,
+    opened: (title: string) => `Opened ${title}`,
+    untitled: 'Chat',
+    fileFallback: 'chat',
+    mdFolder: 'Folder',
+    mdStarted: 'Started',
+    mdExported: 'Exported',
+    mdHelper: "Helper's chat",
+    mdIncomplete: 'Earlier messages could not be loaded, so this file starts later in the chat.',
+    mdYou: 'You',
+    mdYourAnswer: 'Your answer',
+    mdProblem: 'Problem:',
+    mdPictures: (n: number) => `(${plural(n, 'picture', 'pictures')}, not included)`,
+    shortcuts: 'Keyboard shortcuts',
+    showShortcuts: 'Show keyboard shortcuts',
+    closeShortcuts: 'Close keyboard shortcuts',
+    singleKeys: 'Use single-key shortcuts',
+    singleKeysHelp: 'Turn this off if the keys get in the way, for example of a screen reader.',
+    shortcutsNote: 'Single keys work when you are not typing. Esc never stops work.',
+    keys: [
+      { key: '?', what: 'Show this list' },
+      { key: '/', what: 'Search chats' },
+      { key: 'j', what: 'Next chat' },
+      { key: 'k', what: 'Previous chat' },
+      { key: 'm', what: 'Go to the message box' },
+      { key: '↑', spoken: 'Up arrow', what: 'In an empty message box: bring back your last message' },
+      { key: 'Esc', what: 'Leave the message box, or close a list, menu or panel' },
+      { key: '1–9', what: 'On a question card: choose that answer' },
+    ],
   },
 
   empty: {
@@ -159,14 +215,18 @@ export const T = {
     levelsGone: 'This chat’s team was removed in Settings. The chat keeps working with these levels, but they can no longer be changed.',
     startedBy: (name: string) => `Started by ${name}`,
     theOne: 'The one you talk to',
-    atATime: 'Helpers at a time',
+    atATime: 'How many can work at once',
     working: (n: number) => `${n} working`,
     queued: (n: number) => `${n} waiting`,
     off: 'Off',
     fewer: (model: string) => `Fewer ${model} helpers`,
     more: (model: string) => `More ${model} helpers`,
     thinking: 'Thinking time',
-    thinkingUpTo: 'Thinking time up to',
+    thinkingUpTo: 'Longest thinking time',
+    /** Under a level of a team whose levels run on different programs. */
+    runsOn: (program: string) => `Runs on ${program}`,
+    /** An agent's model and program, read out in the team outline of a chat whose agents use more than one program. */
+    modelOn: (model: string, program: string) => `${model} on ${program}`,
     task: 'Task',
     loading: 'Loading…',
     nothingYet: 'Nothing yet.',
@@ -179,6 +239,8 @@ export const T = {
     /** The closed line when nothing has been reported. */
     notReported: 'not reported yet',
     used: (pct: number) => `${pct}% used`,
+    /** The closed line when more than one program has reported: whose window it is. */
+    of: (program: string, what: string) => `${program}: ${what}`,
     reached: 'limit reached',
     resets: (when: string) => `Resets ${when}`,
     names: {
@@ -190,6 +252,16 @@ export const T = {
       overage: 'Extra usage',
     } as Record<string, string>,
     other: 'Usage limit',
+    /** A Codex window (`<limit>:<minutes>m`) by its length. */
+    span: (minutes: number) => {
+      if (minutes === 10080) return 'This week';
+      const r = (x: number) => Math.round(x * 10) / 10;
+      if (minutes >= 1440) return plural(r(minutes / 1440), 'day', 'days');
+      if (minutes >= 60) return plural(r(minutes / 60), 'hour', 'hours');
+      return plural(minutes, 'minute', 'minutes');
+    },
+    /** A Codex window of a limit other than the main one. */
+    spanOf: (span: string, limit: string) => `${span} (${limit})`,
   },
 
   settings: {
@@ -200,27 +272,37 @@ export const T = {
     themeLabel: 'Colours',
     keepAwake: 'Keep this computer awake while helpers are working',
     keepAwakeHelp: 'Stops the computer going to sleep on its own while agents work. Closing the lid or choosing Sleep still works.',
+    // Shown only when each agent's programs run in a group of their own (state.agentGroups).
+    keepAgentProcesses: 'Keep agents’ programs running when Masthead restarts',
+    keepAgentProcessesHelp: 'Browsers, servers and other programs a helper left running are kept through a restart or update, until that helper finishes, its chat is deleted, or after 6 hours if it is not woken again. Off: a restart stops them.',
+    memoryLimit: 'Memory limit per agent',
+    memoryLimitHelp: 'If one agent’s programs use more memory than this, that agent alone is stopped and you are told why. Counts memory only, not swap. Codex agents share one program, so for them the limit is not applied.',
+    memoryOff: 'Off',
+    memorySize: (mb: number) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`),
     theme: 'Appearance',
     themeSystem: 'Same as this device',
     themeLight: 'Light',
     themeDark: 'Dark',
     advanced: 'Show team controls',
-    advancedHelp: 'Levels, helpers at a time and thinking time in the team panel. Off keeps things simple.',
+    advancedHelp: 'Levels, how many helpers can work at once and thinking time in the team panel. Off keeps things simple.',
     ask: 'When to ask you',
+    /** `inherit` is named after the programs the teams use: see askWords(). */
     askChoices: {
-      inherit: 'As set in Claude Code',
       default: 'Always ask',
       acceptEdits: 'Ask, except for file edits',
       auto: 'Decide automatically',
       bypassPermissions: 'Never ask (risky)',
     } as Record<string, string>,
     askShort: {
-      inherit: 'Claude Code settings',
       default: 'Always ask',
       acceptEdits: 'Ask except edits',
       auto: 'Automatic',
       bypassPermissions: 'Never ask',
     } as Record<string, string>,
+    askInherit: (program: string) => `As set in ${program}`,
+    askInheritShort: (program: string) => `${program} settings`,
+    askInheritEach: 'As set in each program',
+    askInheritEachShort: 'Each program’s settings',
     bypassWarning: 'Every agent can run any command and change any file without asking.',
     autoEffort: 'Let them decide how long to think',
     autoEffortHelp: 'Everyone starts with short thinking time; the main assistant raises its own, helpers ask the one above them.',
@@ -232,6 +314,20 @@ export const T = {
     minutes: (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`),
     claude: (v: string) => `Claude Code ${v}`,
     claudeMissing: 'Claude Code not found',
+  },
+
+  /** The one-time notice about teams whose helpers leave out connected services (LeanNotice). */
+  leanNotice: {
+    label: 'Connected services for helpers',
+    /** `teams`: the names already listed (leanNoticeBody). */
+    body: (teams: string, many: boolean) =>
+      `In the ${many ? 'teams' : 'team'} ${teams}, the first level of helpers cannot use your connected services, such as a mail account. Since version 0.2.1 new teams let them.`,
+    and: (first: string, last: string) => `${first} and ${last}`,
+    allow: 'Let them use connected services',
+    keep: 'Keep as it is',
+    /** Read out (politely) once answered, when the notice has gone. */
+    allowed: 'Those helpers can now use connected services.',
+    kept: 'Kept as it is.',
   },
 
   effort: {
@@ -263,6 +359,17 @@ export const T = {
     other: 'Something else…',
     answer: 'Answer',
     skip: "Don't answer",
+    /** On the main assistant's own question card (ask_person): what not answering does. */
+    skipAskTitle: (name: string) => `Close it without answering. ${name} is not woken; it hears of it with its next message.`,
+    /** Under a question card, on a computer: the number keys pick options. */
+    keys: (n: number) => (n > 1 ? `Keys 1–${n} choose` : 'Key 1 chooses'),
+    /** Announced when a question arrives, also when focus stays where it was. */
+    asksAnnounce: (name: string, question: string) => `${name} asks: ${question}`,
+    /** In the chat: the main assistant's question card, as asked. */
+    asked: (name: string) => `${name} asked you`,
+    /** In the chat: the person's message that answered a question card. */
+    yourAnswer: 'Your answer',
+    several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
     always: 'Allow for this session',
@@ -421,6 +528,7 @@ export const T = {
     useIt: 'Use it for new chats',
     changeFirst: 'Change it first',
     unusable: (backend: string) => `Needs ${backend}, which is not ready on this computer.`,
+    levelNotReady: (n: number, backend: string) => `Level ${n} needs ${backend}, which is not ready on this computer; the rest of the team works.`,
     inUseConfirm: (name: string, chats: number) =>
       `${chats === 1 ? '1 chat uses' : `${chats} chats use`} the team “${name}”. Remove it anyway? Those chats keep working with the levels they have now.`,
     save: 'Save team',
@@ -430,14 +538,21 @@ export const T = {
   },
   level: {
     title: (n: number, model: string) => (n === 1 ? `Main assistant: ${model}` : `Level ${n} helper: ${model}`),
-    name: 'Name shown',
-    program: 'Agent program',
+    /** In the team list, for a team whose levels run on different programs. */
+    titleOn: (n: number, model: string, program: string) => `${n === 1 ? `Main assistant: ${model}` : `Level ${n} helper: ${model}`} (${program})`,
+    name: 'Name',
+    program: 'Runs on',
+    perLevel: 'Choose a program for each level',
+    programChanged: 'Chats already started keep the program they run on; new chats use the new one.',
+    notReady: (program: string) => `${program} is not ready on this computer, so helpers on this level cannot start. The rest of the team works.`,
     model: 'Model',
-    thinking: 'Thinking time up to',
-    helpers: 'Helpers at a time',
-    helpersNone: 'The main assistant is always one.',
-    light: 'Keep light',
-    lightHint: 'Agents on this level run light: they cannot use your connected services and tools, so they start faster and use less.',
+    /** With automatic thinking on, the level's thinking time is the most it may use. */
+    thinking: 'Longest thinking time',
+    thinkingFixed: 'Thinking time',
+    helpers: 'How many can work at once',
+    helpersNone: 'There is always one main assistant.',
+    light: 'Leave out connected services',
+    lightHint: 'Agents on this level cannot use the services and tools you connected (such as a mail account), so they start faster and use less.',
     colour: 'Colour',
     add: 'Add a helper level',
     removeLevel: 'Remove this level',
@@ -454,9 +569,8 @@ export const T = {
     noModel: (n: number) => `Choose a model for level ${n}.`,
     modelGone: (n: number, model: string) => `Level ${n} uses ${model}, which this program no longer offers. Choose another model.`,
     thinkingNotOffered: (n: number) => `The model of level ${n} does not offer that thinking time. Choose a shorter one.`,
-    helpersRange: (n: number, max: number) => `Level ${n} may have from 0 to ${max} helpers at a time.`,
-    helpersZero: (n: number) => `Level ${n} has 0 helpers at a time, so the levels after it would never start. Remove them or allow at least 1.`,
-    oneProgram: 'Every level of a team uses the same agent program for now.',
+    helpersRange: (n: number, max: number) => `On level ${n}, from 0 to ${max} can work at once.`,
+    helpersZero: (n: number) => `On level ${n}, none can work at once, so the levels after it would never start. Remove them or allow at least 1.`,
     programNotReady: (label: string) => `${label} is not ready on this computer, so this team cannot start yet.`,
   },
   chip: {
@@ -478,14 +592,53 @@ export const T = {
 
   wants: {
     Bash: 'wants to run a command',
+    shell: 'wants to run a command',
     Write: 'wants to write a file',
     Edit: 'wants to edit a file',
     NotebookEdit: 'wants to edit a notebook',
+    apply_patch: 'wants to change files',
     Read: 'wants to read a file',
     WebFetch: 'wants to fetch a web page',
     WebSearch: 'wants to search the web',
     other: (tool: string) => `wants to use ${tool}`,
   } as { [tool: string]: string | ((tool: string) => string); other: (tool: string) => string },
+
+  /** File changes drawn as diffs (tool lines and approval cards), and shell commands. */
+  diff: {
+    /** Before a file's path: finished, happening now, and asked for (an approval card, or a failed call). */
+    verb: {
+      edit: ['Edited', 'Editing', 'Edit'],
+      write: ['Wrote', 'Writing', 'Write'],
+      create: ['Created', 'Creating', 'Create'],
+      delete: ['Deleted', 'Deleting', 'Delete'],
+      move: ['Moved', 'Moving', 'Move'],
+      cell: ['Edited', 'Editing', 'Edit'],
+    } as Record<string, readonly [string, string, string]>,
+    /** Between a moved file's old and new path, for screen readers (an arrow is shown). */
+    to: 'to',
+    counts: (added: number, removed: number) => `+${added} −${removed}`,
+    countsSaid: (added: number, removed: number) => `${plural(added, 'line', 'lines')} added, ${removed} removed`,
+    lines: (n: number) => plural(n, 'line', 'lines'),
+    /** Read out before each added or removed line (the page shows + and −). */
+    added: 'Added:',
+    removed: 'Removed:',
+    fromLine: (n: number) => `Line ${n}`,
+    skipped: 'Lines skipped',
+    showAll: (n: number) => `Show all ${n} lines`,
+    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown.`,
+    binary: 'This looks like binary content, so it is not shown.',
+    empty: 'Empty file.',
+    everyMatch: 'Applies to every match in the file.',
+    cell: {
+      replace: (id?: string) => (id ? `New text for cell ${id}` : 'New text for a cell'),
+      insert: (id?: string) => (id ? `New cell after cell ${id}` : 'New cell at the top'),
+      delete: (id?: string) => (id ? `Delete cell ${id}` : 'Delete a cell'),
+    },
+    grantRoot: (root: string) => `Also asks to write anywhere in ${root} for the rest of this session.`,
+    region: 'Changes',
+    command: 'Command',
+    inFolder: (cwd: string) => `In ${cwd}`,
+  },
 
   /** How long a helper has been on what it is doing (team outline, the chat's "waiting for" line); the lead's open question. */
   progress: {
@@ -538,6 +691,35 @@ export const T = {
     slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
+    /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
+    tokens: 'Tidy an assistant’s memory when it reaches',
+    tokensChoice: (amount: string) => `${amount} tokens`,
+    tokensDefault: (amount: string) => `${amount} tokens (default)`,
+    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    /** The tidying history in the team panel (store.compactHistory). */
+    historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
+    historyArchived: (n: number) => `archived ${n}`,
+    historyCompacted: (n: number) => `compacted ${n}`,
+    historyFailedCount: (n: number) => `${n} could not be compacted`,
+    historyNothing: 'nothing to do',
+    historyCancelled: 'cancelled',
+    historyList: 'Earlier tidying',
+    historyArchivedNames: (names: string) => `Archived: ${names}`,
+    historyCompactedNames: (names: string) => `Compacted: ${names}`,
+    historyFailedOne: (name: string, why: string) => `${name} could not be compacted: ${why}`,
+    historyTook: (ms: number) => {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return `took ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`}`;
+    },
+    /** What set a run off (CompactTrigger). */
+    triggers: {
+      person: 'You typed /compact',
+      'turn-end': 'The main assistant finished a reply',
+      report: 'A helper’s report reached the main assistant',
+      finished: 'A helper finished its work',
+      timer: 'A regular check while the team worked',
+      'helper-memory': 'A helper’s memory was full',
+    } as Record<string, string>,
   },
 
   errors: {
@@ -568,4 +750,34 @@ export function programName(id: string, label?: string): string {
   if (label) return label;
   const known: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', fake: 'the test program' };
   return known[id] ?? id.replace(/[-_]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/**
+ * Whose usage limit a notice is about: its program as `noticeProgram` finds it (the rule the usage meter
+ * and the server use), "Claude" for Claude Code, else the program's name (`label` gives its label).
+ */
+export function planName(n: Pick<RateLimitNotice, 'backend' | 'type'>, label?: (id: string) => string | undefined): string {
+  const id = noticeProgram(n);
+  return id === 'claude-code' ? 'Claude' : programName(id, label?.(id));
+}
+
+/**
+ * A "When to ask you" choice in words; `short` for the line under the message box. `inherit` follows
+ * the programs' own settings, so it names the programs the teams run on (`programs`, by name): one
+ * program by its name, more than one as "each program", none as Claude Code (the default team).
+ */
+export function askWords(mode: string, programs: readonly string[], short = false): string {
+  if (mode === 'inherit') {
+    if (programs.length > 1) return short ? T.settings.askInheritEachShort : T.settings.askInheritEach;
+    const name = programs[0] ?? programName('claude-code');
+    return short ? T.settings.askInheritShort(name) : T.settings.askInherit(name);
+  }
+  return (short ? T.settings.askShort : T.settings.askChoices)[mode] ?? mode;
+}
+
+/** The connected-services notice for these teams (their names): “A”, “B” and “C”. */
+export function leanNoticeBody(teams: readonly string[]): string {
+  const names = teams.map((t) => `“${t}”`);
+  const list = names.length > 1 ? T.leanNotice.and(names.slice(0, -1).join(', '), names.at(-1)!) : (names[0] ?? '');
+  return T.leanNotice.body(list, names.length > 1);
 }

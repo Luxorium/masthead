@@ -1,7 +1,7 @@
 // Pure logic for showing progress without asking: how long a helper has been on what it is doing,
 // and whether the lead's last question is still waiting for the person. No Svelte state here, so it
 // is tested directly (web/test/progress.test.ts); progress.svelte.ts keeps the live marks.
-import type { AgentInfo, Item } from '../../../shared/protocol.ts';
+import { isAskTool, type AgentInfo, type Item } from '../../../shared/protocol.ts';
 import { T } from './text.ts';
 
 /**
@@ -100,6 +100,8 @@ export function openQuestion(items: Item[]): string | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!;
     if (it.kind === 'user') return null; // the person has written since
+    // It asked with its question card (ask_person): the card is the pointer, open or closed by the person.
+    if (it.kind === 'tool' && isAskTool(it.name)) return null;
     if (it.kind === 'text' && endsWithQuestion(it.text)) return i < items.length - 1 ? it.id : null; // only once something came after it
   }
   return null;

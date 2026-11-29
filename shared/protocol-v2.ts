@@ -2,7 +2,7 @@
 // version 1 (shared/protocol.ts). Kept in its own file while shared/protocol.ts is being reworked by
 // another change; the two merge into one file before 0.2.0. Nothing in here may import Node or DOM APIs.
 // Agreed with the page side (charlie, web.md section 2; core.md section 7).
-import type { AgentInfo, ClientMsg, CompactState, ConversationMeta, Draft, Effort, Item, PermissionRequest, ServerMsg } from './protocol.js';
+import type { AgentInfo, ClientMsg, CompactRun, CompactState, ConversationMeta, Draft, Effort, Item, PermissionRequest, ServerMsg } from './protocol.js';
 
 export const PROTOCOL_VERSION = 2;
 
@@ -78,6 +78,8 @@ export type ClientMsgV2 =
   | { t: 'restore_agent'; convId: string; agentId: string }
   /** This conversation's automatic tidying on or off (meta.autoCompact). Local and full devices only. */
   | { t: 'auto_compact'; convId: string; on: boolean }
+  /** 0.3.0: search the text of saved chats (server/app/search.ts); answered with `search_results`. Any role that reads. */
+  | { t: 'search'; query: string; ref?: string }
   | ClientMsg;
 
 /** A per-conversation event as sent to a subscriber: version 1's event plus its sequence number. */
@@ -108,7 +110,7 @@ export type ServerMsgV2 =
   | { t: 'items'; convId: string; agentId: string; items: Item[]; draft: Draft | null; cursor?: number | null; more?: boolean }
   | { t: 'error'; code: ErrorCode; message: string; ref?: string }
   /** The team-compaction state of a conversation, on every change (null: none under way). */
-  | { t: 'compact'; convId: string; compact: CompactState | null }
+  | { t: 'compact'; convId: string; compact: CompactState | null; history?: CompactRun[] }
   /** The conversation's archived agents, after a compaction or restore. */
   | { t: 'archived'; convId: string; agents: AgentInfo[] }
   | { t: 'archive_items'; convId: string; agentId: string; items: Item[]; cursor?: number | null; more?: boolean }
@@ -116,5 +118,7 @@ export type ServerMsgV2 =
   | { t: 'backends'; backends: BackendStatusV2[] }
   /** Remote access state, to local tabs only (shape: server/remote/access.ts RemoteState). */
   | { t: 'remote'; remote: Record<string, unknown> }
+  /** 0.3.0: the answer to `search`, to the asking tab only; at most one hit per chat. An older page never asks. */
+  | { t: 'search_results'; ref?: string; hits: Array<{ convId: string; agentId: string; itemId: string; snippet: string }>; partial: boolean }
   | { t: 'remote_audit'; entries: Array<{ ts: number; event: string; nodeId?: string; nodeName?: string; user?: string; address?: string; detail?: string }> }
   | ServerMsg;

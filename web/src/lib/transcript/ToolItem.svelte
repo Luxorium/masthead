@@ -4,6 +4,8 @@
   import { toolLine } from '../tools.ts';
   import { store } from '../store.svelte.ts';
   import Thumbs from '../images/Thumbs.svelte';
+  import DiffView from './DiffView.svelte';
+  import { changeStat, fileChanges, shellCommand } from '../diff.ts';
 
   let { item }: { item: Extract<Item, { kind: 'tool' }> } = $props();
 
@@ -15,6 +17,10 @@
     if (open && clipped && store.viewAgent) store.fetchFull(store.viewAgent.id, item.id);
   }
   const line = $derived(toolLine(item.name, item.input, !item.done));
+  /** A file change drawn as a diff, or a shell command as its text; anything else stays JSON. */
+  const files = $derived(fileChanges(item.name, item.input));
+  const command = $derived(files ? null : shellCommand(item.name, item.input));
+  const stat = $derived(files ? changeStat(files) : null);
 
   function pretty(value: unknown): string {
     if (typeof value === 'string') return value;
@@ -31,6 +37,10 @@
     {#if !item.done}<span class="dot running"></span>{/if}
     <span class="verb">{line.verb}</span>
     {#if line.target}<span class="target mono">{line.target}</span>{/if}
+    {#if stat}
+      <span class="stat mono" aria-hidden="true">({stat.kind === 'counts' ? T.diff.counts(stat.added, stat.removed) : T.diff.lines(stat.n)})</span>
+      <span class="sr-only">{stat.kind === 'counts' ? T.diff.countsSaid(stat.added, stat.removed) : T.diff.lines(stat.n)}</span>
+    {/if}
     {#if item.isError}<span class="failed">{T.transcript.failed}</span>{/if}
     <span class="chev">{open ? '▾' : '›'}</span>
   </button>
@@ -40,8 +50,17 @@
   {/if}
   {#if open}
     <div class="tool-body">
-      <div class="tool-label">{T.transcript.input}</div>
-      <pre>{pretty(item.input)}</pre>
+      {#if files}
+        <DiffView {files} tense={item.isError ? 'asked' : item.done ? 'done' : 'live'} />
+      {:else if command}
+        <div class="tool-label">{T.diff.command}</div>
+        {#if command.description}<p class="cmd-desc">{command.description}</p>{/if}
+        <pre class="cmd">{command.command}</pre>
+        {#if command.cwd}<div class="cwd mono">{T.diff.inFolder(command.cwd)}</div>{/if}
+      {:else}
+        <div class="tool-label">{T.transcript.input}</div>
+        <pre>{pretty(item.input)}</pre>
+      {/if}
       {#if item.result !== undefined}
         <div class="tool-label">{T.transcript.result}</div>
         <pre>{item.result || T.transcript.empty}</pre>
@@ -78,6 +97,10 @@
     color: var(--text);
     opacity: 0.85;
   }
+  .stat {
+    flex: none;
+    font-size: 12.5px;
+  }
   .failed {
     flex: none;
     color: var(--bad);
@@ -108,6 +131,21 @@
     overflow: auto;
     font: 12.5px/1.5 var(--mono);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .tool-body .cmd {
+    padding-bottom: 6px;
+  }
+  .cmd-desc {
+    margin: 0;
+    padding: 4px 12px 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .cwd {
+    padding: 0 12px 10px;
+    font-size: 12px;
+    color: var(--muted);
     overflow-wrap: anywhere;
   }
   .tool-images {

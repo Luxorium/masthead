@@ -14,14 +14,17 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 |---|---|
 | **Node.js** | "Install Node.js 22 or newer." |
 | **Claude Code** | Not found: "Install Claude Code (https://code.claude.com/docs/en/setup) and sign in by running `claude` once." Found but its version could not be read: "Check that `<path> --version` works." |
+| **Codex** (and any other agent program one of your teams uses) | One line each, saying its version, whether it is signed in and which teams use it. If no team uses it, it is only a note. A `[WARN]` when only helper levels use it and it is not ready: those helpers cannot start. A `[FAIL]` when it is a team's main assistant's program and not ready: that team cannot start. The `fix:` line is the program's own message, for example "Codex is not signed in. Run `codex login`." |
 | **Config folder**, **Data folder** | "does not exist yet (made on first start)" is fine. Not a folder: "Move … out of the way." Not writable: "Make … writable by your user." |
 | **Secret** | "does not exist yet (made on first start)" is fine. A folder: "Remove …; a new secret is made on the next start." Readable by others (macOS, Linux): "Restart Masthead: a secret others could read is replaced with a new one (sign in again with masthead)." Windows, reachable by others: "Delete … and restart Masthead; a new private secret is made." |
 | **Port 7717** (or the port your service uses) | "in use by another program": "Stop that program, or use another port: masthead --port <n>." "served by this Masthead" is fine. |
 | **Service** | "not installed" is fine if you start Masthead yourself; to start it at login: `masthead service install`. Installed but not running: `masthead service install`. "written by an older Masthead" (it lacks the out-of-memory setting or the record of why it stopped): run `masthead service install` (or `scripts/install.sh` again) once. |
-| **Service memory** | Linux, while the service runs: how much memory Masthead and the programs its agents started use, and how many there are. A `[WARN]` past half the computer's memory: close browsers or tools the agents left open, or restart Masthead when nothing is working. |
+| **Service memory** | Linux, while the service runs: how much memory the programs inside Masthead's service use, how many other programs run there, and the biggest ones by name. When each agent has its own group (next line), this is Masthead itself; otherwise it includes everything the agents started. Memory the system only borrows for files is not counted. A `[WARN]` past half the computer's memory: close chats you no longer need and ask agents to close programs they have finished with. |
+| **Agent processes** | How each agent's programs (its browser, commands and so on) are kept together so a stop ends all of them. On Linux, when Masthead runs as the service, it says "each agent in its own systemd scope": every agent's programs run in a separate group of their own, so one agent using too much memory is stopped alone and Masthead carries on. It lists how many run and the memory of the biggest ones, any kept from before the last restart, the memory limit per agent and whether programs are kept through a restart. Otherwise it says why not (for example Masthead was started by hand, or it is macOS or Windows); that is fine and nothing needs doing. A `[WARN]` "systemd-run was not found": install systemd's `systemd-run` if you want separate groups. A `[WARN]` "high": stop agents you no longer need, or set a **Memory limit per agent** in Settings. |
 | **Temporary folder** | A `[WARN]` when `/tmp` is a small or nearly full memory disk (tmpfs). Agents now keep their scratch files in Masthead's own folder, but other programs may still fill `/tmp`. |
 | **SDK private binary** | A `[WARN]`, not a failure: an unused private copy of Claude Code was installed with Masthead. Harmless, but you can reinstall without it: run the install command from [Installing Masthead](installing.md) again (it includes `--os=none --cpu=none`). |
 | **Keep awake** | The tool that keeps the computer awake was not found, so it may sleep while agents work. On Linux: "Install systemd (systemd-inhibit), or keep the computer awake yourself". See [Keeping the computer awake](keeping-awake.md). |
+| **Log file** | Never a problem: where Masthead's own log is and how big it is (see [Masthead's own log](#mastheads-own-log) below). "made on the next start" means Masthead has not run since it was installed or updated. |
 | **Scratch folders** | How much the agents' scratch folders hold (their temporary files and browser profiles), and the three largest chats. A `[WARN]` past 5 GB. A chat's folder goes when you delete the chat, and when Masthead starts once the chat has been idle 7 days; delete chats you no longer need, or remove a chat's folder (the fix line names where they are) when none of its agents is working. |
 
 ## Common problems
@@ -76,7 +79,88 @@ with the tools and browsers they had open. Afterwards the main assistant gets a 
 with the list of helpers the restart stopped, and carries on; a message of yours that was never
 answered is sent again once. If the system recorded why (for example it ran out of memory), the
 chat says so. If it was memory, close what the agents left open and run `masthead doctor` (see
-**Service memory** above).
+**Service memory** and **Agent processes** above).
+
+On Linux, when Masthead runs as the service, Settings has **Keep agents’ programs running when
+Masthead restarts**. With it on, browsers, servers and other programs an agent (a helper or the main
+assistant) left running are kept through a restart or update, for that agent: until it finishes, its chat is deleted, you press
+**Stop all**, or 6 hours pass without it being woken. The agents themselves still
+stop and are woken as usual. With it off (the default) a restart stops everything, as before. A helper
+the restart cut off, and the main assistant when it is asked to carry on, are told in one short line
+whether the programs they had left running are still running or were stopped.
+
+### A helper "Stopped because it ran out of memory"
+
+This happens on Linux when Masthead runs as the service, where each agent's programs have a group of
+their own. The helper shows as failed, and the main chat says, for example, "Bravo: Stopped because it
+ran out of memory: its programs passed the limit of 2 GB per agent, so the system stopped them. A
+message resumes it." Only that helper was stopped: Masthead, the main assistant and the other
+helpers carry on, and the main assistant is told too.
+
+- **"passed the limit of … per agent"**: the limit is your setting **Memory limit per agent** in
+  Settings. Raise it or set it to Off, or ask for the work to be done with less (for example, fewer
+  browser tabs at once).
+- **"the computer had none left"**: the whole computer ran out of memory. Close programs and chats
+  you do not need; `masthead doctor` shows what uses the most.
+
+Then send the helper a message, or ask the main assistant to wake it: it carries on with what it
+remembers. Masthead does not restart it by itself, because memory is probably still short.
+
+> Checked on Linux on 2026-11-28 with a test copy of Masthead: a helper that went over a 1 GB limit
+> was stopped alone, the main chat said why, and the main assistant and Masthead carried on. A whole
+> computer running out of memory has not been tried.
+
+### Masthead's own log
+
+Masthead writes its own notes (starting, stopping, problems it met) to `masthead.log` in its data
+folder: `~/.local/share/masthead/masthead.log` on Linux, `~/Library/Application Support/Masthead/masthead.log`
+on macOS, `%LOCALAPPDATA%\Masthead\masthead.log` on Windows (`masthead doctor` shows the exact path
+on its **Log file** line). The newest lines are at the end. It is kept small: past 1 MB the file is
+renamed `masthead.log.1` (replacing an older one) and a new one is started. What agents do is not written there. Attach the end of it when you report a
+problem, after checking it holds nothing you want to keep private. On Linux the service also writes
+to the system journal: `journalctl --user -u masthead.service`.
+
+### Turning off the separate groups for agents (Linux)
+
+If agents do not start properly when Masthead runs as the service, or you want the old way back, you
+can switch the separate groups off. Agents then run inside Masthead's service, exactly as in earlier
+versions, and the two settings about agents' programs disappear.
+
+1. Run `systemctl --user edit masthead.service`. An editor opens.
+2. Add these two lines where it says to, then save and close:
+
+   ```
+   [Service]
+   Environment=MASTHEAD_AGENT_SCOPES=off
+   ```
+
+3. When no helper is working, run `systemctl --user restart masthead.service`.
+4. `masthead doctor` now says "switched off with MASTHEAD_AGENT_SCOPES=off" on its **Agent processes**
+   line.
+
+To switch them back on, run `systemctl --user revert masthead.service`, then restart it as in step 3.
+
+You may not need this: if Masthead cannot make a group for an agent, it starts that agent the old way
+by itself, notes it once in its log, and tries again 10 minutes later. (These steps use systemd's own
+commands; they have not been tried with Masthead.)
+
+### "Codex stopped unexpectedly"
+
+All Codex agents share one Codex program that Masthead runs in the background. If it ends without
+Masthead asking (another program stopped it, or the computer ran out of memory), Masthead starts it
+again within a few seconds:
+
+- An agent that was working gets this notice, and is asked to carry on where it was. For a helper,
+  the main chat shows the same line with the helper's name. Something it
+  had sent shortly before may be sent to it again, with a note to check before repeating work.
+- A permission card that was open goes away; the agent asks again if it still needs to.
+- Agents that were not working are told nothing; they pick up again the next time they are needed.
+
+"Codex stopped again while this agent was working" means it stopped a second time during the same
+piece of work: the agent is not asked to carry on twice, so send it a message to carry on. "Kept
+stopping when Masthead started it again" means Codex stopped three times within two minutes, so
+Masthead stopped trying; check that `codex` works in a terminal, then send a message to try again.
+Scripts that stop programs by name (for example `pkill -f codex`) also stop Masthead's Codex.
 
 ### "Masthead needs Claude Code to work"
 
@@ -90,6 +174,18 @@ Masthead could not find Claude Code, or Claude Code is not signed in.
 If you installed Claude Code while Masthead was running as a service, run `masthead service install`
 again so the service finds it. `masthead doctor` shows where Masthead looks.
 
+### "… is not ready on this computer, so helpers on this level cannot start"
+
+A team uses Codex (or Claude Code) for some helper levels, and that program is missing or signed
+out. The rest of the team works, and the main assistant does that work itself.
+
+1. Sign in to the program (for Codex: run `codex login` in a terminal), or install it.
+2. In the settings, under **Agents on this computer**, press **Check again**.
+3. Or edit the team and choose another program for that level under **Runs on** (see
+   [Teams and agent programs](teams-and-agent-programs.md#using-both-programs-in-one-team)).
+
+`masthead doctor` shows the same problem as a `[WARN]` line for that program.
+
 ### "Masthead isn't answering" or "Not connected"
 
 The page lost Masthead. Run `masthead status`; if it is not running, run `masthead`. If it does not
@@ -97,7 +193,8 @@ start, run `masthead serve` in a terminal to see why.
 
 ### "You've reached your Claude usage limit."
 
-Your Claude plan's limit was reached. Helpers pause (**Paused until … · usage limit**) and carry on by
+Your Claude plan's limit was reached (with Codex it says **your Codex usage limit**: your Codex
+plan's limit). Helpers pause (**Paused until … · usage limit**) and carry on by
 themselves when it resets. Nothing is lost.
 
 ### Something else
