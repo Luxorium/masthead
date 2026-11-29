@@ -143,6 +143,9 @@ export class Store {
   private forgetting = false;
   /** `state.backends` (protocol v2) and the answer to `check_backends`. */
   backends = $state<Record<string, unknown>[]>([]);
+  /** `state.agentGroups`: each agent's programs run in a group of their own (Linux service), so the
+   *  settings `keepAgentProcesses` and `agentMemoryLimitMb` apply. False elsewhere and on older servers. */
+  agentGroups = $state(false);
   private listeners = new Map<string, Set<(msg: Record<string, unknown>) => void>>();
 
   /**
@@ -456,6 +459,7 @@ export class Store {
     const extra = state as AppState & { remote?: Record<string, unknown>; backends?: Record<string, unknown>[] };
     this.remote = extra.remote ?? null;
     this.backends = extra.backends ?? [];
+    this.agentGroups = state.agentGroups === true;
     this.settings = state.settings;
     this.conversations = state.conversations;
     this.pending = state.pending ?? [];

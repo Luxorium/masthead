@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Backend, PermissionAnswer, PermissionAsk, ToolDef } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope, ToolDef } from '../backends/types.js';
 import {
   CLAUDE_PROFILE,
   EFFORTS,
@@ -49,6 +49,11 @@ export interface ConversationHost {
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
   scratchDir?(convId: string): string | undefined;
+  /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
+  processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
+  agentProcessesEnded?(convId: string, agentId: string): void;
+  conversationStopped?(convId: string): void;
+  restartLine?(convId: string, agentId: string, cutOff: boolean): string | null;
   /** Tests replace the clock; the app uses the real one. */
   clock?: Clock;
   /** An agent's transcript from storage (for read_archive). */
@@ -281,7 +286,10 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) }));
+      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
+      // What the restart did to the programs it had left running, told with its next message.
+      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId === null || info.error === CLOSED_WHILE_WORKING) ?? null;
+      conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
     for (const id of stopped) {
@@ -601,6 +609,8 @@ export class Conversation implements AgentHost, TeamActions {
   stopAll(): void {
     this.stopAgent(this.lead.id, 'Stopped by the person.');
     this.settle(this.lead);
+    // Programs agents left running (and any kept from before a restart) go too.
+    this.host.conversationStopped?.(this.meta.id);
   }
 
   /** A sub-agent that is not running and whose tier is off: it could only queue for ever. */
@@ -669,6 +679,12 @@ export class Conversation implements AgentHost, TeamActions {
   scratchDir(_agent: Agent): string | undefined {
     return this.host.scratchDir?.(this.meta.id);
   }
+  processScope(agent: Agent): ProcessScope | undefined {
+    return this.host.processScope?.(this.meta.id, agent.id, agent.name);
+  }
+  processesEnded(agent: Agent): void {
+    this.host.agentProcessesEnded?.(this.meta.id, agent.id);
+  }
   parentName(agent: Agent): string | null {
     return this.parent(agent)?.name ?? null;
   }
@@ -733,7 +749,9 @@ export class Conversation implements AgentHost, TeamActions {
     parent.addItem({ kind: 'notice', level: 'info', text: `"${agent.name}" has finished its turn but is waiting on a background command; its report comes when that ends (at most ${BACKGROUND_WAIT_MS / 60_000} minutes).` });
   }
 
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean): void {
+    // A helper out of memory: the person sees it in the main chat too, not only in the helper's row.
+    if (outOfMemory && !this.isLead(agent)) this.lead.addItem({ kind: 'notice', level: 'error', text: `${agent.name}: ${message}` });
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
@@ -1189,6 +1207,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (this.archivedAgent(a) && a.info.archived === undefined) {
         a.info.archived = now;
         this.host.agentChanged(this, a);
+        this.host.agentProcessesEnded?.(this.meta.id, a.id);
       }
     }
     this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });

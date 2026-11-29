@@ -200,6 +200,13 @@ export const T = {
     themeLabel: 'Colours',
     keepAwake: 'Keep this computer awake while helpers are working',
     keepAwakeHelp: 'Stops the computer going to sleep on its own while agents work. Closing the lid or choosing Sleep still works.',
+    // Shown only when each agent's programs run in a group of their own (state.agentGroups).
+    keepAgentProcesses: 'Keep agents’ programs running when Masthead restarts',
+    keepAgentProcessesHelp: 'Browsers, servers and other programs a helper left running are kept through a restart or update, until that helper finishes, its chat is deleted, or after 6 hours if it is not woken again. Off: a restart stops them.',
+    memoryLimit: 'Memory limit per agent',
+    memoryLimitHelp: 'If one agent’s programs use more memory than this, that agent alone is stopped and you are told why. Counts memory only, not swap. Codex agents share one program, so for them the limit is not applied.',
+    memoryOff: 'Off',
+    memorySize: (mb: number) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`),
     theme: 'Appearance',
     themeSystem: 'Same as this device',
     themeLight: 'Light',

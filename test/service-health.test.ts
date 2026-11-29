@@ -157,8 +157,19 @@ test('usage: systemctl show and the cgroup give memory and child processes', () 
   assert.deepEqual(parseUsageShow('ActiveState=active\nMemoryCurrent=[not set]\nControlGroup=\n'), { memoryBytes: null, cgroup: null });
   const run = () => ({ status: 0, stdout: 'ActiveState=active\nMemoryCurrent=3971000000\nControlGroup=/user.slice/m.service\n', stderr: '' });
   const files: Record<string, string> = { '/sys/fs/cgroup/user.slice/m.service/cgroup.procs': '10\n11\n12\n' };
-  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), { memoryBytes: 3971000000, children: 2 });
-  assert.deepEqual(serviceUsage(run, () => { throw new Error('ENOENT'); }), { memoryBytes: 3971000000, children: null });
+  // Without memory.stat: MemoryCurrent as before.
+  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), { memoryBytes: 3971000000, children: 2, largest: [] });
+  assert.deepEqual(serviceUsage(run, () => { throw new Error('ENOENT'); }), { memoryBytes: 3971000000, children: null, largest: [] });
+  // With it: programs' own memory (anon), not page cache; the largest programs by RssAnon, summed by name.
+  files['/sys/fs/cgroup/user.slice/m.service/memory.stat'] = 'anon 1500000000\nfile 2400000000\n';
+  files['/proc/10/status'] = 'Name:\tnode\nRssAnon:\t  200000 kB\n';
+  files['/proc/11/status'] = 'Name:\tchromium\nRssAnon:\t  500000 kB\n';
+  files['/proc/12/status'] = 'Name:\tchromium\nRssAnon:\t  300000 kB\n';
+  assert.deepEqual(serviceUsage(run, (p) => files[p] ?? (() => { throw new Error('ENOENT'); })()), {
+    memoryBytes: 1500000000,
+    children: 2,
+    largest: [{ name: 'chromium', bytes: 800000 * 1024 }, { name: 'node', bytes: 200000 * 1024 }],
+  });
   assert.equal(serviceUsage(() => ({ status: 1, stdout: '', stderr: 'no bus' })), null);
 });
 
@@ -188,10 +199,10 @@ const find = async (d: DoctorDeps, name: string) => (await doctor(d)).find((c) =
 
 test('doctor: service memory is a warning from half the RAM, with the child processes', async () => {
   const low = await find(deps({ totalMemory: 8 * GB, serviceUsage: () => ({ memoryBytes: 2 * GB, children: 130 }) }), 'Service memory');
-  assert.deepEqual([low?.ok, low?.warn, low?.detail], [true, undefined, "2.0 GB of 8.0 GB RAM, 130 child processes (agents' tools and browsers)"]);
-  const high = await find(deps({ totalMemory: 7.7 * GB, serviceUsage: () => ({ memoryBytes: 3.9 * GB, children: 130 }) }), 'Service memory');
+  assert.deepEqual([low?.ok, low?.warn, low?.detail], [true, undefined, '2.0 GB of 8.0 GB RAM in use by programs, 130 other processes']);
+  const high = await find(deps({ totalMemory: 7.7 * GB, serviceUsage: () => ({ memoryBytes: 3.9 * GB, children: 130, largest: [{ name: 'cc1plus', bytes: 2 * GB }, { name: 'node', bytes: 0.5 * GB }] }) }), 'Service memory');
   assert.equal(high?.warn, true);
-  assert.match(high?.detail ?? '', /^3\.9 GB of 7\.7 GB RAM, 130 child processes .*: high/);
+  assert.match(high?.detail ?? '', /^3\.9 GB of 7\.7 GB RAM in use by programs, 130 other processes; largest: cc1plus 2\.0 GB, node 512 MB: high/);
   assert.equal(await find(deps({ totalMemory: 8 * GB, serviceUsage: () => null }), 'Service memory'), undefined, 'not running: no line');
   assert.equal(await find(deps({ totalMemory: 8 * GB }), 'Service memory'), undefined);
 });

@@ -15,9 +15,10 @@ import {
   type SpawnOptions as SdkSpawnOptions,
   type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
-import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
+import { realTreeDeps, type TreeDeps } from '../proctree.js';
+import { startProgram, withoutServiceVars } from '../scoped.js';
 import { EFFORTS, type Effort, type Question } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, ScopeOutcome, Session, SessionEvents, SessionSpec } from '../types.js';
 import { agentEnv } from './env.js';
 import { MCP_NAME, mcpServer } from './mcp.js';
 
@@ -162,6 +163,8 @@ export class ClaudeSession implements Session {
   private turnError: string | undefined;
   private turnApiError: string | undefined;
   private context = 0;
+  /** With a scope: settles when the process has exited, with what its scope says when nobody asked it to end. */
+  private procEnd: Promise<ScopeOutcome | null> | null = null;
   /** A compaction asked for with compact(): the id of its `/compact` message, and how to settle it. */
   private compacting: { id: string; resolve: () => void; reject: (e: Error) => void } | null = null;
 
@@ -220,15 +223,31 @@ export class ClaudeSession implements Session {
     this.stderrTail = (this.stderrTail + data).slice(-STDERR_KEEP);
   }
 
-  /** Starts Claude Code in its own process tree; the SDK's kill ends the whole tree. */
+  /**
+   * Starts Claude Code in its own process tree, and in its own scope when the spec has one
+   * (service/scopes.ts); the SDK's kill ends the whole tree and the scope.
+   */
   private spawnProcess(o: SdkSpawnOptions): SpawnedProcess {
     const deps = this.opts.treeDeps ?? realTreeDeps;
-    const child = spawnTree(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] }, deps);
+    const scope = this.spec.scope;
+    // The service's own systemd variables stay with the service (scoped.ts SERVICE_VARS).
+    const env = withoutServiceVars(o.env as NodeJS.ProcessEnv);
+    const started = startProgram(o.command, o.args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }, scope, deps);
+    const child = started.child;
+    if (scope) {
+      this.procEnd = new Promise((resolve) => {
+        child.once('exit', () => {
+          // An end nobody asked for: ask the scope whether the out-of-memory killer did it.
+          if (this.closeRequested) resolve(null);
+          else void scope.outcome().then(resolve, () => resolve(null));
+        });
+      });
+    }
     // A custom spawner gets no stderr handling from the SDK: read it here (the missing-session check needs it).
     child.stderr?.setEncoding('utf8');
     child.stderr?.on('data', (d: string) => this.onStderr(d));
     // The SDK aborts this after its graceful-close window (stdin EOF, ~2 s): then end the tree.
-    o.signal?.addEventListener('abort', () => killTree(child, deps), { once: true });
+    o.signal?.addEventListener('abort', () => started.stop(), { once: true });
     return {
       stdin: child.stdin!,
       stdout: child.stdout!,
@@ -242,7 +261,7 @@ export class ClaudeSession implements Session {
         return child.signalCode;
       },
       kill: () => {
-        killTree(child, deps);
+        started.stop();
         return true;
       },
       on: ((event: 'exit' | 'error', listener: (...a: any[]) => void) => void child.on(event, listener)) as SpawnedProcess['on'],
@@ -347,11 +366,15 @@ export class ClaudeSession implements Session {
     this.compacting?.reject(new Error(failure ?? 'Claude Code ended during compaction.'));
     this.compacting = null;
     if (this.closeRequested) return; // we asked it to end
+    // In a scope: why it ended (the out-of-memory killer?), once the process has gone. At most 5 s.
+    const scoped = this.procEnd ? await Promise.race([this.procEnd, new Promise<null>((r) => setTimeout(() => r(null), 5_000).unref?.())]) : null;
+    if (this.closeRequested) return;
+    const outOfMemory = scoped?.outOfMemory ? scoped : undefined;
     // A resume whose session no longer exists: Claude Code reports it only as text, so the rule is
     // narrow: a resume that ended before the session started, whose output names the missing session.
     const sessionMissing =
       !!this.spec.resume && !this.sawInit && (this.missingSaid || MISSING_SESSION.test(failure ?? '') || MISSING_SESSION.test(this.stderrTail));
-    this.ev.exited({ failure: failure ?? undefined, ...(sessionMissing ? { sessionMissing } : {}), ...(this.turnApiError ? { apiError: this.turnApiError } : {}) });
+    this.ev.exited({ failure: failure ?? undefined, ...(sessionMissing ? { sessionMissing } : {}), ...(this.turnApiError ? { apiError: this.turnApiError } : {}), ...(outOfMemory ? { outOfMemory } : {}) });
   }
 
   private handle(m: SDKMessage): void {

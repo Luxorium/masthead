@@ -96,6 +96,33 @@ export interface SessionSpec {
   dirs?: string[];
   /** Extra environment variables. The adapter builds the process environment (no credentials added or removed). */
   env: Record<string, string | undefined>;
+  /** Linux service only: the group the agent program and everything it starts run in (service/scopes.ts). */
+  scope?: ProcessScope;
+}
+
+/** Why a scope's processes ended, as far as the system can tell (see exitreason.ts). */
+export interface ScopeOutcome {
+  /** The kernel's out-of-memory killer acted in the group (the whole computer, or the agent's limit). */
+  outOfMemory: boolean;
+  /** The group's memory limit in bytes when it had one. */
+  limitBytes: number | null;
+}
+
+/**
+ * The group an agent program runs in, outside Masthead's own (a transient systemd scope). The process
+ * tree stop (proctree.ts) is unchanged; this adds a stop that reaches everything in the group.
+ */
+export interface ProcessScope {
+  /** The command to start instead of `command`: it runs `command` inside the group. */
+  wrap(command: string, args: readonly string[]): { command: string; args: string[] };
+  /** The group could not be made (or not in time): the program was started the old way. Logged once. */
+  failed(why: string): void;
+  /** Masthead is stopping the program: end everything in the group too. */
+  stop(): void;
+  /** The program ended. What else it left running is kept until the agent ends (AgentScopes). */
+  exited(): void;
+  /** After an unexpected end: whether the out-of-memory killer acted in the group. */
+  outcome(): Promise<ScopeOutcome>;
 }
 
 export interface TextPart {
@@ -175,7 +202,7 @@ export interface SessionEvents {
    * The process ended without being asked to, or a start failed. Never sent after Session.close().
    * `apiError` as in TurnResult, when the turn that was running had one.
    */
-  exited(r: { failure?: string; sessionMissing?: boolean; apiError?: string }): void;
+  exited(r: { failure?: string; sessionMissing?: boolean; apiError?: string; outOfMemory?: ScopeOutcome }): void;
   askPermission(ask: PermissionAsk): Promise<PermissionAnswer>;
   /** Optional: earlier context was summarized. */
   compacted?(): void;

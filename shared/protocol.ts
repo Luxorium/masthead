@@ -182,6 +182,13 @@ export interface Settings {
   autoCompact: boolean;
   /** The longest a sub-agent may stay live on one piece of work, in minutes. 0 means no limit. */
   maxRunMinutes: number;
+  /**
+   * Linux, Masthead as a systemd user service: programs an agent left running (a browser, a server)
+   * are kept when Masthead restarts, until that agent ends. Off: a restart stops them, as before.
+   */
+  keepAgentProcesses: boolean;
+  /** Linux service: the most memory one agent's programs may use, in MB, without swap; 0 means no limit. */
+  agentMemoryLimitMb: number;
   /** Folder a new conversation starts in. */
   defaultCwd: string;
 }
@@ -409,6 +416,11 @@ export interface AppState {
   usage: RateLimitNotice[];
   /** Per socket: images load from `/blob/<convId>/<hash>?t=<blobToken>`. */
   blobToken?: string;
+  /**
+   * True when each agent's programs run in a group of their own (Linux, Masthead as a systemd user
+   * service): the settings `keepAgentProcesses` and `agentMemoryLimitMb` then apply. Absent elsewhere.
+   */
+  agentGroups?: boolean;
 }
 
 // ---- browser -> server ----

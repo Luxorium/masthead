@@ -1,5 +1,6 @@
 import { scratchEnv } from '../service/scratch.js';
 import { randomUUID } from 'node:crypto';
+import { exitReason } from '../backends/exitreason.js';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
   capEffort,
@@ -15,7 +16,7 @@ import {
   type Settings,
 } from '../../shared/protocol.js';
 import { ClaudeBackend } from '../backends/claude/session.js';
-import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate } from '../backends/types.js';
+import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate, ProcessScope, ScopeOutcome } from '../backends/types.js';
 import { toolLine } from '../../shared/toolline.js';
 import { effortHeader, systemAppend } from '../core/prompts.js';
 import { SlotCancelled, type Scheduler } from '../core/scheduler.js';
@@ -38,8 +39,8 @@ export interface AgentHost {
   askPermission(agent: Agent, ask: PermissionAsk): Promise<PermissionAnswer>;
   /** A turn finished and no further input is queued for the agent. */
   turnEnded(agent: Agent, outcome: TurnOutcome): void;
-  /** The backend process went away without being asked to. */
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void;
+  /** The backend process went away without being asked to. `outOfMemory`: the out-of-memory killer ended it. */
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean): void;
   /**
    * The agent's background commands have all ended, its last turn is over and the backend did not
    * start a new turn within a short grace time. A host that kept the agent waiting for that work
@@ -50,6 +51,10 @@ export interface AgentHost {
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
   scratchDir?(agent: Agent): string | undefined;
+  /** Linux service: the group the agent's next process runs in (service/scopes.ts); undefined elsewhere. */
+  processScope?(agent: Agent): ProcessScope | undefined;
+  /** The agent ended: what its programs left running goes too. */
+  processesEnded?(agent: Agent): void;
   /** The backend to run this agent on. Undefined: the agent fails with a neutral not-found error (tests use `query`). */
   backend?(agent: Agent): Backend | undefined;
   /** Starts a Claude Code session in the default backend. Only tests set this. */
@@ -277,6 +282,9 @@ export class Agent {
     const between = this.unanswered.size === 0 && !this.inTurn && !this.hasBackgroundWork;
     // Held messages go first. They exist only when the process that got them is gone (see `held`).
     const msgs = [...this.held.splice(0).map((c) => this.userMessage(c)), this.userMessage(content)];
+    // Once after a restart: whether the programs it had left running were kept or stopped.
+    if (this.restartLine) msgs.unshift(this.userMessage(this.restartLine));
+    this.restartLine = null;
     if (this.stale && this.session && !this.closing && between) {
       // Between turns: let the old process exit and resume the same session with the new settings.
       // ensureProcess keeps the slot (the scheduler sees the same agent) and waits for the exit.
@@ -424,6 +432,8 @@ export class Agent {
     this.closing = false;
 
     const tmpDir = this.host.scratchDir?.(this);
+    // A backend with a process per session (Claude Code) runs it in a group of its own where there is one.
+    const scope = backend.caps.sessionEnv ? this.host.processScope?.(this) : undefined;
     let session: Session;
     try {
       session = backend.open(
@@ -439,6 +449,7 @@ export class Agent {
           canAskPerson: this.isLead,
           permissionMode: settings.permissionMode,
           lean,
+          ...(scope ? { scope } : {}),
         },
         this.events(),
       );
@@ -580,7 +591,7 @@ export class Agent {
   }
 
   /** The session ended without being asked to. */
-  private onExited(r: { failure?: string; sessionMissing?: boolean; apiError?: string }): void {
+  private onExited(r: { failure?: string; sessionMissing?: boolean; apiError?: string; outOfMemory?: ScopeOutcome }): void {
     const hadBackground = this.hasBackgroundWork;
     this.sessionGone();
     if (this.closing) return; // we asked it to end
@@ -595,6 +606,11 @@ export class Agent {
     this.limited = false;
     this.unanswered.clear();
     this.clearRunTexts();
+    // Out of memory: said plainly; nothing restarts it (memory is probably still short), a message resumes it.
+    if (r.outOfMemory) {
+      this.host.processLost(this, `Stopped because it ${exitReason({ outcome: r.outOfMemory }).text}. A message resumes it.`, undefined, true);
+      return;
+    }
     this.host.processLost(this, failure ?? 'The agent process ended unexpectedly.', usageLimit);
   }
 
@@ -871,9 +887,13 @@ export class Agent {
     const kill = status !== 'done' || this.hasBackgroundWork;
     this.clearBackground();
     this.session?.close(kill ? 'now' : 'graceful');
+    this.host.processesEnded?.(this);
     this.host.scheduler.release(this.tier, this.id);
     this.setStatus(status, error);
   }
+
+  /** A line sent before the agent's next message (Conversation.restore: what a restart did to its programs). */
+  restartLine: string | null = null;
 
   /** Ends the process, if there is one, without changing what the agent's status says. */
   dispose(): void {
