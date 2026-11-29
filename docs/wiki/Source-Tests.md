@@ -139,8 +139,8 @@ Not part of any suite. Takes screenshots of the team panel with a busy three-lev
 
 ## Terminal and launcher smoke tests
 
-- `node test/terminal.e2e.mjs` takes a built checkout on Linux or macOS with Python 3. Pass
-  `--masthead /absolute/path/to/masthead` to exercise an installed package, as CI does after installing its tarball.
+- `node test/terminal.e2e.mjs` takes a built checkout with Python 3. Linux and macOS CI pass
+  `--masthead /absolute/path/to/masthead` after installing the package.
   The command runs from a temporary project directory. The harness starts and restarts an isolated fake service on an
   unused loopback port, with its own home, settings and data. It checks the built web entry, the browser opener's private
   sign-in file, bare non-TTY launches, and the terminal-only `--no-browser` sign-in URL.
@@ -151,6 +151,10 @@ Not part of any suite. Takes screenshots of the team panel with a busy three-lev
   subprotocols. The test observes terminal-created chats over the web protocol, resolves cards from both sides
   and checks the saved transcript and unresolved question after service restart. The [Chromium browser
   test](#browser-test-testuie2emjs) covers the browser UI.
+- `test/terminal-conpty.py` uses the Windows pseudoconsole available since Windows 10 1809. Windows CI
+  runs the packaged JavaScript entry with `--main <absolute path to main.js>`. It checks the bare
+  command, a fake reply and clean `/quit`. The test PATH keeps only System32, so the command cannot
+  find the desktop browser opener.
 - `bash test/install-launchers.sh` runs the source installer with a temporary home and fake Node, npm and
   systemctl. It checks that the Linux desktop entry invokes `masthead open`, the generated user unit uses
   `serve`, and the installed wrapper forwards arguments. CI runs this smoke on Linux.

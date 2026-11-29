@@ -1,7 +1,7 @@
-// Exercises the distribution entry point, a POSIX PTY, and the browser protocol against a fake service.
-// Usage: node test/terminal.e2e.mjs [--masthead /absolute/path/to/installed/masthead]
+// Exercises the distribution entry point and a real terminal against a fake service.
+// Usage: node test/terminal.e2e.mjs [--masthead <absolute executable path> | --main <absolute main.js path>]
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,37 +10,61 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { connectWeb } from './terminal-web-client.mjs';
 
-assert.ok(process.platform === 'linux' || process.platform === 'darwin', 'This check requires a POSIX PTY');
+const windows = process.platform === 'win32';
+assert.ok(windows || process.platform === 'linux' || process.platform === 'darwin',
+  'This check requires Windows ConPTY or a POSIX PTY');
 const [option, executable, ...extra] = process.argv.slice(2);
-assert.ok(!option || (option === '--masthead' && isAbsolute(executable ?? '') && !extra.length),
-  'Usage: node test/terminal.e2e.mjs [--masthead /absolute/path/to/installed/masthead]');
-const main = join(import.meta.dirname, '..', 'dist', 'server', 'main.js');
-assert.ok(existsSync(executable ?? main), 'Provide a built checkout or an installed executable with --masthead');
-const launch = executable ? [executable] : [process.execPath, main];
+assert.ok(!option || ((option === '--main' || option === '--masthead' && !windows) &&
+  isAbsolute(executable ?? '') && !extra.length), 'Use --main or --masthead with an absolute path (Windows: --main)');
+const main = executable ?? join(import.meta.dirname, '..', 'dist', 'server', 'main.js');
+assert.ok(existsSync(main), 'Provide a built checkout or the path to a packaged command');
+const launch = option === '--masthead' ? [main] : [process.execPath, main];
+
+let python = 'python3';
+let system32;
+if (windows) {
+  const pythonPath = spawnSync('python', ['-c', 'import sys; print(sys.executable)'], {
+    encoding: 'utf8', timeout: 5000, windowsHide: true,
+  });
+  python = pythonPath.stdout?.trim();
+  assert.ok(pythonPath.status === 0 && isAbsolute(python ?? ''), 'Windows smoke needs Python 3 on PATH');
+  const windowsRoot = process.env.SystemRoot ?? process.env.WINDIR;
+  assert.ok(isAbsolute(windowsRoot ?? ''), 'Windows smoke needs an absolute SystemRoot');
+  system32 = join(windowsRoot, 'System32');
+  assert.ok(!existsSync(join(system32, 'explorer.exe')), 'Test PATH must exclude the real desktop opener');
+}
+
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mh-terminal-')));
 const [data, config, home, work, bin] = ['data', 'config', 'home', 'work', 'bin'].map((name) => join(tmp, name));
 for (const dir of [data, config, home, work, bin]) mkdirSync(dir);
 writeFileSync(join(config, 'settings.json'), JSON.stringify({ permissionMode: 'default', defaultCwd: work }));
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-  !/^(?:MASTHEAD_|XDG_|DISPLAY$|WAYLAND_DISPLAY$|DBUS_SESSION_BUS_ADDRESS$|INVOCATION_ID$|NODE_OPTIONS$)/.test(name)));
+  !/^(?:MASTHEAD_|XDG_|DISPLAY$|WAYLAND_DISPLAY$|DBUS_SESSION_BUS_ADDRESS$|INVOCATION_ID$|NODE_OPTIONS$|PATH$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|TMP$|TEMP$)/i.test(name)));
 const opened = join(tmp, 'opened');
 Object.assign(env, {
   HOME: home, TMPDIR: tmp, XDG_RUNTIME_DIR: tmp, TERM: 'linux',
-  PATH: [bin, process.env.PATH].join(delimiter), QA_OPENER_FILE: opened,
+  PATH: system32 ?? [bin, process.env.PATH].join(delimiter), QA_OPENER_FILE: opened,
   MASTHEAD_BACKEND: 'fake', MASTHEAD_ALLOW_FAKE: '1', MASTHEAD_TAILSCALE: 'off',
   MASTHEAD_AGENT_SCOPES: 'off', MASTHEAD_DATA_DIR: data, MASTHEAD_CONFIG_DIR: config,
 });
-writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-writeFileSync(join(bin, process.platform === 'darwin' ? 'open' : 'xdg-open'),
-  '#!/bin/sh\nprintf "%s\\n" "$@" >> "$QA_OPENER_FILE"\n', { mode: 0o755 });
+if (windows) {
+  // Keep the Windows ACL tools available while excluding Explorer and user-installed tools.
+  Object.assign(env, { USERPROFILE: home, APPDATA: config, LOCALAPPDATA: data, TMP: tmp, TEMP: tmp });
+} else {
+  writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  writeFileSync(join(bin, process.platform === 'darwin' ? 'open' : 'xdg-open'),
+    '#!/bin/sh\nprintf "%s\\n" "$@" >> "$QA_OPENER_FILE"\n', { mode: 0o755 });
+}
 
 let key = '';
 const children = [];
 function run(args, pty = false) {
   const command = [...launch, ...args];
-  if (pty) command.unshift('python3', join(import.meta.dirname, 'terminal-pty.py'));
-  const proc = spawn(command[0], command.slice(1), { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  if (pty) command.unshift(python, join(import.meta.dirname, windows ? 'terminal-conpty.py' : 'terminal-pty.py'));
+  const proc = spawn(command[0], command.slice(1), {
+    cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+  });
   const handle = {
     proc, output: '', done: false, code: null,
     send(text) { proc.stdin.write(text); },
@@ -63,8 +87,8 @@ function run(args, pty = false) {
   return handle;
 }
 
-async function until(predicate, description, child) {
-  const deadline = Date.now() + 10_000;
+async function until(predicate, description, child, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
   while (!(await predicate())) {
     if (child?.done || Date.now() >= deadline) throw new Error(`Did not see ${description}`);
     await delay(40);
@@ -126,14 +150,28 @@ async function guiEntry(args, usePty) {
   assert.ok(!opener.output.includes(key), 'the opening command does not print the key when the opener works');
 }
 
-let passed = false;
-try {
+async function checkWindows() {
+  const terminal = run([], true);
+  await terminal.sees(/masthead> /);
+  terminal.send('Windows PTY witness\r');
+  await terminal.sees(/Fake reply: Windows PTY witness/);
+  terminal.send('/quit\r');
+  await terminal.exited();
+  assert.doesNotMatch(terminal.read(), /Could not open the browser|Sign-in address|Masthead is at/);
+  assert.ok(!existsSync(join(data, 'open')), 'no browser sign-in file was created');
+  await stopService();
+  console.log('ok - Windows ConPTY starts bare chat, receives a fake reply and detaches with /quit');
+}
+
+async function smoke() {
   env.MASTHEAD_PORT = String(await freePort());
   base = `http://127.0.0.1:${env.MASTHEAD_PORT}`;
   await startService();
 
   const page = await fetch(base, { signal: AbortSignal.timeout(1500) });
   assert.ok(page.ok && (await page.text()).includes('<title>Masthead</title>'), 'service serves the built web entry');
+  if (windows) return checkWindows();
+
   await guiEntry(['open'], true);
   await guiEntry([], false); // Legacy graphical shortcuts invoke the bare command without a TTY.
   const noBrowser = run(['--no-browser'], true);
@@ -236,6 +274,11 @@ try {
   await resumed.exited();
   await stopService();
   console.log('ok - terminal detaches, restores termios, resumes saved chat, answers it, and detaches with Ctrl+D');
+}
+
+let passed = false;
+try {
+  await smoke();
   passed = true;
 } catch (error) {
   // The sign-in check reads a fake key. Its value still has no place in diagnostics.
@@ -246,15 +289,21 @@ try {
   }
 } finally {
   await web?.close();
-  for (const child of children.filter((p) => !p.done)) {
+  await Promise.all(children.filter((p) => !p.done).map(async (child) => {
     child.proc.stdin.end();
     if (child === service) child.proc.kill('SIGTERM');
     try {
-      await until(() => child.done, 'cleanup');
+      await until(() => child.done, 'cleanup', undefined, 7000);
     } catch {
-      child.proc.kill('SIGKILL');
+      if (windows && child.proc.pid) {
+        spawnSync(join(system32, 'taskkill.exe'), ['/PID', String(child.proc.pid), '/T', '/F'], {
+          stdio: 'ignore', timeout: 3000, windowsHide: true,
+        });
+      }
+      if (!child.done) child.proc.kill('SIGKILL');
+      await until(() => child.done, 'forced cleanup', undefined, 2000);
     }
-  }
+  }));
   rmSync(tmp, { recursive: true, force: true });
 }
 process.exitCode = passed ? 0 : 1;

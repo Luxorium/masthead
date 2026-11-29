@@ -345,6 +345,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `test/unit.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/install-launchers.sh` | [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests) | [Installing](Source-Install-Scripts.md) |
 | `test/terminal.e2e.mjs` | [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests) | [CI](Source-CI.md#the-pack-and-install-smoke-test) |
+| `test/terminal-conpty.py` | [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests) | |
 | `test/terminal-pty.py` | [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests) | |
 | `test/terminal-web-client.mjs` | [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests) | [Browser/server protocol](Browser-Server-Protocol.md) |
 | `test/waiting.live.ts` | [Live tests](Live-Tests.md#claude-code-and-codex-testwaitinglivets) | [Source-Core-Conversation](Source-Core-Conversation.md#the-wait-tool-and-parking) |
