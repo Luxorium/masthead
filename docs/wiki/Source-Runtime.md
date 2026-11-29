@@ -192,6 +192,8 @@ flowchart TD
 | `askPermission(ask)` | `host.askPermission`. |
 | `compacted()` | Info notice "Earlier context was summarized to free up space." |
 | `activity(text)` | Activity line. |
+| `notice(text)` | Info notice with the backend's text (Codex: its app-server was started again and the agent asked to carry on). |
+| `turnCounted()` | One more in `usage.turns` (Codex: the turn it runs for a requested compaction). |
 
 ## Compaction: `compact()`
 

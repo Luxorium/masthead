@@ -4,7 +4,7 @@
 
 - **Server tests** (`test/*.test.ts`), run by `npm test`. No real agent CLI, no account, no network; files go to a per-run temporary folder that `scripts/run-tests.mjs` removes afterwards; nothing uses port 7717.
 - **Page tests** (`web/test/*.test.ts`), run by `npm run test:web`. Svelte components and the page store in a simulated DOM.
-- **Live and browser runs** (`test/live.e2e.ts`, `test/compact.live.ts`, `test/settings.live.ts`, `test/restart.live.ts`, `test/codex.live.ts`, `test/codex-team.live.ts`, `test/codex-app.live.ts`, `test/ui.e2e.mjs`, `web/test/team-shots.mjs`), run by hand (`test/ui.e2e.mjs` also in CI). The live ones spend real usage; see [Live tests](Live-Tests.md).
+- **Live and browser runs** (`test/live.e2e.ts`, `test/compact.live.ts`, `test/settings.live.ts`, `test/restart.live.ts`, `test/codex.live.ts`, `test/codex-team.live.ts`, `test/codex-app.live.ts`, `test/codex-compact.live.ts`, `test/codex-restart.live.ts`, `test/ui.e2e.mjs`, `web/test/team-shots.mjs`), run by hand (`test/ui.e2e.mjs` also in CI). The live ones spend real usage; see [Live tests](Live-Tests.md).
 
 `AGENTS.md` says which are expected before a change is called done: `npm run check && npm test && npm run test:web && npm run build` always; `npm run test:live` for anything touching agents, messaging, limits or effort; `node scripts/ci-e2e.mjs` (the browser test on the fake backend) for the page.
 
