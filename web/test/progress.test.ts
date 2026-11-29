@@ -104,7 +104,9 @@ describe('on the page', () => {
     progress.now = t0 + 4 * MIN + 2000; // the clock starts at the real time when the first span mounts
     await tick();
     const bravo = container.querySelector('[data-key="bravo"] .doing')!;
-    expect(bravo.textContent).toBe('Reading small.png · 4 min');
+    expect(bravo.querySelector('.state')?.textContent).toBe('Working');
+    expect(bravo.querySelector('.act')?.textContent).toBe('Reading small.png');
+    expect(bravo.querySelector('.since')?.textContent).toBe(' · 4 min');
     expect(container.querySelector('[data-key="delta"] > .row > .doing .since')).toBeNull(); // finished: no time
     expect(container.querySelector('[data-key="alpha"] > .row > .doing .since')).toBeNull(); // the lead: no time
     expect(screen.getAllByRole('treeitem')[1]!.getAttribute('aria-label')).toContain('Reading small.png · 4 min');
