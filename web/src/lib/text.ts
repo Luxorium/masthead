@@ -54,8 +54,9 @@ export const T = {
   },
 
   banner: {
-    limitReached: "You've reached your Claude usage limit.",
-    limitNear: 'You are close to your Claude usage limit.',
+    /** `plan`: whose limit, from the notice's program (`planName`). */
+    limitReached: (plan: string) => `You've reached your ${plan} usage limit.`,
+    limitNear: (plan: string) => `You are close to your ${plan} usage limit.`,
     resets: (when: string) => `It resets ${when}.`,
     dismiss: 'Dismiss',
   },
@@ -603,6 +604,11 @@ export function programName(id: string, label?: string): string {
   if (label) return label;
   const known: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', fake: 'the test program' };
   return known[id] ?? id.replace(/[-_]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Whose usage limit a notice is about: Claude for Claude Code (and notices without a program), else the program. */
+export function planName(backend?: string, label?: string): string {
+  return !backend || backend === 'claude-code' ? 'Claude' : programName(backend, label);
 }
 
 /**

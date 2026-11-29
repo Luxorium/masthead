@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AppState, RateLimitNotice } from '../../shared/protocol.ts';
 import UsageMeter from '../src/lib/UsageMeter.svelte';
 import { store } from '../src/lib/store.svelte.ts';
+import { T, planName } from '../src/lib/text.ts';
 import { backends, settings } from './settings-fixtures.ts';
 
 const n = (type: string, utilization: number, backend?: string): RateLimitNotice => ({ status: 'allowed', type, utilization, ...(backend ? { backend } : {}) });
@@ -46,5 +47,12 @@ describe('UsageMeter', () => {
   it('tells notices without a program apart by their window', async () => {
     usage([n('five_hour', 0.5), n('codex:300m', 0.3)]);
     expect((await open()).headings).toEqual(['Claude Code', 'Codex']);
+  });
+
+  it('the banner names whose limit it is: Claude for Claude Code and older notices, else the program', () => {
+    expect(T.banner.limitNear(planName('claude-code'))).toBe('You are close to your Claude usage limit.');
+    expect(T.banner.limitReached(planName(undefined))).toBe("You've reached your Claude usage limit.");
+    expect(T.banner.limitReached(planName('codex'))).toBe("You've reached your Codex usage limit.");
+    expect(planName('other-agent', 'Other Agent')).toBe('Other Agent');
   });
 });
