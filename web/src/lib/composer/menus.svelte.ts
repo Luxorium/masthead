@@ -4,7 +4,8 @@
 import type { AgentCommand, CommandsReply, FilesReply } from '../../../../shared/composer.ts';
 import { store } from '../store.svelte.ts';
 import { T } from '../text.ts';
-import { filterCommands, showHidden, splitPath, triggerAt, type Trigger } from './suggest.ts';
+import { showHidden } from '../visible.ts';
+import { filterCommands, splitPath, triggerAt, type Trigger } from './suggest.ts';
 
 export interface MenuItem {
   key: string;

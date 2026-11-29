@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, PermissionRequest } from '../../shared/protocol.ts';
 import Composer from '../src/lib/Composer.svelte';
 import PermissionCard from '../src/lib/PermissionCard.svelte';
-import { applyChoice, filterCommands, showHidden, splitPath, triggerAt } from '../src/lib/composer/suggest.ts';
+import { applyChoice, filterCommands, splitPath, triggerAt } from '../src/lib/composer/suggest.ts';
 import { Store, store } from '../src/lib/store.svelte.ts';
 
 describe('menu helpers', () => {
@@ -37,13 +37,6 @@ describe('menu helpers', () => {
     expect(applyChoice('see @ma please', triggerAt('see @ma please', 7)!, '@src/main.ts')).toEqual({ text: 'see @src/main.ts please', caret: 17 });
     expect(splitPath('src/lib/a.ts')).toEqual({ name: 'a.ts', dir: 'src/lib' });
     expect(splitPath('a.ts')).toEqual({ name: 'a.ts', dir: '' });
-  });
-
-  it('shows hidden and direction-changing characters in file names as marks', () => {
-    expect(showHidden('invoice\u202Etxt.exe')).toBe('invoice⟨U+202E⟩txt.exe');
-    expect(showHidden('a\u200Bb\u0007c\uFEFF')).toBe('a⟨U+200B⟩b⟨U+0007⟩c⟨U+FEFF⟩');
-    expect(showHidden('plain-name_1.md')).toBe('plain-name_1.md');
-    expect(showHidden('café 日本.txt')).toBe('café 日本.txt');
   });
 });
 

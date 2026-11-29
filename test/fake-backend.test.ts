@@ -61,6 +61,17 @@ test('fake: [[edit]] asks to Edit notes.md with a real Edit input, and denied it
   assert.match(r.turns[0]!.text, /Edit denied/);
 });
 
+test('fake: [[edit odd]] asks to Edit a file whose path and long line hold a right-to-left override', async () => {
+  const b = new FakeBackend();
+  const r = new Recorder(() => ({ decision: 'deny' }));
+  b.open(spec({ model: 'fake-large' }), r).send(randomUUID(), '[[edit odd]]');
+  await turnDone(r);
+  const input = r.asks[0]!.input as { file_path: string; old_string: string; new_string: string };
+  assert.match(input.file_path, /run\u202Etxt\.sh$/);
+  assert.ok(input.old_string.length > 1000 && input.new_string.includes('\u202E'));
+  assert.equal(input.old_string.slice(0, 1200), input.new_string.slice(0, 1200));
+});
+
 test('fake: background work, then a turn the backend starts by itself', async () => {
   const b = new FakeBackend({ backgroundMs: 20 });
   const r = new Recorder();
