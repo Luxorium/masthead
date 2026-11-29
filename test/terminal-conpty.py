@@ -157,6 +157,10 @@ def run(argv):
                                         ctypes.sizeof(HPCON), None, None))
         startup = STARTUPINFOEXW()
         startup.StartupInfo.cb = ctypes.sizeof(startup)
+        # With STARTF_USESTDHANDLES and NULL handles, the child uses ConPTY even
+        # when the bridge's own standard streams are redirected by the runner.
+        # https://github.com/microsoft/terminal/issues/11276
+        startup.StartupInfo.dwFlags = 0x00000100
         startup.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
         command = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         check(CreateProcessW(None, command, None, None, False, 0x00080000, None, None,
