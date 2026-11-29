@@ -42,11 +42,12 @@ itself afterwards: send it any message.
 New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
 Masthead is not on the npm registry; it may be later.
 
-**If you installed with the install command:** run the install command from
-[Installing Masthead](installing.md) again, with the new version's address from the releases page
-(the `.tgz` file listed under the release), then `masthead stop` and `masthead`. If you use the
-service, run `masthead service install` instead of `masthead`; it restarts the service with the new
-version.
+**If you installed with the install commands:** run the install commands for your system from
+[Installing Masthead](installing.md) again, with the new version number in place of the old one in
+each line (the release lists the `.tgz` file and `SHA256SUMS`), then `masthead stop` and `masthead`.
+If you use the service, run `masthead service install` instead of `masthead`; it restarts the
+service with the new version. Download the file first, as those commands do: npm 12 refuses
+`npm install -g` with a web address.
 
 **Once after updating to 0.2.1 or later, if you use the service:** run `masthead service install`
 (or `scripts/install.sh` again). It rewrites the service so that one program running out of memory no
