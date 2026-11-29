@@ -515,7 +515,13 @@ export class Agent {
       usage: (u) => this.onUsage(u),
       exited: (r) => this.onExited(r),
       askPermission: (ask) => this.host.askPermission(this, ask),
-      compacted: () => this.addItem({ kind: 'notice', level: 'info', text: 'Earlier context was summarized to free up space.' }),
+      compacted: (r) => {
+        if (r?.turn) {
+          this.info.usage.turns += 1;
+          this.host.agentChanged(this);
+        }
+        this.addItem({ kind: 'notice', level: 'info', text: 'Earlier context was summarized to free up space.' });
+      },
       activity: (text) => this.setActivity(text),
     };
   }
@@ -634,7 +640,7 @@ export class Agent {
     const later = this.afterTurn.splice(0);
     if (this.session && !this.closing) for (const m of later) this.session.send(m.id, m.content);
     this.inTurn = false;
-    this.info.usage.turns += 1;
+    if (!r.empty) this.info.usage.turns += 1;
     this.closeOpenTools();
     this.setDraft(null, true);
 

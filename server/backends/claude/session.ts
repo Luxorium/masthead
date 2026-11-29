@@ -517,10 +517,13 @@ export class ClaudeSession implements Session {
     }
     const text = typeof m.result === 'string' && m.result ? m.result : this.turnText;
     const apiError = this.turnApiError;
+    // No model request and none of our messages (num_turns 0, sdk.d.ts): seen live as the first result of
+    // a resume whose background command a stop ended. Claude Code does not count it as a turn either.
+    const empty = m.num_turns === 0 && named.length === 0 && !interrupted;
     this.turnText = '';
     this.turnError = undefined;
     this.turnApiError = undefined;
     this.interrupted = false;
-    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted });
+    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted, ...(empty ? { empty } : {}) });
   }
 }

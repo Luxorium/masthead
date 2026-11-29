@@ -437,7 +437,8 @@ export class CodexSession implements Session {
     this.compacting = null;
     if (error) c.reject(new Error(error));
     else {
-      this.ev.compacted?.();
+      // Codex ran it as a turn of its own (it counts it as one): so does the runtime.
+      this.ev.compacted?.({ turn: true });
       c.resolve();
     }
   }

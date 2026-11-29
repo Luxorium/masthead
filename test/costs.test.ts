@@ -323,6 +323,15 @@ test('costs: an interrupted turn is still marked incomplete, and later resumes c
   assert.equal(a.info.usage.costPartial, true);
 });
 
+test('turns: a resume that only reports a stopped background command (num_turns 0) is no turn', async () => {
+  const { a, cc, turns } = await resumed(1);
+  cc.noticeOnResume = true;
+  await wake(a, turns, 'back again');
+  assert.equal(turns.at(-1)!.text, 'answer to back again');
+  assert.equal(a.info.usage.turns, 3, 'the notice is not counted; the turn for the message is');
+  assert.equal(cents(a.info.usage.costUsd), 75);
+});
+
 test('costs: a session that went missing starts again from zero; its old cost stays', async () => {
   const { a } = await resumed(1);
   // As startFresh does when Claude Code lost the session: no session to resume, so a new one begins.

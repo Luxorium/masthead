@@ -156,6 +156,8 @@ export interface TurnResult {
   /** How the backend classed an API error, e.g. 'rate_limit'. The runtime decides what a usage limit is. */
   apiError?: 'rate_limit' | (string & {});
   interrupted: boolean;
+  /** The program made no model request for it (Claude Code's num_turns 0, e.g. a resume reporting a background command that a stop ended): not counted as a turn. */
+  empty?: boolean;
 }
 
 /** Neutral events: an adapter reports what happened; it never builds protocol Items or UI text. */
@@ -182,8 +184,8 @@ export interface SessionEvents {
    */
   exited(r: { failure?: string; sessionMissing?: boolean; apiError?: string }): void;
   askPermission(ask: PermissionAsk): Promise<PermissionAnswer>;
-  /** Optional: earlier context was summarized. */
-  compacted?(): void;
+  /** Optional: earlier context was summarized. `turn`: the program ran it as a turn of its own (Codex), which counts as one. */
+  compacted?(r?: { turn?: boolean }): void;
   /** Optional: a backend-specific state worth showing, e.g. compacting. */
   activity?(text: string | undefined): void;
 }
