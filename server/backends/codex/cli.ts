@@ -10,7 +10,10 @@
  * then checked with `codex debug prompt-input`, which renders what the model would see without calling it.
  */
 import { execFile } from 'node:child_process';
-import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
+import { realTreeDeps, type TreeDeps } from '../proctree.js';
+import { exitReason, type ExitReason } from '../exitreason.js';
+import { startProgram, withoutServiceVars } from '../scoped.js';
+import type { ProcessScope, ScopeOutcome } from '../types.js';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -39,6 +42,12 @@ export interface AppServerProcess {
    * only: it can hold any chat's text), `exit` its exit code or signal.
    */
   onExit(cb: (detail: string, exit?: { code: number | null; signal: string | null }) => void): void;
+  /**
+   * After it ended: why, in plain words (out of memory, stopped by Masthead, ended from outside, …),
+   * without its log output; with a scope (service/scopes.ts) it knows an out-of-memory kill. For the
+   * exit handling in index.ts (`startServer`, `proc.onExit`).
+   */
+  exitReason?(): Promise<ExitReason>;
 }
 export type SpawnAppServer = (path: string, args: string[], env: Record<string, string | undefined>) => AppServerProcess;
 
@@ -55,34 +64,61 @@ export const runCli: RunCli = (path, args, env) =>
  * Starts app-server as the root of its own process tree (proctree.ts), so a stop also ends the shell
  * commands it runs for the model (on Windows a plain kill would leave them behind).
  */
-export function makeSpawnAppServer(deps: TreeDeps = realTreeDeps): SpawnAppServer {
-  return (path, args, env) => startTree(path, args, env, deps);
+export function makeSpawnAppServer(deps: TreeDeps = realTreeDeps, scope?: () => ProcessScope | undefined): SpawnAppServer {
+  return (path, args, env) => startTree(path, args, env, deps, scope?.());
 }
 
-function startTree(path: string, args: string[], env: Record<string, string | undefined>, deps: TreeDeps): AppServerProcess {
-  const child = spawnTree(path, args, { env: env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] }, deps);
+function startTree(path: string, args: string[], env: Record<string, string | undefined>, deps: TreeDeps, scope?: ProcessScope): AppServerProcess {
+  // In its own scope when Masthead runs as a systemd user service (one for every Codex agent).
+  const started = startProgram(path, args, { env: withoutServiceVars(env) as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] }, scope, deps);
+  const child = started.child;
   let tail = '';
   child.stderr!.setEncoding('utf8');
   child.stderr!.on('data', (d: string) => (tail = (tail + d).slice(-4000)));
   let exited: ((detail: string, exit?: { code: number | null; signal: string | null }) => void) | null = null;
   let done = false;
+  let requested = false;
+  let facts: { code: number | null; signal: string | null } = { code: null, signal: null };
+  let outcome: Promise<ScopeOutcome | null> = Promise.resolve(null);
   const finish = (why: string, code: number | null = null, signal: string | null = null) => {
     if (done) return;
     done = true;
     exited?.(why, { code, signal });
   };
-  child.on('exit', (code, signal) => finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`, code, signal));
+  child.on('exit', (code, signal) => {
+    facts = { code, signal };
+    if (scope && !requested) outcome = scope.outcome().catch(() => null);
+    finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`, code, signal);
+  });
   child.on('error', (e) => finish(e.message));
   return {
     stdin: child.stdin!,
     stdout: child.stdout!,
-    pid: child.pid,
-    kill: () => killTree(child, deps),
+    // A getter: in a scope the pid is known only once the program runs (backends/scoped.ts).
+    get pid() {
+      return child.pid;
+    },
+    kill: () => {
+      requested = true;
+      started.stop();
+    },
     onExit: (cb) => (exited = cb),
+    exitReason: async () => exitReason({ requested, ...facts, outcome: await outcome }),
   };
 }
 
 export const spawnAppServer: SpawnAppServer = makeSpawnAppServer();
+
+/**
+ * CodexOptions.endReason from the app-server's own exitReason(): out of memory (its scope said so), stopped
+ * by Masthead, ended from outside (SIGKILL, SIGTERM, SIGINT or SIGHUP Masthead did not send), else unknown
+ * (a crash signal, an exit code, no exitReason): Codex's "stopped unexpectedly" wording.
+ */
+export async function endReasonOf(proc: Pick<AppServerProcess, 'exitReason'>): Promise<'oom' | 'stopped' | 'killed' | 'unknown'> {
+  const r = await proc.exitReason?.();
+  if (r?.kind === 'out-of-memory') return 'oom';
+  return r?.kind === 'stopped' || r?.kind === 'killed' ? r.kind : 'unknown';
+}
 
 /** The person's own Codex: MASTHEAD_CODEX, then PATH, then the usual install places. */
 export function findCodex(env: Record<string, string | undefined>): string | null {

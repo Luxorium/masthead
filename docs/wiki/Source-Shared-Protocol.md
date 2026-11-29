@@ -50,7 +50,7 @@ See [Team rules](Team-Rules.md).
 
 - `TierSettings`: `{ model, effort, max }`, the shape of one entry in the compatibility view `Settings.tiers`.
 - `PermissionChoice` / `PERMISSION_CHOICES`: `inherit`, `default`, `acceptEdits`, `auto`, `bypassPermissions`.
-- `Settings`: `version: 2`, `profiles`, `defaultProfile`, `tiers` (compatibility view of the `claude` profile), `permissionMode`, `autoEffort`, `leanSubagents` and `leanOpus` (compatibility view), `collapseReports`, `keepAwake`, `autoCompact` (tidy the team automatically; see [Compact team](Compact-Team.md)), `compactTokens?` (0.3.0: the memory size at which an agent's memory counts as full; optional in the type, filled in on load), `maxRunMinutes`, `defaultCwd`, and `leanNoticeDone?` (0.3.0, optional: the person answered the one-time notice about teams whose second level leaves out connected services; missing means not yet). Every field is explained on [Configuration and settings](Configuration-and-Settings.md).
+- `Settings`: `version: 2`, `profiles`, `defaultProfile`, `tiers` (compatibility view of the `claude` profile), `permissionMode`, `autoEffort`, `leanSubagents` and `leanOpus` (compatibility view), `collapseReports`, `keepAwake`, `autoCompact` (tidy the team automatically; see [Compact team](Compact-Team.md)), `compactTokens?` (0.3.0: the memory size at which an agent's memory counts as full; optional in the type, filled in on load), `maxRunMinutes`, `keepAgentProcesses` and `agentMemoryLimitMb` (0.3.0, added within format 2: agents' programs kept through a restart, and the memory limit per agent in MB, 0 = off; both apply only on Linux with Masthead as a systemd user service), `defaultCwd`, and `leanNoticeDone?` (0.3.0, optional: the person answered the one-time notice about teams whose second level leaves out connected services; missing means not yet). Every field is explained on [Configuration and settings](Configuration-and-Settings.md).
 - `MAX_PER_TIER = 12`.
 - `SettingsPatch`: what a page sends in `{t:'settings'}`. Any field except `version`, with `tiers` allowed to be partial at both levels. The server merges it with `sanitizeSettings()` ([settings code](Source-Settings.md)).
 
@@ -91,7 +91,7 @@ See [Team rules](Team-Rules.md).
 - `BlobRef`: `{ blob, mediaType, w, h, bytes }`, an image stored on the server. `server/storage/blobs.ts` declares the same shape.
 - `ImageAttachment`: `{ mediaType, data }`, the image as base64 without a `data:` prefix (images sent inline with a message).
 - `RateLimitNotice`: `status`, `type?`, `backend?` (0.3.0: the program that reported it, set by the runtime; missing in notices from before 0.3.0), `utilization?`, `resetsAt?`.
-- `AppState`: `version`, `settings`, `conversations`, `claude` (`path`, `version`, `error?`), `home`, `pending`, `usage`, and `blobToken?` (per socket; images load from `/blob/<convId>/<hash>?t=<blobToken>`).
+- `AppState`: `version`, `settings`, `conversations`, `claude` (`path`, `version`, `error?`), `home`, `pending`, `usage`, `blobToken?` (per socket; images load from `/blob/<convId>/<hash>?t=<blobToken>`), and `agentGroups?` (0.3.0: `true` when each agent's programs run in a systemd scope of their own, so `keepAgentProcesses` and `agentMemoryLimitMb` apply; absent elsewhere, and an older page ignores it). `agentGroups` was added on branch `work/agent-scopes` for 0.3.0-beta.1 (2026-11-28), read from the code.
 
 ### Version 1 messages
 

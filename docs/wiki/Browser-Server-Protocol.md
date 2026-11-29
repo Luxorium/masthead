@@ -54,7 +54,7 @@ sequenceDiagram
 
 **Capabilities.** `Capability` is `'drafts-delta' | 'items-paging' | 'blobs' | 'resync'`, and the page sends all four. The `Hub` stores them (`Session.caps`) for later use; nothing reads them yet, so every version 2 tab gets deltas, paging, blob refs and resync whatever it listed.
 
-**Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
+**Version 2 `state`** (`Hub.stateV2()`): `{t:'state', protocol: 2, epoch, state}`. `state` is the `AppState` (`version`, `settings`, `conversations`, `claude`, `home`, `usage`, `blobToken`, and from 0.3.0 `agentGroups` when agents run in systemd scopes), with two differences from version 1: `pending` holds `ApprovalSummary` objects (`id`, `convId`, `agentName`, `kind`) instead of whole requests, and `backends` (the registry's detection status) is added. A local tab also gets `remote` (the remote-access state); a remote device never does (`App.state()`).
 
 **Fields added in 0.3.0** (mixed teams). The protocol stays version 2: all three are optional, so version 1 and 2 pages that do not know them ignore them. The server fills the two `backend` fields for data saved before 0.3.0; `leanNoticeDone` is never filled (missing means not answered).
 

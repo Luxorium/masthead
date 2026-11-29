@@ -10,6 +10,7 @@
 | Claude Code | `node --import tsx test/tidy.live.ts` | Tidying in 0.3.0: a lead in one long turn compacted by its own program; a repeatedly woken helper compacting before its next piece of work | One long Haiku turn reading five files, four short helper turns, two compactions |
 | Claude Code | `node --import tsx test/settings.live.ts` | A permission mode change reaching a running session, and the scratch folder as `$TMPDIR`, through a minimal host | Four short Haiku turns |
 | Claude Code | `node --import tsx test/restart.live.ts [1] [2] [3]` | Restart handling: a clean stop with a helper mid-command, an unanswered person message, a hard kill | A few short Haiku turns per case |
+| Claude Code and systemd (Linux) | `node --import tsx test/scopes.live.ts [A] [B] [C]` | Agents' programs in their own systemd scopes: a test server as its own transient user unit; stops, restarts, keeping, and an out-of-memory kill under a limit | A few short Haiku turns per scenario |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
 | Codex (and Claude Code) | `node --import tsx test/codex-app.live.ts` | A permission prompt, an image, stop all, a mixed Claude + Codex team, and the sandbox put back after a bypass turn, through a real `App` | Real, small Codex usage (`gpt-6-luna`, low effort) and a little Claude usage (`claude-haiku-5-5`, low effort) |
 | Codex | `node --import tsx test/codex-compact.live.ts` | `Agent.compact()` on a finished Codex agent (its thread reopened only for this), through a minimal host | One short turn plus one compaction (`gpt-6-luna`, low effort) |
@@ -19,7 +20,7 @@
 
 Each live run's work folder is removed when everything passed and kept, with its path printed, when something failed (`finishWorkFolder()` in `test/workdir.ts`, see [Source-Tests](Source-Tests.md#work-folders-of-live-and-browser-runs-testworkdirts)).
 
-`AGENTS.md` asks for `npm run test:live` for any change that touches agents, messaging, limits or effort. Never point a live run at the installed app's data: each creates its own temp folder (and, except `compact.live.ts`, its own `App`), with no HTTP server and no port.
+`AGENTS.md` asks for `npm run test:live` for any change that touches agents, messaging, limits or effort. Never point a live run at the installed app's data: each creates its own temp folder (and, except `compact.live.ts`, its own `App`), with no HTTP server and no port. Two run a real server instead, still on their own folders and never on port 7717: `restart.live.ts` case 3 (port 7801) and `scopes.live.ts` (port 7821, as a transient systemd user unit).
 
 ## Claude Code: `test/live.e2e.ts`
 
@@ -119,6 +120,19 @@ Exit 1 on failure; the temp folder is kept then. 13 checks; passed on 2026-11-28
 3. **Hard kill:** the server runs as a child on port 7801 with its systemd variables removed (so it cannot read or delete the real service's last-stop marker); its whole process group gets SIGKILL while the lead is mid-turn. The stored lead says `running`; on the next start the page notice says the lead was asked to carry on, the person typed once, the answer comes once, and a further restart sends nothing.
 
 The work folder is removed when everything passed and kept otherwise (`finishWorkFolder()`). Exit 1 on failure. See [Restarting the app](Walkthrough-Restarting-the-App.md).
+
+## Claude Code and systemd: `test/scopes.live.ts`
+
+`node --import tsx test/scopes.live.ts [A] [B] [C]` (a plain script with its own `check()` lines; no letters runs all three, letters run in the order given). New in 0.3.0: agents' processes in their own systemd scopes ([scopes.ts](Source-Service.md#scopests)) against the real systemd user manager and the real Claude Code. Every tier is `claude-haiku-5-5` at low effort, permissions bypassed.
+
+- **Skips** (prints `SKIP scopes.live: <why>`, exit 0) when not on Linux, without a systemd user manager (`systemctl --user show-environment` fails), without cgroup v2, when `systemd-run --user --scope --quiet --collect -- true` fails, when Claude Code is not found, or when `$XDG_RUNTIME_DIR/masthead-last-stop` exists (the test server would read and remove the installed service's marker at start).
+- **The server under test** runs from the checkout as its own transient user unit, `mhtest-scopes-<pid>.service` (`systemd-run --user --unit=… --collect --quiet -p Restart=no … node --import tsx server/main.ts serve --port 7821`), so scopes apply to it and bind to that unit, never to `masthead.service`. Port **7821** (it aborts if something already answers there). Each scenario has its own `data/`, `config/` (a `settings.json` with every tier on Haiku, `keepAwake` off) and `work/` under one temp folder; the unit gets `MASTHEAD_DATA_DIR`, `MASTHEAD_CONFIG_DIR`, `MASTHEAD_CLAUDE` and `MASTHEAD_TAILSCALE=off`. Agents run small scripts written to `work/`: `daemon.sh N` (`setsid -f sleep N`, so it leaves the agent's process group), `wait.sh N` and `hog.js` (allocates up to 3 GB). Each `sleep` gets a length no other process is likely to use (a random even number from 40,000 to 77,998 seconds plus an odd offset), so the test finds its own `sleep` processes by their command line.
+- **A, default:** the scopes are used; the lead's detached `sleep` is in an agent scope of this instance, not the service's cgroup, with the agent program; the scope has `BindsTo=` the test unit and `OOMPolicy=stop`; a helper has its own scope with its detached child and foreground command; Stop on the helper ends both and its scope; Stop all ends the lead's detached child while its program keeps running in its scope; restarting the unit stops a new detached child and every scope from before; in a second chat, deleting the chat ends its child and its scope; after the unit stops no scope of the instance is left.
+- **B, `keepAgentProcesses` on:** the lead's scope has no `BindsTo=`; after a restart its detached child runs on with the same pid in its old scope, the old agent program is gone, and the log says `1 agent scope(s) from before this start kept`; the lead resumes and answers while the child runs; Stop all ends the child and the scope.
+- **C, `agentMemoryLimitMb` 1024:** the lead's scope has `MemoryMax` 1 GiB and `MemorySwapMax` 0; a helper running `hog.js` fails with `ran out of memory: its programs passed the limit of 1 GB per agent`; Masthead still answers `/api/health`; the lead's scope and detached child are still there; the main chat shows `<helper>: Stopped because it ran out of memory…`; the lead's failed report names it; no scope is left `failed`.
+- **Cleanup**, also on failure: the unit and the scopes of the three data folders are stopped and reset, leftover `sleep`s killed, and the last check is that only the installed `masthead.service` matches `masthead*`/`mhtest*`. The work folder is removed when everything passed (`finishWorkFolder()`).
+
+All three scenarios passed on 2026-11-28 on Linux with systemd 262 and cgroup v2 (reported by the branch's author; not re-run for this page).
 
 ## When adding scenarios
 

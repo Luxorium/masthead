@@ -40,6 +40,7 @@ Public `$state` fields:
 | `composer` | Unsent `ComposerDraft` per `composerKey`. |
 | `approvals` | Version 2: approval summaries for every conversation (`{id, convId, agentName, kind}`), for the badges in the chat list. |
 | `blobToken` | Version 2: the per-socket token for image URLs. |
+| `agentGroups` | 0.3.0: `state.agentGroups === true`, read from every `state`; false when the server leaves it out (elsewhere, and older servers). `SettingsView` shows `keepAgentProcesses` and `agentMemoryLimitMb` only when it is true (`web/test/agent-groups.test.ts`; added on branch `work/agent-scopes` for 0.3.0-beta.1, 2026-11-28). |
 | `clipped` | Ids of items that arrived clipped (`truncated`). |
 | `pages` | Per agent: `{ cursor, more, loading }` for paged transcripts. |
 | `remote` | `state.remote` and its `{t:'remote'}` updates. Only the local page gets it; `null` on a device or an older server. |

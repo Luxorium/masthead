@@ -2,6 +2,8 @@
 
 From 0.2.0 Masthead runs natively on Linux, macOS (13 or newer) and Windows (10 1809 or newer, and 11), not through WSL. WSL counts as Linux. (The minimum versions are decision D8 in `docs/plans/0.2.0/distribution.md`, matching Claude Code's; the code checks only the system, through `os` in `package.json`.) This page lists every place where the code does something different per system. It was read from the code on branch `next` on 2026-11-27, not run for this page. What a person has run on real machines is recorded in `docs/plans/0.2.0/release-checklist.md`: Linux, and a Windows 11 PC (packaged install, `masthead doctor`, chats, the service starting at login after a reboot); the macOS checks were deferred, so the macOS behaviour below is **not verified by running**. The plan behind it is `docs/plans/0.2.0/distribution.md`.
 
+> Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): agents' programs in systemd scopes on Linux, the log file, and the doctor's lines. The scopes were verified by running `test/scopes.live.ts` on Linux (systemd 262, cgroup v2, Claude Code on Haiku); the rest of this update was read from the code. macOS and Windows take the same code path as before.
+
 Most of these functions take the platform, environment or file checks as arguments. The unit tests (`test/platform.test.ts`, `test/service.test.ts`, `test/launcher.test.ts`, `test/awake.test.ts`) call them with `win32`, `darwin` and `linux` on any machine.
 
 ## At a glance
@@ -18,6 +20,9 @@ Most of these functions take the platform, environment or file checks as argumen
 | Stop signals handled | SIGINT, SIGTERM, SIGHUP | SIGINT, SIGTERM, SIGHUP | the same plus SIGBREAK (SIGTERM never arrives) |
 | Busy-file retries | no | no | yes |
 | Folder picker | `/` is the top | `/` is the top | a list of drives above `C:\` |
+| Agents' programs grouped by | a systemd scope per agent program, only when Masthead runs as a systemd user service on cgroup v2 (0.3.0); else the process group | the process group | the process tree (`taskkill /T`) |
+| Memory limit per agent | yes, with scopes (`agentMemoryLimitMb`) | no | no |
+| Masthead's own log file | `<data>/masthead.log` (0.3.0), besides the journal or terminal | `<data>/masthead.log`, besides `~/Library/Logs/Masthead/masthead.log` for the service | `<data>\masthead.log` |
 
 ## Folders
 
@@ -85,10 +90,10 @@ On Windows, environment names are matched without regard to case, `PATH` is spli
 | File | `~/.config/systemd/user/masthead.service`, always (systemd's user manager always searches it, whatever this shell's `XDG_CONFIG_HOME`); `uninstall` also removes an older copy under `$XDG_CONFIG_HOME/systemd/user` | `~/Library/LaunchAgents/io.github.luxorium.masthead.plist` | XML written to a temp file, then imported as task `Masthead` |
 | Runs | `node --disable-warning=… main.js serve` | the same | `conhost.exe --headless node.exe --disable-warning=… main.js serve [--port N]` (no visible window) |
 | Environment | `PATH` (Node's and Claude's folders first, the current `PATH`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, cleaned), `MASTHEAD_CLAUDE`, `XDG_CONFIG_HOME`/`XDG_DATA_HOME` and `MASTHEAD_CONFIG_DIR`/`MASTHEAD_DATA_DIR` if set, `MASTHEAD_PORT` if not 7717 (`serviceEnv()` in `common.ts`) | the same, with `/opt/homebrew/bin`, `/usr/sbin`, `/sbin` added | none: a task cannot set variables. It inherits the person's logon environment. The port goes on the command line |
-| Restart | `Restart=on-failure`, after 2 s; `OOMPolicy=continue` (an out-of-memory kill of one process does not stop the service) and an `ExecStopPost=` marker of why it stopped (0.2.1) | `KeepAlive` with `SuccessfulExit=false` (restart only after a crash) | `RestartOnFailure` every minute, 3 times |
+| Restart | `Restart=on-failure`, after 2 s; `OOMPolicy=continue` (an out-of-memory kill of one process in the unit does not stop the service; since 0.3.0 agents' programs are normally in scopes outside the unit, see below) and an `ExecStopPost=` marker of why it stopped (0.2.1) | `KeepAlive` with `SuccessfulExit=false` (restart only after a crash) | `RestartOnFailure` every minute, 3 times |
 | Install | `systemctl --user daemon-reload`, `enable`, `restart` (fails if systemd user services are not available) | `launchctl bootout` (ignored if not loaded), then `bootstrap gui/<uid> <plist>` | `schtasks /End`, `/Create /XML <file> /F` (UTF-16 with BOM), `/Run` |
 | Status | `systemctl --user show` (`LoadState`, `ActiveState`, `Environment`, `OOMPolicy`, `ExecStopPost`; a policy other than `continue`, or no `masthead-last-stop` marker line, marks the unit outdated) | `launchctl print gui/<uid>/<label>` (`state =`, `MASTHEAD_PORT =>`) | `schtasks /Query /FO LIST /V` (`Status:`, `Task To Run:`; English field names only) |
-| Logs | the journal | `~/Library/Logs/Masthead/masthead.log` | none |
+| Logs | the journal, and from 0.3.0 `<data>/masthead.log` | `~/Library/Logs/Masthead/masthead.log`, and from 0.3.0 `<data>/masthead.log` | none from the task; from 0.3.0 `<data>\masthead.log` |
 | Rights | user unit, no root | per-user agent, no root | `LeastPrivilege`, `InteractiveToken`, no admin |
 
 On Windows `install` notes when `MASTHEAD_CLAUDE`, `MASTHEAD_DATA_DIR`, `MASTHEAD_CONFIG_DIR`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` is set in the shell, because the task does not see them ("Note: the task uses your logon environment, not … from this shell. Set them with `setx` if Masthead needs them.").
@@ -97,9 +102,26 @@ On Windows `install` notes when `MASTHEAD_CLAUDE`, `MASTHEAD_DATA_DIR`, `MASTHEA
 
 The launcher's `start`/`stop` use `systemctl` only on Linux, and only when the unit serves that port (`unitServes()` in `server/main.ts`). On macOS and Windows the launcher starts a detached copy itself and stops any copy through `/api/shutdown`. launchd and Task Scheduler do not restart a server that exits cleanly.
 
+**Masthead's own log file (0.3.0, every platform).** `runServer()` copies every console line of Masthead's own into `masthead.log` in the data folder, capped at 1 MB with one older file (`masthead.log.1`), mode 0600; agents' output never goes there ([logfile.ts](Source-Service.md#logfilets)). `masthead doctor` shows its path and size.
+
 `launchd.ts` and `taskscheduler.ts` each say at the top that they are unverified without a real Mac or Windows machine; for Task Scheduler the release checklist has since recorded the service starting at login on a Windows 11 PC. `scripts/install.sh` still writes its own systemd unit on Linux (see [Installing](Source-Install-Scripts.md)).
 
 **Linux only, new in 0.2.1** ([server/service](Source-Service.md#laststopts)): after a restart caused by the computer running out of memory, every chat active in the last 6 hours, and any older chat it cut off, says so once (the marker is read only under systemd); `masthead doctor` shows the service's memory and child processes and warns about a small or full in-memory `/tmp`. **Scratch folders** exist on every platform, in the cache folder: `~/.cache/masthead/scratch` (or `$XDG_CACHE_HOME/masthead/scratch`), `~/Library/Caches/Masthead/scratch`, `%LOCALAPPDATA%\Masthead\Cache\scratch`; `<data>/scratch` when `MASTHEAD_DATA_DIR` is set. Claude Code agents get them as `TMPDIR` (Windows also `TMP` and `TEMP`); Codex agents are told the folder and may write in it, without `TMPDIR` ([Storage on disk](Storage-on-Disk.md#usage-notices-and-scratch-folders-021)).
+
+## Agents' programs in their own groups
+
+New in 0.3.0. How the programs of one agent (its CLI, the commands it runs, its MCP servers and browsers) are held together, so a stop reaches all of them:
+
+| System | How | Memory limit per agent | A restart of Masthead |
+|---|---|---|---|
+| Linux, Masthead as a systemd **user service** on cgroup v2 | A transient systemd scope per agent program, `masthead-<instance>-<chat>-<agent>-<random>.scope`, started with `systemd-run --user --scope`; Codex's shared app-server gets one scope (`masthead-<instance>-codex-<random>.scope`). Outside the service's cgroup: an out-of-memory kill ends one scope only, and a stop reaches what left the process group | `agentMemoryLimitMb` (`MemoryMax`, no swap); not for Codex | stops them by default (`BindsTo=` the service, and Masthead stops them on its way down); with `keepAgentProcesses` what an agent left running is kept for that agent (up to 6 h if it is not woken) |
+| Linux otherwise (started by hand, no user manager, a container, cgroup v1 or hybrid, `MASTHEAD_AGENT_SCOPES=off`) | the process group, exactly as before. At start Masthead stops any scope this data folder left from an earlier run as a service | no | stops them (with the service, `KillMode=control-group`) |
+| macOS | the process group, as before | no | stops them |
+| Windows | the process tree (`taskkill /T /F`), as before | no | stops them |
+
+The page shows the two settings only when the server says scopes are in use (`agentGroups: true` in its state). `masthead doctor` has an `Agent processes` line on every system saying which way it runs ([server/doctor.ts](Source-Doctor.md)). When scopes apply and why not: [scopes.ts](Source-Service.md#scopests). Agent programs never get the service's systemd variables (`JOURNAL_STREAM`, `INVOCATION_ID`, …), scope or not ([scoped.ts](Backend-Interface.md#serverbackendsscopedts)).
+
+Not built, noted for later: on Windows a Job Object per agent would give a limit and a sure stop but needs a native helper to assign one from Node; macOS has no cheap per-group memory limit for user processes.
 
 ## Keep-awake
 
@@ -116,7 +138,7 @@ The hold is released 5 s after the last agent stops (`RELEASE_AFTER_MS`), so sho
 ## Signals and stopping
 
 - `server/main.ts` handles `SIGINT`, `SIGTERM` and `SIGHUP` everywhere, and `SIGBREAK` on Windows. Windows never sends SIGTERM: closing the console window gives SIGHUP, Ctrl+Break gives SIGBREAK. The reliable stop on every system is `masthead stop`, which posts to `/api/shutdown`.
-- Stopping an agent stops the commands it started (`server/backends/proctree.ts`). Linux and macOS: the CLI gets its own process group; a stop sends SIGTERM to the group, then SIGKILL after 3 s. Windows: `taskkill /T /F /PID <pid>` ends the whole tree. The file says it is verified on Linux only.
+- Stopping an agent stops the commands it started (`server/backends/proctree.ts`). Linux and macOS: the CLI gets its own process group; a stop sends SIGTERM to the group, then SIGKILL after 3 s. Windows: `taskkill /T /F /PID <pid>` ends the whole tree. The file says it is verified on Linux only. With a scope (Linux service, above) a stop also runs `systemctl --user stop` on the agent's scope, which ends what left the group too (systemd's own SIGTERM, then SIGKILL after 3 s, `TimeoutStopSec=3`).
 
 ## Windows file retries
 
@@ -142,7 +164,7 @@ CI is described on [CI](Source-CI.md). The real-machine checks are in `docs/plan
 | Browser opens signed in, sign-in file removed | unit tests only | unit tests only | unit tests only | §1 (macOS, Windows) |
 | Service starts at login, no console window | file contents only | file contents only | file contents only | §2 (all three) |
 | Claude Code found per install method | fake file systems | fake file systems | fake file systems | §3 (Windows; macOS Homebrew) |
-| Stopping leaves no child processes | unit tests | unit tests | unit tests | §4 (Windows) |
+| Stopping leaves no child processes | unit tests; with scopes also `test/scopes.live.ts` (by hand, real systemd) | unit tests | unit tests | §4 (Windows) |
 | Remote access over Tailscale | – | – | – | §5 |
 | A real usage limit | – | – | – | §6 |
 | Upgrade from 0.1.4 with real data | – | – | – | §7 (Linux) |

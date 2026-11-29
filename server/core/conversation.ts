@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Backend, PermissionAnswer, PermissionAsk, ToolDef } from '../backends/types.js';
+import type { Backend, PermissionAnswer, PermissionAsk, ProcessScope, ToolDef } from '../backends/types.js';
 import {
   CLAUDE_PROFILE,
   EFFORTS,
@@ -61,6 +61,11 @@ export interface ConversationHost {
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
   scratchDir?(convId: string): string | undefined;
+  /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
+  processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
+  agentProcessesEnded?(convId: string, agentId: string): void;
+  conversationStopped?(convId: string): void;
+  restartLine?(convId: string, agentId: string, cutOff: boolean): string | null;
   /** Tests replace the clock; the app uses the real one. */
   clock?: Clock;
   /** An agent's transcript from storage (for read_archive). */
@@ -308,7 +313,11 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      conv.agents.set(info.id, new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) }));
+      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
+      // What the restart did to the programs it had left running, told with its next message: a helper the
+      // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
+      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId !== null && info.error === CLOSED_WHILE_WORKING) ?? null;
+      conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
     for (const id of stopped) {
@@ -376,6 +385,8 @@ export class Conversation implements AgentHost, TeamActions {
       const pictures = Array.isArray(unanswered.images) && unanswered.images.length ? ' It had pictures, which are not sent again; ask the person for them if you need them.' : '';
       parts.push(`[Masthead was restarted before you answered the person's message below, so it is sent again. You may have started on it already: check before repeating work.${pictures}]\n\n${unanswered.text}`);
     }
+    // The restart turn also says what became of the programs the lead had left running.
+    this.lead.restartLine ??= this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null;
     this.deliverTo(this.lead, parts.join('\n\n'), 'masthead');
     this.touch();
     // The marks are on disk before anything else can happen: a crash loop must not send it all again.
@@ -620,6 +631,8 @@ export class Conversation implements AgentHost, TeamActions {
       void agent.interrupt();
       // The lead keeps its session; its pause ends, and if it was only waiting on those agents it goes idle.
       this.apply(agent, { type: 'Stop', by: 'person', why });
+      // Programs agents left running on their own (and any kept from before a restart) go too.
+      this.host.conversationStopped?.(this.meta.id);
       return;
     }
     for (const c of this.children(agent)) this.stopTree(c, why, 'person');
@@ -718,6 +731,12 @@ export class Conversation implements AgentHost, TeamActions {
   scratchDir(_agent: Agent): string | undefined {
     return this.host.scratchDir?.(this.meta.id);
   }
+  processScope(agent: Agent): ProcessScope | undefined {
+    return this.host.processScope?.(this.meta.id, agent.id, agent.name);
+  }
+  processesEnded(agent: Agent): void {
+    this.host.agentProcessesEnded?.(this.meta.id, agent.id);
+  }
   /** The lead's program works with a window whose 70 % is the compactTokens setting, while tidying is automatic (tidy.ts). */
   memoryWindow(agent: Agent): number | undefined {
     return this.isLead(agent) && this.autoCompactOn() ? programWindow(compactTokens(this.host.settings())) : undefined;
@@ -797,7 +816,9 @@ export class Conversation implements AgentHost, TeamActions {
     this.lead.addItem({ kind: 'notice', level: 'info', text: `${agent.name}${agent.info.title ? ` (${agent.info.title})` : ''}: ${text}` });
   }
 
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean): void {
+    // A helper out of memory: the person sees it in the main chat too, not only in the helper's row.
+    if (outOfMemory && !this.isLead(agent)) this.lead.addItem({ kind: 'notice', level: 'error', text: `${agent.name}: ${message}` });
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
@@ -1306,6 +1327,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (this.archivedAgent(a) && a.info.archived === undefined) {
         a.info.archived = now;
         this.host.agentChanged(this, a);
+        this.host.agentProcessesEnded?.(this.meta.id, a.id);
       }
     }
     this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });
