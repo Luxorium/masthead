@@ -228,6 +228,8 @@ export function sanitizeSettings(raw: unknown, base: Settings = defaultSettings(
   if (typeof r.keepAwake === 'boolean') d.keepAwake = r.keepAwake;
   if (typeof d.keepAwake !== 'boolean') d.keepAwake = true; // settings made before the field existed
   if (typeof r.autoCompact === 'boolean') d.autoCompact = r.autoCompact;
+  // Once answered it stays answered: only `true` is taken (0.3.0; a missing field means not yet).
+  if (r.leanNoticeDone === true) d.leanNoticeDone = true;
   if (typeof d.autoCompact !== 'boolean') d.autoCompact = true;
   d.maxRunMinutes = clampInt(r.maxRunMinutes, 0, 24 * 60, d.maxRunMinutes);
   // Both added in 0.3.0 within format 2: settings made before they existed get the defaults.

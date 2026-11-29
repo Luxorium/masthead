@@ -330,3 +330,14 @@ test('exit reason: limits in GB from 1 GB, else MB', () => {
   assert.equal(formatLimit(256 * 1024 ** 2), '256 MB');
   assert.equal(formatLimit(1023 * 1024 ** 2), '1023 MB');
 });
+
+test('codex: the app-server end reason for its restart notice comes from exitReason()', async () => {
+  const { endReasonOf } = await import('../server/backends/codex/cli.ts');
+  const { exitReason } = await import('../server/backends/exitreason.ts');
+  const of = (f: Parameters<typeof exitReason>[0]) => endReasonOf({ exitReason: async () => exitReason(f) });
+  assert.equal(await of({ outcome: { outOfMemory: true, limitBytes: null } }), 'oom');
+  assert.equal(await of({ requested: true, signal: 'SIGTERM' }), 'stopped');
+  assert.equal(await of({ signal: 'SIGTERM' }), 'killed');
+  assert.equal(await of({ code: 1 }), 'unknown');
+  assert.equal(await endReasonOf({}), 'unknown', 'a process without exitReason');
+});

@@ -6,36 +6,38 @@ Every word the page shows lives in `web/src/lib/text.ts`, and the words for stat
 
 The file's own reason: plain language for anybody, no team jargon on first sight, and one file for wording reviews (and for any translation). There are no translations.
 
-It exports one object, `T` (declared `as const`), and two functions. Entries are plain strings, or functions that take what varies (a name, a count, a time) and return a string. The groups:
+It exports one object, `T` (declared `as const`), and five functions (`friendlyError`, `programName`, and since 0.3.0 `planName`, `askWords` and `leanNoticeBody`). Entries are plain strings, or functions that take what varies (a name, a count, a time) and return a string. The groups:
 
 | Group | Used for |
 |---|---|
 | `app`, `signIn`, `firstRun` | Name, signed-out screen, first-run screen |
 | `shell` | Header, chat list, Team button, skip link, live-region "replied", breadcrumbs |
-| `banner` | Usage-limit banner |
+| `banner` | Usage-limit banner; `limitReached(plan)` and `limitNear(plan)` name whose limit (0.3.0) |
 | `empty` | New-chat heading, intro and the three example prompts |
 | `composer` | Message box placeholders, Stop, folder chip, picture errors |
 | `transcript` | Show earlier, inbound headings, thinking, tool labels |
 | `status` | Agent statuses (used by `words.ts`) |
-| `team` | Team panel: "This chat uses the team …" (`usesTeam`), outline, Hide finished, the "N finished: …" row, expand and collapse labels, panel width, Stop (the tooltip `stopTitle(name)`, "Stop Bravo and its helpers", since 0.2.1), levels |
+| `team` | Team panel: "This chat uses the team …" (`usesTeam`), outline, Hide finished, the "N finished: …" row, expand and collapse labels, panel width, Stop (the tooltip `stopTitle(name)`, "Stop Bravo and its helpers", since 0.2.1), levels ("How many can work at once", "Longest thinking time"; 0.3.0: `runsOn(program)`, "Runs on Codex", on a mixed team's levels, and `modelOn(model, program)` for the outline's row label in a chat on more than one program) |
 | `progress` | 0.2.1: a helper's time on what it is doing ("under 1 min", "4 min", "1 h 5 min", "over …", the " · " separator), "Waiting for 2 helpers: Bravo, Charlie", show/hide what each helper is doing, "Open Bravo's chat", "Waiting for your answer" and its tooltip |
 | `preview` | The team outline's preview: "Report from", "Message from" and "Thinking…" |
 | `compact` | Tidying the team ([Compact team](Compact-Team.md)): the setting and per-chat switch, the card, progress lines and Cancel, the "Archived helpers (M)" row, the Archived note, Restore, the `/compact` hint |
-| `usage` | Usage meter (with "not reported yet", `notReported`, since 0.2.1) and the names of usage windows |
-| `settings` | Settings view: General, ask modes, thinking, Appearance, About |
+| `usage` | Usage meter (with "not reported yet", `notReported`, since 0.2.1) and the names of usage windows; 0.3.0: `span(minutes)` names a Codex window by its length ("This week", "5 hours") and `spanOf(span, limit)` adds the limit for one other than the main one |
+| `settings` | Settings view: General, ask modes, thinking, Appearance, About. The `inherit` ask mode is not in `askChoices`/`askShort` since 0.3.0: `askInherit(program)`, `askInheritShort(program)`, `askInheritEach` and `askInheritEachShort`, put together by `askWords()` |
+| `leanNotice` | 0.3.0: the one-time notice about helpers that leave out connected services: its label, `body(teams, many)`, `and(first, last)`, and the buttons "Let them use connected services" and "Keep as it is" |
 | `effort` | Thinking time names: Short, Medium, Long, Longest |
 | `images` | Viewer and thumbnails |
 | `card` | Approval cards |
 | `device` | Settings > This device, role lines |
 | `remote` | Remote sign-in, device requests (since 0.2.1 one help line per role in `request.roleHelp`, an Allow button that names the role, `request.allow(role)`, and the warning only for Everything), roles (in the order "Read only", "Answer approvals and stop work", "Everything"), Remote access section, audit events (`event()`), `when()` |
-| `teams` | Agent programs, teams (with `moreInAdvanced`, the Simple pointer to "Show team controls"), levels, problems, the team chip |
+| `teams` | Agent programs, teams (with `moreInAdvanced`, the Simple pointer to "Show team controls"; 0.3.0 `levelNotReady(n, program)`), levels (0.3.0: "Runs on", "Choose a program for each level", `titleOn()`, `programChanged`, `notReady(program)`, and the plain labels "Name", "Longest thinking time"/"Thinking time", "How many can work at once", "Leave out connected services"), problems (the one-program problem is gone), the team chip |
 | `folder` | The folder picker |
-| `wants` | The "wants to …" phrase per tool on approval cards |
+| `wants` | The "wants to …" phrase per tool on approval cards (Codex's `shell` and `apply_patch` too, since 0.3.0) |
+| `diff` | File changes drawn as diffs (0.3.0): the verb per action and tense ("Edited", "Editing", "Edit"), "+14 −1" and "14 lines added, 1 removed", "38 lines", "Added:"/"Removed:" for screen readers, "Line 40", "Show all N lines", binary, empty file, replace-all and notebook-cell notes, the `grantRoot` line, "Changes", "Command", "In <folder>" |
 | `errors` | `notConnected` |
 
 Three private helpers: `plural(n, one, many)`; `roleWord(role)`, a device role in the page's words ("everything", "answer approvals and stop work", "read only") for the audit lines; and `when(ts)`, a short local date and time (also exposed as `T.remote.when`).
 
-The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main assistant" and "helper", not lead and sub-agent; levels named by their model; "Thinking time" with Short to Longest, not effort; "When to ask you"; "Allow for this session"; "Don't answer"; "Memory used"; "Waiting its turn". Model names stay where a choice is made.
+The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main assistant" and "helper", not lead and sub-agent; levels named by their model; "Thinking time" with Short to Longest, not effort; "When to ask you"; "Allow for this session"; "Don't answer"; "Memory used"; "Waiting its turn". Model names stay where a choice is made. 0.3.0 replaced reported jargon in the team editor and panel (`docs/plans/0.3.0/mixed-teams.md` 2.3): "Agent program" → "Runs on", "Thinking time up to" → "Longest thinking time", "Helpers at a time" → "How many can work at once", "Name shown" → "Name", "Keep light" → "Leave out connected services", "The main assistant is always one." → "There is always one main assistant.".
 
 `T.remote` and `T.teams` were moved in from `remote/text.ts` and `settings/text.ts`, which now only export `RT = T.remote` and `ST = T.teams`, so existing imports keep working.
 
@@ -61,7 +63,19 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 
 ### `programName`
 
-`programName(id, label?)` gives a program's name for people when the server's list does not have it (not installed): the label if given, else "Claude Code", "Codex" or "the test program" for the known ids, else the id with dashes as spaces and a capital first letter. The team settings use it so a person never sees a raw id.
+`programName(id, label?)` gives a program's name for people when the server's list does not have it (not installed): the label if given, else "Claude Code", "Codex" or "the test program" for the known ids, else the id with dashes as spaces and a capital first letter. The team settings, the usage meter, the team panel and "When to ask you" use it so a person never sees a raw id.
+
+### `planName`
+
+`planName(backend?, label?)` (0.3.0): whose usage limit the banner names. "Claude" for `claude-code` and for a notice without a program (as before 0.3.0), else `programName(backend, label)`, such as "Codex".
+
+### `askWords`
+
+`askWords(mode, programs, short?)` (0.3.0): a "When to ask you" choice in words, `short` for the line under the message box. `inherit` leaves it to the programs' own settings, so it names the programs the teams run on (`programs`, by name, from `askPrograms()` in `settings/logic.ts`): one program, "As set in Codex" ("Codex settings"); more than one, "As set in each program" ("Each program’s settings"); none, Claude Code (the default team). Other modes come from `askChoices` or `askShort`, else the mode itself. Used by SettingsView and the Composer.
+
+### `leanNoticeBody`
+
+`leanNoticeBody(teams)` (0.3.0): the connected-services notice for these team names, each in curly quotes and listed as “A”, “B” and “C”, with "team" or "teams" to match ([LeanNotice](Source-Web-Components.md#leannoticesvelte)).
 
 ## `words.ts`
 

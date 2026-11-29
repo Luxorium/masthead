@@ -75,6 +75,34 @@ try {
   check('the leaf ran on the second Codex tier and finished', [...agents.values()].some((a) => a.tier === 'codex:1' && a.status === 'done'));
   check('its report reached the lead', /PINEAPPLE/i.test(reports()[0]!.item.text));
   check('the lead passed it on', leadSaid().some((x) => /PINEAPPLE/i.test(x)));
+
+  // The lead asks with a question card (ask_person, a dynamic tool on Codex) and gets the answer.
+  const convId = msgs.find((m) => m.t === 'created')!.convId as string;
+  const leadId = [...agents.values()].find((a) => a.parentId === null)!.id as string;
+  const leadStatus = () => msgs.filter((m) => m.t === 'agent' && m.agent.id === leadId).at(-1)?.agent.status;
+  app.handle(client, {
+    t: 'send',
+    convId,
+    text: 'Second wiring test; follow it literally. Use the ask_person tool to ask me one question, "Which fruit?", with the two options Apple and Banana. Then end your turn. When my answer arrives, reply with exactly FRUIT= followed by the fruit I chose.',
+  } as never);
+  const card = () => msgs.find((m) => m.t === 'permission_request' && m.request.toolName === 'ask_person')?.request;
+  const askEnd = Date.now() + 180_000;
+  while (!(card() && leadStatus() === 'idle')) {
+    if (Date.now() > askEnd) throw new Error('timed out waiting for the question card');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const q = card()!.questions[0];
+  check('codex: the lead opened a question card with both options', /fruit/i.test(q.question) && q.options.length === 2);
+  check('codex: the lead is idle while the card is open', leadStatus() === 'idle' && app.workingCount() === 0);
+  const pick = q.options.find((o: { label: string }) => /banana/i.test(o.label))?.label ?? q.options[1].label;
+  const said = leadSaid().length;
+  app.handle(client, { t: 'permission', requestId: card()!.id, decision: 'allow', answers: { [q.question]: pick } } as never);
+  const ansEnd = Date.now() + 180_000;
+  while (!(leadSaid().length > said && leadStatus() === 'idle')) {
+    if (Date.now() > ansEnd) throw new Error('timed out waiting for the answer to reach the lead');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  check('codex: the lead received the choice', leadSaid().slice(said).some((x) => new RegExp(`FRUIT=\\s*${pick}`, 'i').test(x)));
 } catch (e) {
   log('FAILED:', (e as Error).message);
   failed = true;

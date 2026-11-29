@@ -208,6 +208,13 @@ export interface SessionEvents {
   compacted?(): void;
   /** Optional: a backend-specific state worth showing, e.g. compacting. */
   activity?(text: string | undefined): void;
+  /**
+   * Optional: something the person should read in the agent's transcript, as an info notice (Codex: its
+   * shared server stopped and was started again). Masthead's own short words, never a CLI's output.
+   */
+  notice?(text: string): void;
+  /** Optional: the backend ran a turn of its own that no turnEnded reports (Codex: a compaction asked for). */
+  turnCounted?(): void;
 }
 
 export interface PermissionAsk {

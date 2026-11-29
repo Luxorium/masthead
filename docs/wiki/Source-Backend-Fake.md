@@ -5,15 +5,16 @@
 | File | Contents |
 |---|---|
 | `script.ts` | `plan(text, info?)`: the steps a message leads to (`info.hasImage` adds the image reply); the `Step` type |
-| `index.ts` | `fakeBackendSelected`, `FAKE_CAPS`, `FAKE_MODELS`, `FakeOptions`, `FAKE_PNG`, `FakeBackend`, `FakeSession`, and a re-export of `plan` and `Step` |
+| `index.ts` | `fakeBackendSelected`, `FAKE_CAPS`, `FAKE_MODELS`, `FakeOptions`, `secondFake`, `FAKE_PNG`, `FakeBackend`, `FakeSession`, and a re-export of `plan` and `Step` |
 
 ## Selection
 
 `fakeBackendSelected(env)` (`index.ts` line 17) is true only for `MASTHEAD_BACKEND=fake` **and** `MASTHEAD_ALLOW_FAKE=1`.
 
 - `BackendRegistry` refuses to start (throws "MASTHEAD_BACKEND=fake is for tests only and also needs MASTHEAD_ALLOW_FAKE=1.") when only the first is set.
-- With both, the registry holds only the fake, and it stands in for every backend id ([Backend interface](Backend-Interface.md#serverbackendsregistryts)). `App` then reports Claude Code as `{ path: null, version: 'fake backend (tests only)' }`.
+- With both, the registry holds the fake, and it stands in for every backend id that has no fake of its own ([Backend interface](Backend-Interface.md#serverbackendsregistryts)). `App` then reports Claude Code as `{ path: null, version: 'fake backend (tests only)' }`.
 - `MASTHEAD_FAKE_STEP_MS` sets the pause between steps (registry default 20 ms).
+- `MASTHEAD_FAKE_SECOND` (0.3.0, for the browser test of a mixed team; only read when the fake is selected): `1` adds a **second fake program** beside the first, `missing` adds it as not signed in. `secondFake(mode, stepMs)` (`index.ts` line 68) builds it: id `fake-2`, label "Second fake program", Codex's differences (`sessionEnv`, `background` and `liveEffort` off), and one model, `fake-2-mini` ("Fake Mini", low to high, 100,000 context). With `missing`, `detect()` reports it unavailable and not signed in, with the error "Second fake program is not signed in. Sign in to it, then press “Check again”." `scripts/ci-e2e.mjs` sets `MASTHEAD_FAKE_SECOND=1`.
 - The page can never choose it: no setting or message selects it.
 
 ## The script (`script.ts`, `plan()`)
@@ -42,34 +43,37 @@ Written `[[name]]` or `[[name arg]]`, lowercase. Durations need a unit, `<n>ms` 
 |---|---|
 | `[[think]]` / `[[think text]]` | A thinking draft and `thinking()` ("Thinking about it." by default). |
 | `[[image]]` | A `Screenshot` tool call whose result carries a 1×1 PNG (`FAKE_PNG`); replies "I took a screenshot." |
-| `[[question]]` | A question to the person (`AskUserQuestion`, title "A question for you", "Which colour?" with teal / red); replies `COLOUR=<answer>` (`(no answer)` when none), or "Permission denied." on a deny. A session with `canAskPerson: false` replies "I may not ask the person." without asking. |
+| `[[question]]` | A question to the person (`AskUserQuestion`, title "A question for you", "Which colour?" with teal / red); replies `COLOUR=<answer>` (`(no answer)` when none), or "Permission denied." on a deny. A session with `canAskPerson: false` replies "I may not ask the person." without asking. This is the program's own blocking question; the fake does not apply Claude Code's `DISALLOWED` list. |
+| `[[ask]]` | The lead asks with Masthead's own `ask_person`: a `tool` step whose input is the first of `FAKE_ASK` (`script.ts`): "Which colour?" with Teal ("Calm and cool"), Red, Amber. The tool runs through the session's `ToolDef` like any team tool; on success the reply is "I asked you." (the lead ends its turn, as the tool says), on an `Error:` result "Tool result: …". An agent without the tool (any non-lead) gets "The tool ask_person does not exist." |
+| `[[ask-several]]` | As `[[ask]]` with both `FAKE_ASK` questions: "Which colour?" and "Which sizes?" (Small, Medium, Large, `multiSelect`). |
 | `[[background]]` / `[[background 200ms]]` | Starts a background task (default `backgroundMs`, 50 ms), replies "Started a background task (bg-…).". When it ends: an updated `background()` set, then a turn the backend starts by itself. |
 | `[[background-silent]]` | As above, but when it ends only `background()` is sent; no turn follows. |
 | `[[limit]]` / `[[limit 60s]]` | `rateLimit({ status: 'rejected', type: 'five_hour', utilization: 1, resetsAt: now in seconds + the duration })` (default 60 s), and the message's steps stop with error "You've hit your usage limit." and `apiError: 'rate_limit'`. |
 | `[[error text]]` | The message's steps stop with that error (default "The fake turn failed."). |
 | `[[crash]]` | The process "dies": `exited({ failure: 'The fake process crashed.' })`, no `turnEnded`. |
+| `[[edit]]` | An `Edit` tool call on `<cwd>/notes.md` with Claude Code's Edit input (`file_path`, `old_string`, `new_string`; 46 lines, +42 −1, one of them long), so the page draws a folded diff. Unless the mode is `bypassPermissions` it asks first (`kind: 'file'`, tool `Edit`, no title); a deny ends the call with an error and "Edit denied.", otherwise the result is "The file was updated." and the reply "Edited notes.md.". Nothing is written. Since 0.3.0. |
 
 Order of steps for one message: markers in the order written, then compact, tool, command, slow, "also reply", recall, word, image reply. A message whose only steps are `think` markers (or that has none) also gets the fallback reply. Unknown markers are ignored.
 
 ## `FakeBackend` (`index.ts`)
 
-- `id = 'fake'`, `label = 'Fake backend'`. `caps` is `FAKE_CAPS` (every flag on; table on [the interface page](Backend-Interface.md#capabilities-per-backend)) merged with `opts.caps`.
-- `detect()`: available, `version: 'fake-1'`, `signedIn: true`. `models()`: copies of `FAKE_MODELS` (`fake-large`, all levels, 200,000 context, default; `fake-small`, low to high, 100,000) or `opts.models`.
-- Options: `stepMs` (default 0, so unit tests run fast), `slowMs` (150), `backgroundMs` (50).
+- `id` and `label` from `opts.id` and `opts.label`, default `'fake'` and `'Fake backend'` (0.3.0: a test of a mixed team runs two fakes, e.g. one as `claude-code` and one as `codex`). `caps` is `FAKE_CAPS` (every flag on; table on [the interface page](Backend-Interface.md#capabilities-per-backend)) merged with `opts.caps`.
+- `detect()`: available, `version: 'fake-1'`, `signedIn: true`, overridden by `opts.detected` (for example a program that is not signed in). `models()`: copies of `FAKE_MODELS` (`fake-large`, all levels, 200,000 context, default; `fake-small`, low to high, 100,000) or `opts.models`.
+- Options (`FakeOptions`): `id`, `label`, `detected`, `caps` and `models` (above), `stepMs` (default 0, so unit tests run fast), `slowMs` (150), `backgroundMs` (50).
 - `sessions`: every session opened, for tests to inspect.
-- `stored`: session id → `{ lastWord }`, standing in for a CLI's session files. `forget(id)` (line 91) deletes one, as if its file were removed.
+- `stored`: session id → `{ lastWord }`, standing in for a CLI's session files. `forget(id)` (line 118) deletes one, as if its file were removed.
 
 ## `FakeSession` (`index.ts`)
 
 | Behaviour | Detail |
 |---|---|
-| Start (`boot`, line 133) | In a microtask, from the constructor. A resume of an id not in `stored` → `exited({ failure: 'No session found with id …', sessionMissing: true })` and `ended` settles. Otherwise the old id is reused, or a new `fake-<uuid>` is stored; then `sessionStarted(id)`. |
-| `send` (line 151) | Ignored after a crash or close. During a turn, with `midTurnDelivery` the message joins the running turn and is planned when reached; without it, it waits and runs as the next batch. |
-| A turn (`turn`, line 241) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500, output: text length })`, `turnEnded()`. |
+| Start (`boot`, line 161) | In a microtask, from the constructor. A resume of an id not in `stored` → `exited({ failure: 'No session found with id …', sessionMissing: true })` and `ended` settles. Otherwise the old id is reused, or a new `fake-<uuid>` is stored; then `sessionStarted(id)`. |
+| `send` (line 179) | Ignored after a crash or close. During a turn, with `midTurnDelivery` the message joins the running turn and is planned when reached; without it, it waits and runs as the next batch. |
+| A turn (`turn`, line 275) | `turnStarted()`, the steps of every message in the batch, then (unless interrupted) the joined reply text streamed as `draft` chunks of 40 characters and `draft(null)`, then `text(text, isError)`, `usage({ context: 1000 + turns × 500, output: text length })`, `turnEnded()`. |
 | Consumed ids | `null` when `caps.consumedIds` is false; `[]` for a self-started turn; otherwise every message of the batch reached (all of them when interrupted). |
-| Background turn (`finishBackground`, line 407) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
-| `interrupt()` (line 160) | Marks a running turn interrupted (it stops at the next step and ends with `interrupted: true`, empty text) and **withdraws open approvals** (aborts their signals). |
-| `close('graceful')` (line 180) | Drops messages not yet started, lets the running turn finish with its `turnEnded`, then settles `ended`. Idle: settles at once. |
+| Background turn (`finishBackground`, line 447) | Waits for any running turn, then runs a self-started turn whose text is "The background task bg-… finished.", then any queued messages. |
+| `interrupt()` (line 188) | Marks a running turn interrupted (it stops at the next step and ends with `interrupted: true`, empty text) and **withdraws open approvals** (aborts their signals). |
+| `close('graceful')` (line 214) | Drops messages not yet started, lets the running turn finish with its `turnEnded`, then settles `ended`. Idle: settles at once. |
 | `close('now')` | Stops at once, withdraws open approvals; the running turn sends no `turnEnded`. |
 | After `close()` | No `exited`, ever. |
 | `setEffort`, `setModel`, `setPermissionMode` | Only record the value (`effort`, `model`, `permissionMode`, which starts as the spec's). |
@@ -91,7 +95,7 @@ Order of steps for one message: markers in the order written, then compact, tool
 
 ## Tests
 
-`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/agent.test.ts` and `test/send-images.test.ts` use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
+`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/agent.test.ts`, `test/send-images.test.ts` and `test/ask.test.ts` (`[[ask]]`, `[[ask-several]]`) use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
 
 ## Related pages
 

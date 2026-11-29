@@ -55,11 +55,12 @@ Windows, or when you start Masthead yourself in a terminal: there a restart alwa
 New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
 Masthead is not on the npm registry; it may be later.
 
-**If you installed with the install command:** run the install command from
-[Installing Masthead](installing.md) again, with the new version's address from the releases page
-(the `.tgz` file listed under the release), then `masthead stop` and `masthead`. If you use the
-service, run `masthead service install` instead of `masthead`; it restarts the service with the new
-version.
+**If you installed with the install commands:** run the install commands for your system from
+[Installing Masthead](installing.md) again, with the new version number in place of the old one in
+each line (the release lists the `.tgz` file and `SHA256SUMS`), then `masthead stop` and `masthead`.
+If you use the service, run `masthead service install` instead of `masthead`; it restarts the
+service with the new version. Download the file first, as those commands do: npm 12 refuses
+`npm install -g` with a web address.
 
 **Once after updating to 0.2.1 or later, if you use the service:** run `masthead service install`
 (or `scripts/install.sh` again). It rewrites the service so that one program running out of memory no
@@ -82,3 +83,23 @@ service gives each agent's programs a group of their own by itself (see **Agent 
    first (`--force` skips the question).
 
 Your chats and settings are kept when you update.
+
+## Going back from 0.3.0 to 0.2.x
+
+0.3.0 stores nothing that 0.2.x cannot open: your chats, teams and settings still load there. A few
+things work differently after going back:
+
+- **Teams that use both programs** still run in 0.2.x, each level on its own program. But 0.2.x's
+  team editor will not save such a team until every level uses one program, and it lists the team
+  as one that cannot start while any of its programs is not ready.
+- **A helper (or main assistant) whose level you moved to another program** after it started is
+  continued on the level's new program in 0.2.x. That program does not have its memory, so it starts
+  afresh, or fails if its model does not exist there.
+- **Chats of a Codex team you removed** run on Claude Code again in 0.2.x.
+- 0.2.x forgets that you answered the question about connected services once it saves your
+  settings, so back in 0.3.0 the question can show once more (only if a team still leaves them out on
+  its second level).
+- **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
+  chat, so answer it by typing. Answers you gave on cards show there as plain messages.
+
+Making a backup first (above) is still the safest way back.

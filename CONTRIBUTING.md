@@ -41,8 +41,9 @@ Never point a test at an installed copy or at port 7717.
    and tests, packs the package, installs it once, and creates the GitHub release with the `.tgz` and
    `SHA256SUMS` attached. A tag with a hyphen (`v0.2.0-beta.3`) makes a pre-release; any other tag
    makes the release marked latest. It never publishes to npm.
-5. Check the release page: the `.tgz` installs with
-   `npm install -g --os=none --cpu=none <its download URL>`.
+5. Check the release page: download the `.tgz` and `SHA256SUMS`, check the sum, and install the file
+   with `npm install -g --os=none --cpu=none ./luxorium-masthead-<version>.tgz`, as the install
+   commands in `docs/guide/installing.md` do (npm 12 refuses to install from the download URL itself).
 
 By contributing you agree that your contribution is licensed under the MIT licence of this project.
 Please follow the [code of conduct](CODE_OF_CONDUCT.md).

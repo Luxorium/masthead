@@ -239,6 +239,13 @@ test('settings v2: keepAgentProcesses and agentMemoryLimitMb are off by default 
   // An old object as the base of an update, as the app does with what it has in memory.
   assert.equal(sanitizeSettings({}, old as Settings).keepAgentProcesses, false);
   assert.equal(sanitizeSettings({}, old as Settings).agentMemoryLimitMb, 0);
+  // The settings file Masthead 0.2.1 itself wrote (test/fixtures/v0.2.1), copied so nothing writes into the fixture.
+  const real = readFileSync(join(import.meta.dirname, 'fixtures', 'v0.2.1', 'settings.json'), 'utf8');
+  assert.ok(!/keepAgentProcesses|agentMemoryLimitMb/.test(real), 'the fixture predates the fields');
+  writeFileSync(file, real);
+  const fromReal = loadSettings(file);
+  assert.deepEqual([fromReal.version, fromReal.keepAgentProcesses, fromReal.agentMemoryLimitMb], [2, false, 0]);
+  assert.equal(fromReal.defaultProfile, (JSON.parse(real) as Settings).defaultProfile, 'the rest of it is kept');
   // Saved values read back.
   writeFileSync(file, JSON.stringify(sanitizeSettings({ keepAgentProcesses: true, agentMemoryLimitMb: 4096 })));
   assert.deepEqual([loadSettings(file).keepAgentProcesses, loadSettings(file).agentMemoryLimitMb], [true, 4096]);

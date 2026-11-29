@@ -54,6 +54,9 @@ export const DISALLOWED = [
   'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'ExitWorktree', 'ScheduleWakeup',
   // Ways to start work later or elsewhere, outside the team: scheduling, remote runs, other projects, phone pushes.
   'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'SendToProject', 'SendToProjectContext', 'PushNotification',
+  // The lead asks the person with Masthead's own ask_person, the same on every program, which does not
+  // block its turn and survives a restart (docs/plans/0.3.0/answer-choices.md); nobody else may ask.
+  'AskUserQuestion',
 ];
 /** What Claude Code writes when the session to resume no longer exists (seen in Claude Code 2.1.331). */
 export const MISSING_SESSION = /No conversation found with session ID/;
@@ -199,7 +202,7 @@ export class ClaudeSession implements Session {
       // not warn about the deprecated default (sdk.d.ts, mcpServersDelivery).
       mcpServersDelivery: 'argv',
       allowedTools: [`mcp__${MCP_NAME}`],
-      disallowedTools: s.canAskPerson ? DISALLOWED : [...DISALLOWED, 'AskUserQuestion'],
+      disallowedTools: DISALLOWED,
       includePartialMessages: true,
       thinking: { type: 'adaptive', display: 'summarized' },
       // Lean agents load only Masthead's own tools, not the person's connectors.

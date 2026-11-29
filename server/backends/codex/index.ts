@@ -5,9 +5,11 @@
  * One app-server process per CodexBackend (that is, per Masthead server), shared by every agent of every
  * conversation; each agent is one thread on it. One process serves many active threads at once (tested),
  * the model catalogue that switches Codex's own sub-agents off is per process, and the process count stays
- * at one however large the team. If it dies, every open session gets `exited` and the next open() starts a
- * new one. Its environment is the one given to the first open() after a start (threads cannot have their
- * own); Masthead gives every session the same environment anyway.
+ * at one however large the team. If it ends without Masthead asking, nothing of its output reaches any chat:
+ * agents that were working get one short notice, the process is started again (with a back-off, giving up
+ * after repeated ends) and their threads are reopened and carried on once; idle agents' threads are reopened
+ * when next needed (see serverEnded). Its environment is the backend's own, or a session's when it brings
+ * one (threads cannot have their own; the runtime gives Codex sessions none).
  *
  * What Codex lacks next to Claude Code, as caps say:
  * - effort changes apply from the agent's next turn (`turn/start` carries the effort), not mid-turn;
@@ -34,6 +36,7 @@ import {
   spawnAppServer as realSpawn,
   TESTED,
   versionAtLeast,
+  type AppServerProcess,
   type CatalogModel,
   type RunCli,
   type SpawnAppServer,
@@ -43,6 +46,8 @@ import type { InitializeParams } from './protocol/InitializeParams.js';
 import type { ModelListResponse } from './protocol/v2/ModelListResponse.js';
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.js';
 import type { ThreadResumeParams } from './protocol/v2/ThreadResumeParams.js';
+import type { ThreadResumeResponse } from './protocol/v2/ThreadResumeResponse.js';
+import type { TurnsPage } from './protocol/v2/TurnsPage.js';
 import type { ThreadStartResponse } from './protocol/v2/ThreadStartResponse.js';
 import type { TurnStartParams } from './protocol/v2/TurnStartParams.js';
 import type { SandboxPolicy } from './protocol/v2/SandboxPolicy.js';
@@ -93,7 +98,45 @@ export interface CodexOptions {
   /** Tests replace how commands and the app-server are run. */
   runCli?: RunCli;
   spawnAppServer?: SpawnAppServer;
+  /**
+   * Why the app-server ended when Masthead did not stop it, if something can tell (for instance the result
+   * of the scope it ran in). The one place that reason comes in; without it every end is 'unknown'.
+   */
+  endReason?: (exit: ServerExit) => EndReason | Promise<EndReason>;
+  /** Masthead's own log (the service journal). The server's last output goes here and never into a chat. Default: console.error. */
+  log?: (line: string) => void;
+  /** Tests shorten the waits before the app-server is started again (default RESTART_DELAYS_MS). */
+  restartDelaysMs?: number[];
 }
+
+/** Why a process ended: out of memory, stopped by Masthead, stopped from outside Masthead, or not known. */
+export type EndReason = 'oom' | 'stopped' | 'killed' | 'unknown';
+
+/** What is known about an app-server that ended. `detail` is the end of its error output: never shown in a chat. */
+export interface ServerExit {
+  proc: AppServerProcess;
+  code: number | null;
+  signal: string | null;
+  detail: string;
+}
+
+/** Words for a notice: "Codex stopped unexpectedly (…)". */
+const ENDED_BECAUSE: Record<EndReason, string> = {
+  oom: 'the computer ran out of memory',
+  stopped: 'Masthead stopped it',
+  killed: 'something outside Masthead stopped it',
+  unknown: '',
+};
+
+/**
+ * After an unexpected end the app-server is started again after the first delay, after a second end within
+ * RESTART_WINDOW_MS after the second delay, and a further end (or failed start) within the window gives up:
+ * the agents waiting for it are told to send a message to try again. So a server that dies at start cannot loop.
+ */
+const RESTART_DELAYS_MS = [1_000, 5_000];
+const RESTART_WINDOW_MS = 120_000;
+/** Lines of the server's last output kept in Masthead's log when it ends. */
+const LOG_TAIL_CHARS = 1_500;
 
 interface Server {
   peer: RpcPeer;
@@ -121,6 +164,16 @@ export class CodexBackend implements Backend {
   private env: Record<string, string | undefined>;
   private dataDir: string;
   private disposed = false;
+  /** The environment the last app-server was started with, for starting it again. */
+  private lastEnv: Record<string, string | undefined> | null = null;
+  /** Sessions waiting for the app-server to be started again (they were working or starting when it ended). */
+  private waiting = new Set<CodexSession>();
+  /** Times of unexpected ends and failed restarts within RESTART_WINDOW_MS. */
+  private failures: number[] = [];
+  private restartTimer: NodeJS.Timeout | null = null;
+  private restartRunning = false;
+  /** Why the app-server last ended, once known. */
+  private lastReason: EndReason = 'unknown';
 
   constructor(private opts: CodexOptions = {}) {
     this.run = opts.runCli ?? realRunCli;
@@ -183,6 +236,9 @@ export class CodexBackend implements Backend {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.waiting.clear();
     for (const s of this.all) s.silence();
     this.all.clear();
     this.sessions.clear();
@@ -193,11 +249,15 @@ export class CodexBackend implements Backend {
 
   // ---- used by sessions ----
 
-  /** Starts the shared app-server (with a freshly rebuilt catalogue) if it is not running. */
+  /**
+   * Starts the shared app-server (with a freshly rebuilt catalogue) if it is not running. A session without
+   * an environment of its own (the runtime gives Codex sessions none: `{}`) starts it with the backend's,
+   * so a server started again by an agent after an end runs like the first one.
+   */
   ensureServer(env: Record<string, string | undefined>): Promise<Server> {
     if (this.disposed) return Promise.reject(new Error('The Codex backend was shut down.'));
     if (!this.server) {
-      const p = this.startServer(env);
+      const p = this.startServer(Object.keys(env).length > 0 ? env : this.env);
       this.server = p;
       p.catch(() => {
         if (this.server === p) this.server = null;
@@ -210,19 +270,33 @@ export class CodexBackend implements Backend {
     const path = this.path();
     if (!path) throw new Error('Codex was not found on this machine.');
     const prepared = await prepareCatalog(this.run, path, env, this.dataDir);
+    this.lastEnv = env;
     const proc = this.spawnServer(path, ['app-server', ...catalogArgs(prepared.file)], env);
     const peer = new RpcPeer(proc.stdin, proc.stdout);
-    const server: Server = { peer, kill: () => proc.kill(), catalog: prepared.models, catalogFile: prepared.file, checked: new Map(), ownSandbox: new Map() };
-    this.current = server;
     let alive = true;
-    proc.onExit((detail) => {
+    let ours = false; // Masthead stopped it (dispose)
+    let started = false;
+    const server: Server = {
+      peer,
+      kill: () => {
+        ours = true;
+        proc.kill();
+      },
+      catalog: prepared.models,
+      catalogFile: prepared.file,
+      checked: new Map(),
+      ownSandbox: new Map(),
+    };
+    this.current = server;
+    proc.onExit((detail, exit) => {
       alive = false;
-      peer.close('Codex app-server ended.');
       if (this.current === server) {
         this.current = null;
         this.server = null;
       }
-      this.serverLost(detail);
+      // Sessions see the end before any request of theirs fails with it.
+      if (!ours && !this.disposed) this.serverEnded({ proc, code: exit?.code ?? null, signal: exit?.signal ?? null, detail }, started);
+      peer.close('Codex app-server ended.');
     });
     peer.onNotification = (method, params) => this.notification(method, params);
     peer.onRequest = (method, params, id) => this.request(method, params, id);
@@ -230,10 +304,107 @@ export class CodexBackend implements Backend {
       clientInfo: { name: 'masthead', title: 'Masthead', version: VERSION },
       capabilities: { experimentalApi: true, requestAttestation: false },
     };
-    await peer.request('initialize', init);
+    try {
+      await peer.request('initialize', init);
+    } catch (e) {
+      if (!alive) throw new Error('Codex stopped while it was starting.');
+      throw e;
+    }
     peer.notify('initialized');
-    if (!alive) throw new Error('Codex app-server ended while starting.');
+    if (!alive) throw new Error('Codex stopped while it was starting.');
+    started = true;
     return server;
+  }
+
+  /**
+   * The app-server ended without Masthead asking. Its output is written to Masthead's log only: it can
+   * hold any chat's text, so it never goes into a chat. Each session decides what it needs: one that was
+   * working or starting waits for a new server, which is started at once (with a back-off); an idle one
+   * only reopens its thread when it is next used, and its chat is told nothing.
+   */
+  private serverEnded(exit: ServerExit, started: boolean): void {
+    let working = 0;
+    if (started) {
+      this.sessions.clear();
+      for (const s of this.all) {
+        const need = s.serverGone();
+        if (need) this.waiting.add(s);
+        if (need === 'working') working++;
+      }
+    }
+    const log = this.opts.log ?? ((line: string) => console.error(line));
+    void this.whyEnded(exit).then((reason) => {
+      this.lastReason = reason;
+      const how = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`;
+      const tail = stripAnsi(exit.detail).trim().slice(-LOG_TAIL_CHARS);
+      log(`Masthead: the Codex app-server${exit.proc.pid ? ` (pid ${exit.proc.pid})` : ''} ended ${started ? 'unexpectedly' : 'while starting'} (${how}, reason: ${reason}); ${working} agent(s) were working.${tail ? ` Its last output:\n${tail}` : ''}`);
+    });
+    if (started && this.waiting.size > 0) this.scheduleRestart();
+  }
+
+  /** The reason for an end, from CodexOptions.endReason; 'unknown' when it cannot tell (or fails). */
+  private async whyEnded(exit: ServerExit): Promise<EndReason> {
+    try {
+      const r = await this.opts.endReason?.(exit);
+      return r && r in ENDED_BECAUSE ? r : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** "the computer ran out of memory", or '' when the reason is not known. */
+  endedBecause(): string {
+    return ENDED_BECAUSE[this.lastReason];
+  }
+
+  private scheduleRestart(): void {
+    if (this.restartTimer || this.restartRunning || this.disposed) return;
+    const now = Date.now();
+    this.failures = this.failures.filter((t) => now - t < RESTART_WINDOW_MS);
+    this.failures.push(now);
+    const delays = this.opts.restartDelaysMs ?? RESTART_DELAYS_MS;
+    if (this.failures.length > delays.length) return this.giveUp();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.restart();
+    }, delays[this.failures.length - 1]);
+  }
+
+  private async restart(): Promise<void> {
+    if (this.disposed || this.waiting.size === 0) return;
+    this.restartRunning = true;
+    try {
+      await this.ensureServer(this.lastEnv ?? this.env);
+    } catch (e) {
+      (this.opts.log ?? console.error)(`Masthead: the Codex app-server could not be started again: ${(e as Error).message}`);
+      this.restartRunning = false;
+      return this.scheduleRestart();
+    }
+    this.restartRunning = false;
+    const ready = [...this.waiting];
+    this.waiting.clear();
+    for (const s of ready) s.reopen();
+  }
+
+  private giveUp(): void {
+    this.failures = [];
+    const why = this.endedBecause();
+    const text = `Codex stopped unexpectedly${why ? ` (${why})` : ''} and kept stopping when Masthead started it again, so Masthead stopped trying. Send a message to try again.`;
+    const gone = [...this.waiting];
+    this.waiting.clear();
+    for (const s of gone) s.giveUp(text);
+  }
+
+  /** A session that no longer needs the app-server started again for it; true if it was waiting. */
+  stopWaiting(s: CodexSession): boolean {
+    return this.waiting.delete(s);
+  }
+
+  /** While the app-server is being started again, a session that needs it waits for that instead of failing. */
+  joinRestart(s: CodexSession): boolean {
+    if (!this.restartTimer && !this.restartRunning) return false;
+    this.waiting.add(s);
+    return true;
   }
 
   /** debug prompt-input once per model and catalogue: no Codex team runs with native agent tools. */
@@ -253,13 +424,8 @@ export class CodexBackend implements Backend {
   }
   unbind(s: CodexSession): void {
     this.all.delete(s);
+    this.waiting.delete(s);
     for (const [k, v] of this.sessions) if (v === s) this.sessions.delete(k);
-  }
-
-  private serverLost(detail: string): void {
-    const lost = [...this.all];
-    this.sessions.clear();
-    for (const s of lost) s.lost(detail || 'Codex app-server ended unexpectedly.');
   }
 
   private notification(method: string, params: any): void {
@@ -288,6 +454,20 @@ interface Pending {
   id: string | null; // null: a note from the adapter itself, not a runtime message
   input: UserInput[];
 }
+
+/** Input given to the running turn in one request (turn/start or turn/steer), with the client id Codex records it under. */
+interface Sent {
+  clientId: string | null;
+  msgs: Pending[];
+}
+
+/**
+ * Said to an agent whose turn the app-server's end cut off, in the words of the restart handling
+ * (core/conversation.ts afterRestart), when its new turn starts.
+ */
+const CARRY_ON = '[You were cut off mid-turn because Codex stopped; Masthead started it again. Check where you were, and whether a command you started finished, before you carry on.]';
+/** Put before a message Codex did not keep when it stopped (it may still have acted on it). */
+const SENT_AGAIN = '[Codex stopped before you answered the message below, so it is sent again. You may have started on it already: check before repeating work.]';
 
 /** One agent: one Codex thread. */
 export class CodexSession implements Session {
@@ -319,6 +499,26 @@ export class CodexSession implements Session {
   private outputSeen = 0;
   private endedResolve!: () => void;
   readonly ended: Promise<void> = new Promise((r) => (this.endedResolve = r));
+  /** The app-server the thread is open on; requests go there and nowhere else. */
+  private on: Server | null = null;
+  /** Bumped when that app-server ends: answers still on their way from it are stale. */
+  private epoch = 0;
+  /** The thread is being opened (first start, or again after the app-server ended). */
+  private opening: Promise<void> | null = null;
+  /** The app-server ended while this agent was idle: the thread is reopened when it is next needed. */
+  private detached = false;
+  /** The app-server ended mid-turn: what the turn had been given and had consumed, carried on after the reopen. */
+  private cut: { sent: Sent[]; consumed: string[] } | null = null;
+  /** The current turn already carries on a cut-off one: if the app-server ends again, it is not carried on twice. */
+  private carriedOn = false;
+  /** What the current turn was given, request by request, to see after a reopen what Codex kept. */
+  private sent: Sent[] = [];
+  /** Tools reported started and not yet finished. */
+  private openTools = new Set<string>();
+  /** Waiting for the thread to be open (compact() right after open()). */
+  private waiters: Array<{ resolve: () => void; reject: (e: Error) => void }> = [];
+  /** Turn ids whose compaction was already reported (a contextCompaction item, or the older thread/compacted). */
+  private compactedTurns = new Set<string>();
 
 
   constructor(
@@ -332,33 +532,61 @@ export class CodexSession implements Session {
 
   // ---- start ----
 
-  async boot(): Promise<void> {
+  boot(): void {
+    this.open();
+  }
+
+  /** Opens the thread on the current app-server, unless that is under way: new, resumed, or again after the server ended. */
+  private open(): void {
+    if (this.opening || this.closed) return;
+    this.detached = false;
+    const p = this.openThread(this.epoch).finally(() => {
+      if (this.opening === p) this.opening = null;
+    });
+    this.opening = p;
+  }
+
+  private async openThread(epoch: number): Promise<void> {
+    const stale = () => this.closed || epoch !== this.epoch;
     let server: Server;
     try {
       server = await this.backend.ensureServer(this.spec.env);
       const found = await this.backend.checkModel(server, this.model);
       if (found.length > 0) throw new Error(`Codex's own sub-agent tools are still offered to ${this.model} (${found.join(', ')}); a Codex team cannot run.`);
     } catch (e) {
+      if (stale()) return;
+      // The app-server is being started again after an end: wait for that like the others.
+      if (this.backend.joinRestart(this)) return void (this.opening = null);
       return this.fail((e as Error).message);
     }
-    if (this.closed) return;
+    if (stale()) return;
+    // A thread this session already had (the app-server ended since) is reopened like a resumed one.
+    const reopen = this.threadId !== null;
+    const resumeId = this.threadId ?? this.spec.resume;
     const common = { model: this.model, cwd: this.spec.cwd, developerInstructions: this.spec.instructions, config: (await this.config(server)) as ThreadStartParams['config'], ...this.permissions() };
+    if (stale()) return;
+    /** Client ids of the messages Codex kept in the thread's latest turns; null when it cannot tell. */
+    let kept: Set<string> | null = null;
     try {
       let thread: ThreadStartResponse['thread'];
-      if (this.spec.resume) {
-        const params: ThreadResumeParams = { threadId: this.spec.resume, ...common, excludeTurns: true };
-        const r = await server.peer.request('thread/resume', params);
+      if (resumeId) {
+        // After a cut-off turn, its latest turns tell which of the messages sent to it Codex kept (seen on
+        // codex 0.172: the cut-off turn comes back "interrupted" with the user messages it had recorded).
+        const page = this.cut ? { initialTurnsPage: { limit: 3, sortDirection: 'desc' as const, itemsView: 'summary' as const } } : {};
+        const params: ThreadResumeParams = { threadId: resumeId, ...common, excludeTurns: true, ...page };
+        const r = (await server.peer.request('thread/resume', params)) as ThreadResumeResponse;
         thread = r.thread;
-        if (this.closed) return;
+        if (stale()) return this.leave(server, thread.id);
+        if (this.cut) kept = keptClientIds(r.initialTurnsPage);
         // A thread keeps the sandbox it last had (a turn's override included), and resume cannot change
         // it (codex 0.172). So the sandbox this mode gives a new thread is learned and, where it differs,
-        // sent with every turn: a chat never runs wider than its mode says.
+        // sent with every turn: a chat never runs wider than its mode says, also after a reopen.
         const reported: SandboxPolicy | null = r.sandbox ?? null;
         const wanted = await this.wantedSandbox(server, common);
-        if (this.closed) return;
+        if (stale()) return this.leave(server, thread.id);
         if (!wanted) {
           if (reported?.type === 'dangerFullAccess' || !reported) {
-            void server.peer.request('thread/unsubscribe', { threadId: thread.id }).catch(() => {});
+            this.leave(server, thread.id);
             return this.fail('This chat\'s Codex thread may still have full access, and Masthead cannot tell which sandbox the permission mode "inherit" should give it, so it was not resumed. Pick another permission mode in Settings, or start a new chat.');
           }
           this.threadSandbox = reported;
@@ -373,19 +601,36 @@ export class CodexSession implements Session {
         };
         const r = (await server.peer.request('thread/start', params)) as ThreadStartResponse;
         thread = r.thread;
+        if (stale()) return this.leave(server, thread.id);
         this.threadSandbox = r.sandbox ?? null;
       }
-      if (this.closed) return;
       this.threadId = thread.id;
+      this.on = server;
       this.backend.bind(thread.id, this);
       this.ready = true;
-      this.ev.sessionStarted(thread.id);
+      if (!reopen) this.ev.sessionStarted(thread.id);
     } catch (e) {
+      if (stale()) return;
       const msg = (e as Error).message;
-      return this.fail(msg, this.spec.resume !== undefined && /no rollout found|not found|no such thread|unknown thread/i.test(msg));
+      return this.fail(msg, !reopen && this.spec.resume !== undefined && /no rollout found|not found|no such thread|unknown thread/i.test(msg));
     }
+    for (const w of this.waiters.splice(0)) w.resolve();
+    if (this.cut) return this.carryOn(kept);
     const first = this.early.splice(0);
     if (first.length > 0) this.startTurn(first);
+  }
+
+  /** A thread opened by an attempt that is no longer wanted (closed, or its server ended): let it go. */
+  private leave(server: Server, threadId: string): void {
+    if (this.closed) void server.peer.request('thread/unsubscribe', { threadId }).catch(() => {});
+  }
+
+  /** Resolves once the thread is open (opening it again if the app-server ended while the agent was idle). */
+  private untilOpen(): Promise<void> {
+    if (this.ready) return Promise.resolve();
+    if (this.closed) return Promise.reject(new Error('The session is not open.'));
+    if (this.detached) this.open();
+    return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 
   /**
@@ -436,6 +681,9 @@ export class CodexSession implements Session {
     const c = this.compacting;
     if (!c) return;
     this.compacting = null;
+    this.ev.activity?.(undefined);
+    // Codex ran it as a turn of its own (its rollout counts it): so does Masthead, failed or not.
+    if (c.turnId) this.ev.turnCounted?.();
     if (error) c.reject(new Error(error));
     else {
       this.ev.compacted?.();
@@ -443,9 +691,16 @@ export class CodexSession implements Session {
     }
   }
 
-  compact(): Promise<void> {
-    if (this.closed || !this.threadId) return Promise.reject(new Error('The session is not open.'));
-    if (this.turnId || this.starting || this.compacting) return Promise.reject(new Error('The session is busy.'));
+  /**
+   * Compacts the thread. A session opened only for this (a finished helper, by the team's tidying) has no
+   * thread yet when open() returns, nor one whose app-server ended while it was idle: it waits for the
+   * thread to be open first.
+   */
+  async compact(): Promise<void> {
+    if (this.closed) throw new Error('The session is not open.');
+    if (!this.ready) await this.untilOpen();
+    if (this.closed || !this.threadId) throw new Error('The session is not open.');
+    if (this.turnId || this.starting || this.compacting || this.cut) throw new Error('The session is busy.');
     return new Promise<void>((resolve, reject) => {
       this.compacting = { turnId: null, resolve, reject };
       this.request('thread/compact/start', { threadId: this.threadId }).catch((e: Error) => this.endCompaction(e.message || 'Compaction could not start.'));
@@ -454,6 +709,7 @@ export class CodexSession implements Session {
 
   private fail(failure: string, sessionMissing = false): void {
     this.endCompaction(failure);
+    for (const w of this.waiters.splice(0)) w.reject(new Error(failure));
     if (this.closed || this.quiet) return;
     this.closed = true;
     this.backend.unbind(this);
@@ -466,8 +722,11 @@ export class CodexSession implements Session {
   send(id: string, content: Content): void {
     if (this.closed) return;
     const m: Pending = { id, input: this.toInput(content) };
-    if (!this.ready) this.early.push(m);
-    else if (this.compacting) this.queue.push(m); // sent when the compaction ends
+    if (!this.ready) {
+      // Before the thread is open, also while it is opened again after the app-server ended.
+      this.early.push(m);
+      if (this.detached) this.open();
+    } else if (this.compacting) this.queue.push(m); // sent when the compaction ends
     else if (this.starting) this.forCurrent.push(m);
     else if (this.turnId) void this.steer(m);
     else this.startTurn([m]);
@@ -475,6 +734,16 @@ export class CodexSession implements Session {
 
   async interrupt(): Promise<void> {
     if (this.closed) return;
+    if (this.cut) {
+      // Stopped while waiting to carry on after the app-server ended: the cut-off turn ends here.
+      const cut = this.cut;
+      this.cut = null;
+      this.ev.activity?.(undefined);
+      // Its thread is reopened when it is next needed, like an idle agent's.
+      if (this.backend.stopWaiting(this) && !this.opening) this.detached = true;
+      this.ev.turnEnded({ consumed: cut.consumed, text: this.finalText || this.lastText, interrupted: true });
+      return;
+    }
     if (this.turnId) await this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
     else if (this.starting) this.interruptPending = true;
   }
@@ -565,11 +834,13 @@ export class CodexSession implements Session {
     if (this.closed) return;
     const turn = this.turnId;
     this.endCompaction('The session was closed.');
+    for (const w of this.waiters.splice(0)) w.reject(new Error('The session was closed.'));
     this.closed = true;
     this.quiet = true;
     for (const a of this.asks.values()) a.abort();
     this.asks.clear();
-    const threadId = this.threadId;
+    // Not open on a running app-server (it ended, or the thread is still being opened): nothing to tell it.
+    const threadId = this.ready ? this.threadId : null;
     this.backend.unbind(this);
     if (threadId) {
       const stop = how === 'now' && turn ? this.request('turn/interrupt', { threadId, turnId: turn }).catch(() => {}) : Promise.resolve();
@@ -587,19 +858,102 @@ export class CodexSession implements Session {
   /** The backend is shutting down: no more events. */
   silence(): void {
     this.endCompaction('Codex was shut down.');
+    for (const w of this.waiters.splice(0)) w.reject(new Error('Codex was shut down.'));
     this.quiet = true;
     this.closed = true;
     this.cleanTemp();
     this.endedResolve();
   }
 
-  lost(detail: string): void {
-    this.endCompaction(detail || 'Codex app-server ended.');
-    if (this.closed || this.quiet) return;
-    this.closed = true;
-    this.cleanTemp();
-    this.ev.exited({ failure: detail });
-    this.endedResolve();
+  /**
+   * The app-server ended under this session without Masthead asking. Open approvals are dropped (their
+   * cards go; Codex asks again if the agent tries again) and tools still running are closed. Returns what
+   * the session needs: 'working' (a turn was running: it is carried on once the thread is reopened),
+   * 'starting' (its thread was being opened, or it has messages waiting), or null: it was idle, its chat is
+   * told nothing and its thread is reopened when it is next used.
+   */
+  serverGone(): 'working' | 'starting' | null {
+    if (this.closed || this.quiet) return null;
+    this.epoch++;
+    this.ready = false;
+    this.on = null;
+    this.opening = null;
+    for (const a of this.asks.values()) a.abort();
+    this.asks.clear();
+    this.draftEnd();
+    this.endCompaction('Codex stopped during the compaction.');
+    if (this.turnId || this.starting) {
+      if (this.carriedOn) {
+        // It ended again during the turn that carried the first one on: not carried on twice.
+        this.closeTools();
+        this.fail('Codex stopped again while this agent was working, so Masthead did not ask it to carry on a second time. Send it a message to carry on.');
+        return null;
+      }
+      this.closeTools();
+      this.cut = { sent: this.sent, consumed: this.consumed };
+      // Messages that never went out wait for the new turn, in the order they came.
+      this.early = [...this.forCurrent, ...this.queue, ...this.early];
+      this.sent = [];
+      this.consumed = [];
+      this.forCurrent = [];
+      this.queue = [];
+      this.turnId = null;
+      this.starting = false;
+      this.interruptPending = false;
+      this.ev.activity?.('Codex stopped; starting it again');
+      return 'working';
+    }
+    if (this.cut) return 'working'; // it ended again before the cut-off turn was carried on
+    // Messages that waited for a compaction go out once the thread is open again.
+    this.early = [...this.queue, ...this.early];
+    this.queue = [];
+    if (!this.threadId || this.early.length > 0 || this.waiters.length > 0) return 'starting';
+    this.detached = true;
+    return null;
+  }
+
+  /** The app-server runs again: open the thread on it (and carry on a cut-off turn). */
+  reopen(): void {
+    if (this.closed) return;
+    this.open();
+  }
+
+  /** The app-server could not be started again: a session that waited for it ends with this. */
+  giveUp(failure: string): void {
+    if (this.closed) return;
+    this.cut = null;
+    this.ev.activity?.(undefined);
+    this.fail(failure);
+  }
+
+  /**
+   * The new turn for a turn the app-server's end cut off. The agent is told it was cut off when anything of
+   * that turn reached Codex; whatever Codex did not keep (by its client id; everything when it cannot tell)
+   * is sent again with a note that it may have been acted on already. Messages that came meanwhile follow.
+   * The new turn reports the cut-off turn's consumed ids too, so to the runtime it is one turn.
+   */
+  private carryOn(kept: Set<string> | null): void {
+    const cut = this.cut!;
+    this.cut = null;
+    this.ev.activity?.(undefined);
+    const why = this.backend.endedBecause();
+    this.ev.notice?.(`Codex stopped unexpectedly${why ? ` (${why})` : ''} while this agent was working. It is running again, and the agent was asked to carry on.`);
+    const lost = cut.sent.filter((x) => x.clientId !== null && (kept === null || !kept.has(x.clientId)));
+    const reached = cut.sent.some((x) => !lost.includes(x));
+    const msgs: Pending[] = [];
+    if (reached) msgs.push({ id: null, input: [textInput(CARRY_ON)] });
+    for (const x of lost) msgs.push({ id: null, input: [textInput(SENT_AGAIN)] }, ...x.msgs);
+    msgs.push(...this.early.splice(0));
+    // Nothing had been given to the turn and nothing waits (it cannot normally happen): the turn just ends.
+    if (msgs.length === 0) return void this.ev.turnEnded({ consumed: cut.consumed, text: this.finalText || this.lastText, interrupted: true });
+    this.carriedOn = true;
+    this.startTurn(msgs, cut.consumed);
+  }
+
+  /** Tools still shown as running when the app-server ended: they will not finish. */
+  private closeTools(): void {
+    for (const id of this.openTools) this.ev.toolFinished({ id, result: 'Codex stopped before this finished.', isError: true });
+    this.openTools.clear();
   }
 
   rateLimits(snap: RateLimitSnapshot | undefined): void {
@@ -634,6 +988,7 @@ export class CodexSession implements Session {
           this.endCompaction(t.status === 'completed' ? undefined : t.error?.message || `Compaction ${t.status}.`);
           return this.next();
         }
+        if (method === 'item/started' && p.item?.type === 'contextCompaction') this.ev.activity?.('Compacting its context');
         if (method !== 'thread/tokenUsage/updated') return;
       }
       if (method === 'thread/compacted') return; // reported once, by endCompaction
@@ -668,8 +1023,8 @@ export class CodexSession implements Session {
         return;
       }
       case 'thread/compacted':
-        this.ev.compacted?.();
-        return;
+        // Older Codex; 0.172 reports a compaction as a contextCompaction item instead (see itemCompleted).
+        return this.compactedIn(p.turnId);
       case 'serverRequest/resolved': {
         const key = String(p.requestId);
         this.asks.get(key)?.abort();
@@ -722,26 +1077,45 @@ export class CodexSession implements Session {
     }
   }
 
+  /** Codex compacted the thread by itself, within a turn: shown like Claude Code's own compactions, once per turn. */
+  private compactedIn(turnId: string | undefined): void {
+    if (turnId) {
+      if (this.compactedTurns.has(turnId)) return;
+      this.compactedTurns.add(turnId);
+    }
+    this.ev.activity?.(undefined);
+    this.ev.compacted?.();
+  }
+
   // ---- turns ----
 
-  private startTurn(msgs: Pending[]): void {
+  /** `carried`: the consumed ids of a turn the app-server's end cut off, which this turn carries on. */
+  private startTurn(msgs: Pending[], carried?: string[]): void {
     if (this.closed || !this.threadId) return;
     this.starting = true;
-    this.consumed = msgs.flatMap((m) => (m.id ? [m.id] : []));
-    this.finalText = '';
-    this.lastText = '';
+    this.consumed = [...new Set([...(carried ?? []), ...msgs.flatMap((m) => (m.id ? [m.id] : []))])];
+    if (!carried) {
+      this.finalText = '';
+      this.lastText = '';
+      this.carriedOn = false;
+    }
     this.policed = false;
+    // The client id is a message's own id, under which Codex records the turn's input (not reused when
+    // carrying a cut-off turn on: its messages may be in that turn already).
+    const clientId = carried ? null : (msgs.find((m) => m.id)?.id ?? null);
+    this.sent = [{ clientId, msgs }];
+    const epoch = this.epoch;
     const params: TurnStartParams = {
       threadId: this.threadId,
       input: msgs.flatMap((m) => m.input),
       model: this.model,
       effort: this.effort,
       ...this.turnOverrides(),
-      ...(msgs[0]?.id ? { clientUserMessageId: msgs[0].id } : {}),
+      ...(clientId ? { clientUserMessageId: clientId } : {}),
     };
     this.request<TurnStartResponse>('turn/start', params).then(
       (r) => {
-        if (this.closed) return;
+        if (this.closed || epoch !== this.epoch) return;
         this.turnId = r.turn.id;
         this.starting = false;
         if (this.interruptPending) {
@@ -751,6 +1125,7 @@ export class CodexSession implements Session {
         for (const m of this.forCurrent.splice(0)) void this.steer(m);
       },
       (e: Error) => {
+        if (epoch !== this.epoch) return; // the app-server ended: serverGone() took the turn over
         this.starting = false;
         if (this.closed) return;
         const ids = this.consumed;
@@ -766,10 +1141,16 @@ export class CodexSession implements Session {
     if (!turnId || !this.threadId) return void this.queue.push(m);
     const params: TurnSteerParams = { threadId: this.threadId, expectedTurnId: turnId, input: m.input, ...(m.id ? { clientUserMessageId: m.id } : {}) };
     if (m.id) this.consumed.push(m.id); // counted now, so a turn that ends meanwhile cannot drop it
+    const sent: Sent = { clientId: m.id, msgs: [m] };
+    this.sent.push(sent);
+    const epoch = this.epoch;
     try {
       await this.request('turn/steer', params);
     } catch {
+      // The app-server ended: the message is part of the cut-off turn, and sent again if Codex did not keep it.
+      if (epoch !== this.epoch) return;
       // The turn ended first, or it cannot be steered: the message opens the next turn instead.
+      this.sent = this.sent.filter((x) => x !== sent);
       if (m.id) this.consumed = this.consumed.filter((x) => x !== m.id);
       if (this.turnId === turnId || this.turnId === null) {
         if (this.turnId === null && !this.starting) this.startTurn([m]);
@@ -783,6 +1164,8 @@ export class CodexSession implements Session {
     this.draftEnd();
     const consumed = this.consumed;
     this.consumed = [];
+    this.sent = [];
+    this.carriedOn = false;
     this.turnId = null;
     this.starting = false;
     const text = this.finalText || this.lastText;
@@ -820,22 +1203,34 @@ export class CodexSession implements Session {
     }
   }
 
+  private toolStarted(t: { id: string; name: string; input: unknown }): void {
+    this.openTools.add(t.id);
+    this.ev.toolStarted(t);
+  }
+
+  private toolFinished(t: { id: string; result: string; isError: boolean; images?: ImagePart[] }): void {
+    this.openTools.delete(t.id);
+    this.ev.toolFinished(t);
+  }
+
   private itemStarted(item: ThreadItem): void {
     const it = item as any;
     switch (it.type) {
+      case 'contextCompaction':
+        return this.ev.activity?.('Compacting its context');
       case 'commandExecution':
-        return this.ev.toolStarted({ id: it.id, name: 'shell', input: { command: it.command, cwd: it.cwd } });
+        return this.toolStarted({ id: it.id, name: 'shell', input: { command: it.command, cwd: it.cwd } });
       case 'fileChange':
         this.fileChanges.set(it.id, it.changes);
-        return this.ev.toolStarted({ id: it.id, name: 'apply_patch', input: { changes: it.changes } });
+        return this.toolStarted({ id: it.id, name: 'apply_patch', input: { changes: it.changes } });
       case 'mcpToolCall':
-        return this.ev.toolStarted({ id: it.id, name: `mcp__${it.server}__${it.tool}`, input: it.arguments });
+        return this.toolStarted({ id: it.id, name: `mcp__${it.server}__${it.tool}`, input: it.arguments });
       case 'dynamicToolCall':
-        return this.ev.toolStarted({ id: it.id, name: it.namespace ? `${it.namespace}.${it.tool}` : it.tool, input: it.arguments });
+        return this.toolStarted({ id: it.id, name: it.namespace ? `${it.namespace}.${it.tool}` : it.tool, input: it.arguments });
       case 'webSearch':
-        return this.ev.toolStarted({ id: it.id, name: 'web_search', input: { query: it.query } });
+        return this.toolStarted({ id: it.id, name: 'web_search', input: { query: it.query } });
       case 'imageView':
-        return this.ev.toolStarted({ id: it.id, name: 'view_image', input: { path: it.path } });
+        return this.toolStarted({ id: it.id, name: 'view_image', input: { path: it.path } });
       case 'collabAgentToolCall':
       case 'subAgentActivity':
         return this.police(it);
@@ -863,23 +1258,25 @@ export class CodexSession implements Session {
         return;
       }
       case 'commandExecution':
-        return this.ev.toolFinished({ id: it.id, result: clip(it.aggregatedOutput ?? (it.status === 'declined' ? 'Declined.' : '')), isError: it.status !== 'completed' || (it.exitCode ?? 0) !== 0 });
+        return this.toolFinished({ id: it.id, result: clip(it.aggregatedOutput ?? (it.status === 'declined' ? 'Declined.' : '')), isError: it.status !== 'completed' || (it.exitCode ?? 0) !== 0 });
       case 'fileChange': {
         this.fileChanges.delete(it.id);
         const lines = (it.changes ?? []).map((c: { path: string; kind: unknown }) => `${typeof c.kind === 'string' ? c.kind : (c.kind as { type?: string })?.type ?? 'update'} ${c.path}`);
-        return this.ev.toolFinished({ id: it.id, result: lines.join('\n') || String(it.status), isError: it.status !== 'completed' });
+        return this.toolFinished({ id: it.id, result: lines.join('\n') || String(it.status), isError: it.status !== 'completed' });
       }
       case 'mcpToolCall': {
         const parts = mcpContent(it.result?.content);
-        return this.ev.toolFinished({ id: it.id, result: clip(it.error?.message ?? parts.text), isError: !!it.error || it.status === 'failed', ...(parts.images.length ? { images: parts.images } : {}) });
+        return this.toolFinished({ id: it.id, result: clip(it.error?.message ?? parts.text), isError: !!it.error || it.status === 'failed', ...(parts.images.length ? { images: parts.images } : {}) });
       }
       case 'dynamicToolCall': {
         const parts = dynamicContent(it.contentItems);
-        return this.ev.toolFinished({ id: it.id, result: clip(parts.text), isError: it.success === false, ...(parts.images.length ? { images: parts.images } : {}) });
+        return this.toolFinished({ id: it.id, result: clip(parts.text), isError: it.success === false, ...(parts.images.length ? { images: parts.images } : {}) });
       }
       case 'webSearch':
       case 'imageView':
-        return this.ev.toolFinished({ id: it.id, result: '', isError: false });
+        return this.toolFinished({ id: it.id, result: '', isError: false });
+      case 'contextCompaction':
+        return this.compactedIn(this.turnId ?? undefined);
       default:
         return;
     }
@@ -921,8 +1318,10 @@ export class CodexSession implements Session {
 
   // ---- helpers ----
 
+  /** A request on the app-server the thread is open on; never starts one (a thread must be reopened first). */
   private request<T = any>(method: string, params: unknown): Promise<T> {
-    return this.backend.ensureServer(this.spec.env).then((s) => s.peer.request<T>(method, params));
+    const on = this.on;
+    return on ? on.peer.request<T>(method, params) : Promise.reject(new Error('Codex is not running for this agent.'));
   }
 
   private toInput(content: Content): UserInput[] {
@@ -947,6 +1346,19 @@ export class CodexSession implements Session {
     // Images stay until the session closes: Codex reads them when the turn runs.
     for (const f of this.tempFiles.splice(0)) void import('node:fs').then((fs) => fs.rm(f, { force: true }, () => {}));
   }
+}
+
+/** Client ids of the user messages in a page of a thread's latest turns; null when there is no page (cannot tell). */
+function keptClientIds(page: TurnsPage | null | undefined): Set<string> | null {
+  if (!page || !Array.isArray(page.data)) return null;
+  const ids = new Set<string>();
+  for (const turn of page.data) for (const item of turn.items ?? []) if (item.type === 'userMessage' && item.clientId) ids.add(item.clientId);
+  return ids;
+}
+
+/** Terminal colour and cursor codes, for Masthead's log. */
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 }
 
 function textInput(text: string): UserInput {

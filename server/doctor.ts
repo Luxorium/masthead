@@ -48,6 +48,10 @@ export interface DoctorDeps {
   totalMemory?: number;
   /** Linux: what /tmp is (server/service/usage.ts tmpInfo). */
   tmp?(): { path: string; fstype: string; size: number; free: number } | null;
+  /** The saved teams: each one's name and the program of each level, the main assistant first (teamsFromSettings). */
+  teams?(): DoctorTeam[];
+  /** An agent program other than Claude Code, detected as the server does at start; null for one Masthead does not know. */
+  detectProgram?(id: string): Promise<ProgramInfo | null>;
 }
 
 export interface AgentProcessesInfo {
@@ -69,6 +73,25 @@ export interface AgentProcessesInfo {
   limitMb: number;
   now: number;
 }
+
+export interface DoctorTeam {
+  label: string;
+  programs: string[];
+}
+
+/** What detection says about a program (a BackendInfo; never credentials). */
+export interface ProgramInfo {
+  label: string;
+  available: boolean;
+  path: string | null;
+  version: string | null;
+  signedIn: boolean | null;
+  error?: string;
+  warning?: string;
+}
+
+/** Programs `masthead doctor` always reports on, used by a team or not. Claude Code has its own check. */
+const KNOWN_PROGRAMS = ['codex'];
 
 /** The service using this share of RAM or more is worth a warning. */
 export const MEMORY_WARN_SHARE = 0.5;
@@ -146,6 +169,69 @@ async function claudeCheck(deps: DoctorDeps): Promise<Check> {
   } catch (e) {
     return { name, ok: false, detail: (e as Error).message, fix };
   }
+}
+
+/**
+ * The teams in a settings file's contents (`settings.json`), read defensively: without a readable
+ * file only the built-in Claude team, which always exists.
+ */
+export function teamsFromSettings(raw: unknown): DoctorTeam[] {
+  const claude: DoctorTeam = { label: 'Claude', programs: ['claude-code', 'claude-code', 'claude-code', 'claude-code'] };
+  const profiles = raw && typeof raw === 'object' ? (raw as { profiles?: unknown }).profiles : undefined;
+  if (!Array.isArray(profiles)) return [claude];
+  const out: DoctorTeam[] = [];
+  for (const p of profiles as Array<{ id?: unknown; label?: unknown; tiers?: unknown }>) {
+    if (!p || typeof p !== 'object' || !Array.isArray(p.tiers)) continue;
+    const programs = (p.tiers as Array<{ backend?: unknown }>).map((t) => (t && typeof t.backend === 'string' ? t.backend : 'claude-code'));
+    out.push({ label: typeof p.label === 'string' && p.label ? p.label : String(p.id ?? 'team'), programs });
+  }
+  if (!out.some((t) => t.label === 'Claude')) out.unshift(claude);
+  return out;
+}
+
+function names(teams: DoctorTeam[]): string {
+  return teams.map((t) => t.label).join(', ');
+}
+
+/**
+ * One line per agent program other than Claude Code that a team uses (and Codex always): found or not,
+ * its version, and whether it looks signed in as far as its own CLI says. Not used by any team: a plain
+ * note. Used as some team's main assistant and not usable: a failure (that team cannot start); used only
+ * by helper levels: a warning (those levels cannot start).
+ */
+async function programChecks(deps: DoctorDeps): Promise<Check[]> {
+  if (!deps.teams || !deps.detectProgram) return [];
+  const teams = deps.teams();
+  const ids = [...new Set([...KNOWN_PROGRAMS, ...teams.flatMap((t) => t.programs)])].filter((id) => id !== 'claude-code' && id !== 'fake');
+  const out: Check[] = [];
+  for (const id of ids) {
+    const using = teams.filter((t) => t.programs.includes(id));
+    const leading = teams.filter((t) => t.programs[0] === id);
+    let info: ProgramInfo | null;
+    try {
+      info = await deps.detectProgram(id);
+    } catch (e) {
+      info = { label: id, available: false, path: null, version: null, signedIn: null, error: (e as Error).message };
+    }
+    const name = info?.label ?? id;
+    const usedBy = using.length ? `used by ${names(using)}` : 'no team uses it';
+    if (!info) {
+      out.push({ name, ok: true, warn: true, detail: `Masthead does not know this agent program; ${usedBy}`, fix: 'Edit those teams in the settings and choose another program.' });
+      continue;
+    }
+    const signed = info.signedIn === true ? 'signed in' : info.signedIn === false ? 'not signed in' : 'sign-in not known';
+    if (info.available) {
+      const detail = `${info.version ?? '?'} at ${info.path ?? '?'}, ${signed}; ${usedBy}`;
+      out.push({ name, ok: true, ...(info.warning ? { warn: true, fix: info.warning } : {}), detail });
+      continue;
+    }
+    const found = info.path ? `${info.version ?? 'version unknown'} at ${info.path}, ${signed}` : 'not found';
+    const why = info.error ?? `${name} cannot be used`;
+    if (!using.length) out.push({ name, ok: true, detail: `${found}; ${usedBy}` });
+    else if (leading.length) out.push({ name, ok: false, detail: `${found}; ${usedBy}`, fix: why });
+    else out.push({ name, ok: true, warn: true, detail: `${found}; ${usedBy} (only for helpers, which cannot start)`, fix: why });
+  }
+  return out;
 }
 
 function folderCheck(deps: DoctorDeps, name: string, dir: string): Check {
@@ -318,8 +404,9 @@ function sdkBinaryCheck(deps: DoctorDeps): Check {
     warn: true,
     detail: `${dir} holds an unused private copy of Claude Code`,
     // npm ignores --omit=optional for a global install; os/cpu "none" skips every platform package.
-    // Masthead is not on the npm registry: it installs from the release tarball of this version.
-    fix: `Reinstall without it: npm i -g --os=none --cpu=none ${releaseTarball(VERSION)}`,
+    // Masthead is not on the npm registry: it installs from the release tarball of this version, downloaded
+    // first because npm 12 refuses to install from an address (allow-remote defaults to none).
+    fix: `Reinstall without it: download ${releaseTarball(VERSION)} and the release's SHA256SUMS, check the sum, then run npm i -g --os=none --cpu=none ./luxorium-masthead-${VERSION}.tgz (the install commands in docs/guide/installing.md do exactly this)`,
   };
 }
 
@@ -336,6 +423,7 @@ export async function doctor(deps: DoctorDeps): Promise<Check[]> {
   return [
     nodeCheck(deps.nodeVersion),
     await claudeCheck(deps),
+    ...(await programChecks(deps)),
     folderCheck(deps, 'Config folder', deps.paths.configDir),
     folderCheck(deps, 'Data folder', deps.paths.dataDir),
     secretCheck(deps),

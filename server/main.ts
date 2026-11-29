@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION } from '../shared/protocol.js';
 import { App } from './app/app.js';
 import { UsageError, commandPort, onPath, openSignedIn, parseCommand, parseDevWebPort, parsePort, serverProves, signInDir, signInUrl, unitPortFrom, type Opener } from './cli.js';
-import { DATA_DIR, DEFAULT_PORT, LOG_FILE, mastheadCommand, SECRET_FILE, SETTINGS_FILE } from './paths.js';
+import { DATA_DIR, DEFAULT_PORT, LOG_FILE, mastheadCommand, SECRET_FILE } from './paths.js';
 import { isPrivate, loadSecret, readSecret } from './transport/auth.js';
 import { serve } from './transport/http.js';
 import { chooseTarget, startRemote } from './transport/remote.js';
@@ -22,9 +22,10 @@ import { LogFile, teeConsole } from './service/logfile.js';
 import { instanceId, lastScopeDecision, listScopes, realScopeDeps } from './service/scopes.js';
 import { unitEnvFrom } from './service/systemd.js';
 import { sanitizeSettings } from './settings/settings.js';
-import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs } from './doctor.js';
+import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, teamsFromSettings } from './doctor.js';
 import { findClaude } from './backends/claude/env.js';
-import { CONFIG_DIR } from './paths.js';
+import { CONFIG_DIR, SETTINGS_FILE } from './paths.js';
+import { CodexBackend } from './backends/codex/index.js';
 
 // Masthead approves its own tools ahead of the permission callback on purpose; the SDK's notice about that is noise here.
 const emitWarning = process.emitWarning.bind(process);
@@ -176,6 +177,16 @@ async function doctorCommand(p: number): Promise<void> {
     ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo(), agentProcesses: () => agentProcessesInfo() } : {}),
     logFile: { path: LOG_FILE, size: fileSize(LOG_FILE) },
     totalMemory: totalmem(),
+    // The teams as saved (read only: doctor never rewrites the settings) and the programs they use,
+    // detected the way the server does at start.
+    teams: () => {
+      try {
+        return teamsFromSettings(JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')));
+      } catch {
+        return teamsFromSettings(null);
+      }
+    },
+    detectProgram: async (id) => (id === 'codex' ? new CodexBackend().detect() : null),
     awakeTool: () => {
       const c = awakeCommand(process.platform, process.pid);
       return { cmd: c?.cmd ?? null, found: c ? onPath(c.cmd, process.env, process.platform, existsSync) : false };

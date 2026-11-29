@@ -13,15 +13,16 @@
 | `../shared/protocol.js` | `VERSION`. |
 | `./app/app.js` | `App`, the whole application ([server/app](Source-App.md)). |
 | `./cli.js` | `UsageError`, `commandPort`, `onPath`, `openSignedIn`, `parseCommand`, `parseDevWebPort`, `parsePort`, `serverProves`, `signInDir`, `signInUrl`, `unitPortFrom` and the `Opener` type ([server/cli.ts](Source-Cli.md)). |
-| `./paths.js` | `CONFIG_DIR`, `DATA_DIR`, `DEFAULT_PORT`, `mastheadCommand`, `SECRET_FILE` ([server/paths.ts](Source-Paths.md)). |
+| `./paths.js` | `CONFIG_DIR`, `DATA_DIR`, `DEFAULT_PORT`, `mastheadCommand`, `SECRET_FILE`, `SETTINGS_FILE` ([server/paths.ts](Source-Paths.md)). |
 | `./transport/auth.js` | `isPrivate`, `loadSecret`, `readSecret` ([server/transport/auth.ts](Source-Transport-Auth.md)). |
 | `./transport/http.js` | `serve` ([server/transport/http.ts](Source-Http.md)). |
 | `./transport/remote.js`, `./remote/access.js`, `./remote/tailscale.js` | `chooseTarget`, `startRemote`, `RemoteAccess`, `targetUrl`, `tailscaleFor`: remote access over the person's own Tailscale ([server/transport/remote.ts](Source-Transport-Remote.md), [Remote access](Remote-Access.md)). |
 | `./service/index.js` | `serviceFor`, `ServiceError` ([server/service](Source-Service.md)). |
 | `./service/common.js` | `statusSummary`, the one-line service status ([server/service](Source-Service.md#commonts)). |
 | `./service/awake.js` | `Awake`, `awakeCommand` ([Keep awake](Source-Service.md#keep-awake-awakets)). |
-| `./doctor.js` | `doctor`, `doctorExitCode`, `formatChecks`, `sdkBinaryPackage`, `systemDoctorFs` ([server/doctor.ts](Source-Doctor.md)). |
+| `./doctor.js` | `doctor`, `doctorExitCode`, `formatChecks`, `sdkBinaryPackage`, `systemDoctorFs`, `teamsFromSettings` ([server/doctor.ts](Source-Doctor.md)). |
 | `./backends/claude/env.js` | `findClaude`, which finds the installed `claude` ([Claude back end](Source-Backend-Claude.md)). |
+| `./backends/codex/index.js` | `CodexBackend`, only for `masthead doctor`'s Codex line ([Codex backend](Source-Backend-Codex.md)). |
 
 ## Module-level set-up
 
@@ -138,6 +139,8 @@ What each service manager writes and runs is on [server/service](Source-Service.
 - `service`: `serviceFor(process.platform)`;
 - `sdkBinary`: `sdkBinaryPackage()`;
 - `awakeTool`: the command from `awakeCommand(process.platform, process.pid)` and whether `onPath()` finds it;
+- `teams` (0.3.0): `teamsFromSettings()` of `SETTINGS_FILE` as JSON, read only (doctor never rewrites the settings); a file that cannot be read or parsed gives `teamsFromSettings(null)`, the built-in Claude team only;
+- `detectProgram(id)` (0.3.0): `new CodexBackend().detect()` for `codex`, null for any other id;
 - on Linux only, `serviceUsage` (`serviceUsage(systemDeps().run)`), `tmp` (`tmpInfo()`) and, from 0.3.0, `agentProcesses`: `agentProcessesInfo()` runs `systemctl --user show --timestamp=unix -p Environment -p ActiveEnterTimestamp masthead.service` and `systemctl --user show-environment` (whether a user manager answers), checks `/sys/fs/cgroup/cgroup.controllers` and `systemd-run` on `PATH`, reads `MASTHEAD_AGENT_SCOPES` from this shell and from the unit's `Environment=` (`unitEnvFrom()`), lists this data folder's scopes with `listScopes(realScopeDeps, instanceId(DATA_DIR))` when a user manager answers, and reads `keepAgentProcesses` and `agentMemoryLimitMb` from `settings.json` through `sanitizeSettings()` (not `loadSettings()`, which may write backups; the doctor only looks);
 - `logFile`: `{ path: LOG_FILE, size }`, the size from `statSync`, null when the file does not exist (every platform);
 - `totalMemory`: `os.totalmem()`.

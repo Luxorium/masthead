@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, AgentStatus } from '../../shared/protocol.ts';
 import TeamOutline from '../src/lib/team/TeamOutline.svelte';
 import { indent, outlineRows } from '../src/lib/team/outline.ts';
@@ -84,6 +84,34 @@ describe('TeamOutline', () => {
     expect(document.activeElement?.getAttribute('data-key')).toBe('bravo');
   });
 
+  it('a press does not close a preview above it before the click lands', async () => {
+    // Bravo's row has the keyboard focus, so its preview is open and pushes Echo's row down. Pressing
+    // Echo's Stop moves the focus at once (mousedown); closing Bravo's preview then would move Stop from
+    // under the pointer before the button is released, and the click would land on nothing.
+    vi.useFakeTimers();
+    try {
+      for (const id of ['bravo', 'echo']) store.items[id] = [];
+      render(TeamOutline);
+      const bravo = screen.getByRole('treeitem', { name: /^Bravo/ });
+      bravo.focus();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(bravo.querySelector(':scope > .row .preview')).not.toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop Echo' });
+      await fireEvent.pointerDown(stop);
+      stop.focus();
+      await tick();
+      expect(bravo.querySelector(':scope > .row .preview')).not.toBeNull();
+      await fireEvent.pointerUp(stop);
+      await fireEvent.click(stop);
+      await vi.advanceTimersByTimeAsync(0);
+      // Once the press is over, the preview of the row that lost the focus closes.
+      expect(bravo.querySelector(':scope > .row .preview')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      for (const id of ['bravo', 'echo']) delete store.items[id];
+    }
+  });
+
   it('"Hide finished" folds finished helpers into one row that opens on click', async () => {
     render(TeamOutline);
     await fireEvent.click(screen.getByLabelText('Hide finished'));
@@ -92,5 +120,17 @@ describe('TeamOutline', () => {
     expect(screen.getByRole('treeitem', { name: /^Delta/ })).toBeTruthy();
     await fireEvent.click(screen.getByText('1 finished: Charlie'));
     expect(screen.getByRole('treeitem', { name: /^Charlie/ })).toBeTruthy();
+  });
+
+  it('names each agent’s program only when the chat’s agents run on more than one', async () => {
+    render(TeamOutline);
+    expect(document.querySelector('.program')).toBeNull();
+    // bravo and its helpers run on Codex; the rest on Claude Code.
+    store.agents = Object.fromEntries(team().map((a) => [a.id, { ...a, backend: ['alpha', 'golf'].includes(a.id) ? 'claude-code' : 'codex' }]));
+    await tick();
+    const program = (name: RegExp) => screen.getByRole('treeitem', { name }).querySelector(':scope > .row .program')?.textContent;
+    expect(program(/^Bravo/)).toBe('Codex');
+    expect(program(/^Alpha/)).toBe('Claude Code');
+    expect(screen.getByRole('treeitem', { name: /^Bravo, Opus 5\.5 on Codex,/ })).toBeTruthy();
   });
 });

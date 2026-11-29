@@ -193,6 +193,15 @@ test('tool wording: past for the transcript, present for what is happening now',
   assert.equal(toolLine('Bash', { command: 'a\n  b' }).target, 'a b');
   assert.deepEqual(toolLine('mcp__github__list_issues', {}), { verb: 'Used list_issues', target: 'github' });
   assert.equal(toolLine('Mystery', null).verb, 'Used Mystery');
+  // Codex: shell runs a command; apply_patch says what happens to one file, or how many files change.
+  assert.deepEqual(toolLine('shell', { command: 'ls\n -la', cwd: '/w' }), { verb: 'Ran', target: 'ls -la' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'add' } }] }, true), { verb: 'Creating', target: '/w/a' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [{ path: '/w/a', kind: 'delete' }] }), { verb: 'Deleted', target: '/w/a' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update', move_path: '/w/b' } }] }), { verb: 'Moved', target: '/w/a → /w/b' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [{ path: '/w/a', kind: { type: 'update', move_path: null } }] }), { verb: 'Edited', target: '/w/a' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [{}, {}, {}] }), { verb: 'Changed 3 files' });
+  assert.deepEqual(toolLine('apply_patch', { changes: null }), { verb: 'Changed files' });
+  assert.deepEqual(toolLine('apply_patch', { changes: [null] }), { verb: 'Changed files' });
 });
 
 test('model names: ids read as people say them', () => {
