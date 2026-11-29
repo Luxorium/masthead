@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, AgentStatus } from '../../shared/protocol.ts';
 import TeamOutline from '../src/lib/team/TeamOutline.svelte';
 import { indent, outlineRows } from '../src/lib/team/outline.ts';
@@ -82,6 +82,34 @@ describe('TeamOutline', () => {
     await tick();
     await Promise.resolve();
     expect(document.activeElement?.getAttribute('data-key')).toBe('bravo');
+  });
+
+  it('a press does not close a preview above it before the click lands', async () => {
+    // Bravo's row has the keyboard focus, so its preview is open and pushes Echo's row down. Pressing
+    // Echo's Stop moves the focus at once (mousedown); closing Bravo's preview then would move Stop from
+    // under the pointer before the button is released, and the click would land on nothing.
+    vi.useFakeTimers();
+    try {
+      for (const id of ['bravo', 'echo']) store.items[id] = [];
+      render(TeamOutline);
+      const bravo = screen.getByRole('treeitem', { name: /^Bravo/ });
+      bravo.focus();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(bravo.querySelector(':scope > .row .preview')).not.toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop Echo' });
+      await fireEvent.pointerDown(stop);
+      stop.focus();
+      await tick();
+      expect(bravo.querySelector(':scope > .row .preview')).not.toBeNull();
+      await fireEvent.pointerUp(stop);
+      await fireEvent.click(stop);
+      await vi.advanceTimersByTimeAsync(0);
+      // Once the press is over, the preview of the row that lost the focus closes.
+      expect(bravo.querySelector(':scope > .row .preview')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      for (const id of ['bravo', 'echo']) delete store.items[id];
+    }
   });
 
   it('"Hide finished" folds finished helpers into one row that opens on click', async () => {

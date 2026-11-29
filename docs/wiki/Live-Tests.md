@@ -11,6 +11,8 @@
 | Claude Code | `node --import tsx test/restart.live.ts [1] [2] [3]` | Restart handling: a clean stop with a helper mid-command, an unanswered person message, a hard kill | A few short Haiku turns per case |
 | Codex | `node --import tsx test/codex-team.live.ts` | One conversation on the generated Codex team through a real `App` | Real, small Codex usage; every tier `gpt-6-luna` at low effort |
 | Codex (and Claude Code) | `node --import tsx test/codex-app.live.ts` | A permission prompt, an image, stop all, a mixed Claude + Codex team, and the sandbox put back after a bypass turn, through a real `App` | Real, small Codex usage (`gpt-6-luna`, low effort) and a little Claude usage (`claude-haiku-5-5`, low effort) |
+| Codex | `node --import tsx test/codex-compact.live.ts` | `Agent.compact()` on a finished Codex agent (its thread reopened only for this), through a minimal host | One short turn plus one compaction (`gpt-6-luna`, low effort) |
+| Codex | `node --import tsx test/codex-restart.live.ts` | The shared app-server killed (by its pid) while a helper works: restart, carry-on, notices, an idle second chat, through a real `App` | A few short turns (`gpt-6-luna`, low effort); about one minute |
 | Claude Code and Codex | `node --import tsx test/mixed-team.live.ts` | A mixed team both ways (Claude Code lead with a Codex helper, Codex lead with a Claude Code helper), through a real `App` (0.3.0) | Real, small usage of both: `claude-haiku-5-5` and `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`), automatic effort off |
 | Fake | (none needed) | The fake backend runs in `npm test` and in CI's browser test | Nothing: no account, no CLI. See [server/backends/fake/](Source-Backend-Fake.md) |
 
@@ -38,10 +40,11 @@ Each live run's work folder is removed when everything passed and kept, with its
 6. **Settings change, then a resume whose session file is gone** (the file is deleted on purpose): one fresh session, the message answered.
 7. **Automatic effort switched back** restarts the process on the same session, with no second fresh start.
 8. **`/compact`** ([Compact team](Compact-Team.md)): the lead chooses which finished helpers to keep with `compact_team`; the rest are archived and every kept agent compacts, the lead last, right after the turn that called `compact_team`. Checks: helpers archived, the lead never archived, the summary notice says the lead's memory was compacted ("compacted the memory of 1 that stays", no "Not compacted: alpha"), then a further turn: `send_message` to an archived helper is refused and `read_archive` lists it. Passed on 2026-11-27 (26 checks, about 90 s).
+10. **The lead asks with `ask_person`** (0.3.0; the file numbers it 10 and has no step 9): the lead is asked to use the tool for "Which fruit?" with Apple and Banana, then end its turn and reply `FRUIT=` with the answer. The stand-in client does not answer `ask_person` cards itself (it allows every other request). Checks: the card has the question and both options; the lead is idle, not working, while the card is open; after the answer is sent with `{t:'permission'}`, the person's stored message carries the choice in `answers`, the lead replies with it, and Claude Code's own `AskUserQuestion` was never used. Not run for this page.
 
 Finally it checks that usage (context and output) was recorded for every agent that ran a turn, logs each agent's usage and cost, and prints `finished all passed` (or `WITH FAILURES`) with the work folder. Exit code 1 on any failure or time-out.
 
-**Cost and time:** real Claude usage at Haiku prices for every agent in all eight scenarios. Not run for this page, so no current timing is given.
+**Cost and time:** real Claude usage at Haiku prices for every agent in all nine scenarios. Not run for this page, so no current timing is given.
 
 ## Codex: `test/codex.live.ts`
 
@@ -57,6 +60,7 @@ Finally it checks that usage (context and output) was recorded for every agent t
 2. `App` in a temp folder `masthead-codex-team-…`; `backendsDetected()` adds the team; a settings update sets **every tier of the `codex` profile to `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`) at low effort**, with automatic effort off.
 3. Sends a new conversation with `profile: 'codex'` asking the lead to spawn "leaf" (reply PINEAPPLE) and pass its report on; waits up to 240 s.
 4. Checks: the leaf ran on the second Codex tier (`codex:1`) and finished; its report reached the lead; the lead passed it on.
+5. (0.3.0) In the same conversation the lead is asked to use `ask_person` (a dynamic tool on Codex) for "Which fruit?" with Apple and Banana and end its turn; waits up to 180 s for the card and an idle lead. Checks: the card has the question and two options; the lead is idle and nothing is working while it is open; after the answer, the lead's reply has `FRUIT=` and the choice (another 180 s at most). Not run for this page.
 
 Afterwards it shuts the app down, disposes the registry and deletes every thread it created with `codex delete --force`. Exit 1 on failure.
 
@@ -64,13 +68,21 @@ Afterwards it shuts the app down, disposes the registry and deletes every thread
 
 `node --import tsx test/codex-app.live.ts` (a plain script, not `--test`). Codex through the real `App` and `BackendRegistry`, for what the conformance run cannot show. Set-up: a temp folder `masthead-codex-app-…`; `permissionMode: 'default'`; automatic effort off; every tier of the `codex` profile set to `MASTHEAD_CODEX_MODEL` (default `gpt-6-luna`) at low effort; and a custom profile `mixed` with a Claude Code lead (`claude-haiku-5-5`, low effort) over one Codex tier. Each wait gives up after 180 s by default (240 s for the mixed team, 30 s for stopping). Checks, printed as PASS or FAIL:
 
-1. **Permission prompt:** a request to run `touch denied.txt` raises a permission request; it is denied and the file is not created. A second request (`touch allowed.txt`) is allowed and the file appears.
+1. **Permission prompt:** a request to run `touch denied.txt` raises a permission request; it is denied and the file is not created. A read-only `ls` also raises one ("Always ask" sends Codex `approvalPolicy: 'untrusted'`, which Codex 0.172 still accepts on `thread/start` without a warning, though its `config.toml` no longer takes it); it is denied. A further request (`touch allowed.txt`) is allowed and the file appears.
 2. **Image:** a 16×16 red PNG, made in the script, is sent with the message; the answer must say "red".
 3. **Stop all** during a long turn (counting to 400): every agent leaves `queued`, `running` and `waiting` within 30 s.
 4. **Mixed team** (skipped with a `SKIP` line when Claude Code is not found): the Claude lead starts a Codex helper `leaf`, which reports PINEAPPLE; checks that the helper on tier `mixed:1` finished and that the word reached the lead's reply.
 5. **Sandbox after bypass:** a session in `default` runs a turn, switches to `bypassPermissions` and runs another; a plain `thread/resume` then shows the thread kept full access. A relaunch resuming it in `default` runs a turn, after which the thread reports `workspaceWrite` again. 10 checks in all.
 
 Afterwards it shuts the app down, disposes the registry, deletes every Codex thread it created with `codex delete --force` (`MASTHEAD_CODEX` names another binary), and prints how many it deleted and the work folder. Exit 1 on failure. No result of a run is recorded in the wiki or the plans.
+
+## Codex: `test/codex-compact.live.ts`
+
+`node --import tsx test/codex-compact.live.ts` (a plain script). The Codex counterpart of `compact.live.ts`: a non-lead agent on a minimal host runs one turn ("PLUM") on the real `CodexBackend`, is ended as done (no process), then `agent.compact()` reopens its thread quietly and compacts it. Checks: the compaction succeeded, it was no turn of the agent's, the status stayed done, the agent still remembers PLUM, and the notice "Earlier context was summarized to free up space." was added. Before 0.3.0 this failed at once with "The session is not open.", because the compaction was asked for before Codex had reopened the thread (seen in real use: every idle kept helper of a Codex chat failed to tidy). Threads are deleted afterwards.
+
+## Codex: `test/codex-restart.live.ts`
+
+`node --import tsx test/codex-restart.live.ts` (a plain script). Through a real `App` and registry in a temp folder (bypass mode, every Codex tier on `gpt-6-luna` at low effort): chat A's lead starts a helper that runs `sleep 25; echo LIME-DONE`; chat B has one short exchange (OLIVE) and stays idle. While the helper's command runs, the test finds **its own** app-server (a `/proc` entry whose command line is `/usr/bin/codex app-server` and whose parent is the test process; it refuses otherwise) and sends that one pid SIGTERM. Checks: a new app-server is started; the helper's transcript gets exactly one "Codex stopped unexpectedly" notice and its report (LIME-DONE) reaches the lead; A's main chat names the helper once (its lead was only waiting, so it is not itself told it was cut off) and B's lead gets no notice; no transcript holds any of the server's output; B still remembers OLIVE afterwards (its thread reopened on demand); Masthead's log has the end. Threads are deleted afterwards. Never run it against the installed app: it kills only the app-server it started itself.
 
 ## Claude Code and Codex: `test/mixed-team.live.ts`
 

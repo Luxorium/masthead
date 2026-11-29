@@ -321,8 +321,9 @@ function sdkBinaryCheck(deps: DoctorDeps): Check {
     warn: true,
     detail: `${dir} holds an unused private copy of Claude Code`,
     // npm ignores --omit=optional for a global install; os/cpu "none" skips every platform package.
-    // Masthead is not on the npm registry: it installs from the release tarball of this version.
-    fix: `Reinstall without it: npm i -g --os=none --cpu=none ${releaseTarball(VERSION)}`,
+    // Masthead is not on the npm registry: it installs from the release tarball of this version, downloaded
+    // first because npm 12 refuses to install from an address (allow-remote defaults to none).
+    fix: `Reinstall without it: download ${releaseTarball(VERSION)} and the release's SHA256SUMS, check the sum, then run npm i -g --os=none --cpu=none ./luxorium-masthead-${VERSION}.tgz (the install commands in docs/guide/installing.md do exactly this)`,
   };
 }
 

@@ -23,7 +23,7 @@ The 0.2.0 aim for the page (`docs/plans/0.2.0/web.md` section 0) is "simple by d
 | `web/src/lib/tiers.ts` | Tier colours and profiles | [Styles](Source-Web-Styles.md#tier-colours-tiersts) |
 | `web/src/lib/progress.ts`, `progress.svelte.ts` | Time on an activity, the open question (0.2.1) | [Web store](Source-Web-Store.md#progress-without-asking-progressts-progresssveltets) |
 | `web/src/lib/markdown.ts` | Safe Markdown, draft rendering | [below](#rendering-markdown-safely-markdownts) |
-| `web/src/lib/tools.ts` | Tool-line words | [below](#toolsts) |
+| `web/src/lib/tools.ts` | Tool-line words; reading an `ask_person` call's questions | [below](#toolsts) |
 | `web/src/lib/images.ts`, `images/*.svelte` | Pictures | [Images](Source-Web-Images.md) |
 | `web/src/lib/*.svelte`, `transcript/`, `team/` | Components | [Web components](Source-Web-Components.md) |
 | `web/src/lib/SettingsView.svelte`, `settings/`, `remote/` | Settings view, teams, agent programs, remote access | [Settings and remote access](Source-Web-Settings-and-Remote.md) |
@@ -66,7 +66,9 @@ The pairing screen is `remote/RemoteSignIn.svelte` ([Settings and remote access]
 
 ## `tools.ts`
 
-One line: it re-exports `toolLine` and the `ToolLine` type from `shared/toolline.ts` ([Tool lines](Source-Shared-Toolline.md)). `toolLine(name, input, running?)` turns a tool call into a verb and a target, such as "Reading" and a file path. `ToolItem`, `TeamOutline` (its preview) and `PermissionCard` use it.
+It re-exports `toolLine` and the `ToolLine` type from `shared/toolline.ts` ([Tool lines](Source-Shared-Toolline.md)). `toolLine(name, input, running?)` turns a tool call into a verb and a target, such as "Reading" and a file path. `ToolItem`, `TeamOutline` (its preview) and `PermissionCard` use it.
+
+`askQuestions(item)` (0.3.0): the questions of an `ask_person` tool item (`isAskTool`), when its input has a non-empty `questions` array whose every entry has a string `question` and `options` with string labels; null for any other tool and for input that is missing or arrived clipped. `Transcript` uses it to draw the call with `QuestionItem` instead of `ToolItem` ([Transcript items](Source-Web-Components.md#transcript-items)).
 
 ## Layout (`App.svelte`)
 
@@ -143,7 +145,7 @@ A drawer is the `aside` made `position: fixed` with a shadow, at most 88% of the
 ## Accessibility
 
 - **Skip link** (`a.skip`, `app.css`): off screen until focused, then jumps to the message box.
-- **Live region:** a polite `.sr-only` region announces "Alpha replied." when the lead stops running, and "Question from Bravo" or "Permission request from Bravo" when a new card appears in the open chat.
+- **Live region:** a polite `.sr-only` region announces "Alpha replied." when the lead stops running, and, when a new card appears in the open chat, "Permission request from Bravo" or, for a question, "Alpha asks: " followed by the question text (0.3.0, `T.card.asksAnnounce`; several questions are joined with spaces), so it is heard even when focus stays where the person is typing.
 - **Focus:** approval and device-request cards take focus when they appear, unless the person pressed a key in the last 1.5 s, has text in the field they are in, or is already on another card. Focus goes to the card, not to Allow, so a stray Enter answers nothing. The settings view focuses its first control and Escape closes it; the image viewer focuses itself and gives focus back to the thumbnail. `:focus-visible` draws a 2 px accent outline.
 - **Coarse pointers (touch):** `.btn` and many component controls get at least 44 px height; inputs, selects and textareas get 16 px text so iOS does not zoom. The helpers' Stop buttons always show the word "Stop" beside the square (0.2.1).
 - **Reduced motion:** animations and transitions are cut to 0.01 ms and smooth scrolling is turned off; the running dot does not pulse; the question "Waiting for your answer" shows is scrolled to without smoothing and its highlight does not fade (0.2.1).

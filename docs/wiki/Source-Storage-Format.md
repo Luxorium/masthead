@@ -16,6 +16,10 @@ Tested by "migration: a newer format is left alone; format 1 becomes 2".
 
 Optional on read (absent in 0.1.x files); always written as `FORMAT` by `saveConversation`.
 
+### `StoredConversation.ask` and `askDismissed` (0.3.0)
+
+Two optional fields for the lead's `ask_person` question (`OpenAsk` from `shared/protocol.ts`; written by `Conversation.toStored()`, read back with `readOpenAsk()` in `server/core/ask.ts`). Only added, so `FORMAT` stays 2, with no migration step and no `.v2.bak`. A user item's optional `answers` is in the transcript, not here. Tested by "ask: a real 0.2.1 conversation loads unchanged and can ask" in `test/ask.test.ts`, which loads `test/fixtures/v0.2.1/`, a conversation saved by 0.2.1-beta.1's own code.
+
 ### Format marker
 
 The `Store` constructor writes a store-wide marker so a later version can tell what it is opening without reading every file. When the root folder is named `conversations` (the real data folder) the marker is `<data folder>/format`; for any other root (a test's temporary folder) it is `<root>/.format`. If the marker is missing, unreadable or lower than 2 it is written as `2\n` with `writeFileAtomic`; a marker from a newer Masthead is left as it is (tested by "format marker: raised to 2, never lowered from a newer one"). A failed write is ignored, so a read-only data folder still loads (read from the code; no test covers it).

@@ -1,0 +1,13 @@
+Data written by Masthead 0.2.1-beta.1 (format 2) with its own code on its fake program, kept so that
+later versions are tested against the real thing. One set, used by two tests:
+
+- test/mixed-team.test.ts: settings.json, usage.json, format, and the conversations named claude,
+  codex, deleted and mixed in ids.json. Made by a script that ran 0.2.1-beta.1's own App, Store and
+  settings code (commit 7acb504, the v0.2.1-beta.1 tag). The usage notices were given to its
+  App.rateLimit() with reset times ten years ahead (November 2036), so they do not expire; real ones
+  reset within a week.
+- test/ask.test.ts: the conversation named question in ids.json (made from `git archive v0.2.1-beta.1`):
+  a first message, a helper's report, 0.2.1's own question card (AskUserQuestion) answered "teal",
+  and an approved shell command.
+
+Folder paths were replaced by hand with /work.

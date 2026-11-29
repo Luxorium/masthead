@@ -42,11 +42,12 @@ itself afterwards: send it any message.
 New versions are listed on the [releases page](https://github.com/Luxorium/masthead/releases).
 Masthead is not on the npm registry; it may be later.
 
-**If you installed with the install command:** run the install command from
-[Installing Masthead](installing.md) again, with the new version's address from the releases page
-(the `.tgz` file listed under the release), then `masthead stop` and `masthead`. If you use the
-service, run `masthead service install` instead of `masthead`; it restarts the service with the new
-version.
+**If you installed with the install commands:** run the install commands for your system from
+[Installing Masthead](installing.md) again, with the new version number in place of the old one in
+each line (the release lists the `.tgz` file and `SHA256SUMS`), then `masthead stop` and `masthead`.
+If you use the service, run `masthead service install` instead of `masthead`; it restarts the
+service with the new version. Download the file first, as those commands do: npm 12 refuses
+`npm install -g` with a web address.
 
 **Once after updating to 0.2.1 or later, if you use the service:** run `masthead service install`
 (or `scripts/install.sh` again). It rewrites the service so that one program running out of memory no
@@ -84,6 +85,8 @@ things work differently after going back:
 - 0.2.x forgets that you answered the question about connected services once it saves your
   settings, so back in 0.3.0 the question can show once more (only if a team still leaves them out on
   its second level).
+- **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
+  chat, so answer it by typing. Answers you gave on cards show there as plain messages.
 
 Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there, and helpers run on
 the program they started on. An agent whose saved memory belongs to the other program starts afresh

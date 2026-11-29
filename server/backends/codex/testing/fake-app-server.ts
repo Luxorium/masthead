@@ -18,9 +18,15 @@
  * - "NATIVE AGENT"                              → Codex starts one of its own sub-agents
  * - "COMPACT"                                   → thread/compacted
  * - "CRASH"                                     → the process exits mid-turn
+ * - "HANG"                                      → a shell command that runs until the turn is interrupted or the process ends
+ * - "SHRINK BY ITSELF"                          → Codex compacts by itself mid-turn (a contextCompaction item)
  * - "WITHDRAW"                                  → an approval request that Codex withdraws (serverRequest/resolved)
  * thread/compact/start runs as a turn of its own, as codex-cli 0.172.0 does (turn/started, a
  * contextCompaction item, turn/completed); a thread whose last word is BADCOMPACT fails it.
+ *
+ * Threads are kept "on disk" (FakeAppServer.disk) from their start, as rollout files are, with each turn's
+ * user messages under their client ids; a new fake server resumes them, and `initialTurnsPage` returns the
+ * latest turns. A turn running when the process ends comes back "interrupted" (as codex-cli 0.172.0 does).
  */
 import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
@@ -39,6 +45,12 @@ export interface FakeCodexOptions {
   catalogIgnored?: boolean;
   /** ms between steps of a slow turn. */
   stepMs?: number;
+  /** The next N app-servers started end during `initialize` (a server that dies at start). */
+  dieAtStart?: number;
+  /** When the process ends, messages steered into the running turn are lost (as a SIGKILL lost them in codex 0.172). */
+  loseSteersOnCrash?: boolean;
+  /** A turn whose text matches also runs like "HANG". */
+  hangWhen?: RegExp;
 }
 
 export const FAKE_CATALOG = {
@@ -70,7 +82,9 @@ export class FakeCodex {
       return this.answer(args);
     };
     this.spawnAppServer = (_path, args) => {
-      const s = new FakeAppServer(args, this.opts);
+      const dies = (this.opts.dieAtStart ?? 0) > 0;
+      if (dies) this.opts.dieAtStart = this.opts.dieAtStart! - 1;
+      const s = new FakeAppServer(args, this.opts, dies);
       this.servers.push(s);
       return s.process;
     };
@@ -106,10 +120,18 @@ export class FakeCodex {
   }
 }
 
+interface FakeTurn {
+  id: string;
+  status: string;
+  items: Array<{ type: 'userMessage'; id: string; clientId: string | null; content: unknown; steered?: boolean }>;
+}
+
 interface Thread {
   id: string;
   word: string | null;
   turn: { id: string; steered: string[]; interrupted: boolean } | null;
+  /** Every turn with its user messages, as the rollout file keeps them. */
+  turns?: FakeTurn[];
   params: any;
   /** The thread's sandbox. A turn's sandboxPolicy override sticks (`sticky`): resume params then change nothing (codex 0.172). */
   sandbox?: unknown;
@@ -133,9 +155,10 @@ export class FakeAppServer {
   /** Threads that exist "on disk" (kept across server restarts by the test, if it wants). */
   readonly process: AppServerProcess;
   killed = false;
+  private static pids = 40_000;
   private toClient = new PassThrough();
   private fromClient = new PassThrough();
-  private exitCb: ((d: string) => void) | null = null;
+  private exitCb: ((d: string, exit?: { code: number | null; signal: string | null }) => void) | null = null;
   private buf = '';
   private seq = 0;
   private serverReqId = 0;
@@ -144,22 +167,32 @@ export class FakeAppServer {
   constructor(
     readonly args: string[],
     private opts: FakeCodexOptions,
+    private dieAtStart = false,
   ) {
     this.fromClient.setEncoding('utf8');
     this.fromClient.on('data', (d: string) => this.data(d));
     this.process = {
       stdin: this.fromClient,
       stdout: this.toClient,
+      pid: ++FakeAppServer.pids,
       kill: () => this.exit('killed'),
       onExit: (cb) => (this.exitCb = cb),
     };
   }
 
-  /** Ends the process as a crash would. */
-  exit(detail = 'crashed'): void {
+  /** Ends the process as a crash would (or as `signal` would end it). */
+  exit(detail = 'crashed', signal: string | null = null): void {
     if (this.killed) return;
     this.killed = true;
-    queueMicrotask(() => this.exitCb?.(detail));
+    // What the rollout keeps: the running turn is interrupted; steered messages may be lost.
+    for (const t of this.threads.values()) {
+      const turn = t.turn && t.turns?.find((x) => x.id === t.turn!.id);
+      if (!turn) continue;
+      turn.status = 'interrupted';
+      if (this.opts.loseSteersOnCrash) turn.items = turn.items.filter((i) => !i.steered);
+      t.turn = null;
+    }
+    queueMicrotask(() => this.exitCb?.(detail, { code: signal ? null : 1, signal }));
   }
 
   calls(method: string): any[] {
@@ -179,8 +212,11 @@ export class FakeAppServer {
       this.send({ id, method, params });
     });
   }
+  private static instances = 0;
+  private readonly instance = ++FakeAppServer.instances;
   private id(prefix: string): string {
-    return `${prefix}-${++this.seq}`;
+    // Threads outlive their server (disk), so their ids are unique across fake servers.
+    return prefix === 'thread' ? `thread-${this.instance}-${++this.seq}` : `${prefix}-${++this.seq}`;
   }
   private sleep(ms = this.opts.stepMs ?? 5): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
@@ -210,6 +246,10 @@ export class FakeAppServer {
   private async handle(method: string, p: any): Promise<unknown> {
     switch (method) {
       case 'initialize':
+        if (this.dieAtStart) {
+          this.exit('panic: died at start');
+          return new Promise(() => {});
+        }
         return { userAgent: 'fake/0.172.0', codexHome: '/tmp/fake', platformFamily: 'unix', platformOs: 'linux' };
       case 'model/list':
         return { data: FAKE_MODEL_LIST.filter((m) => p.includeHidden || !m.hidden), nextCursor: null };
@@ -223,7 +263,9 @@ export class FakeAppServer {
           this.ephemeral.push(t.id);
           return { thread: { id: t.id, path: null, ephemeral: true }, sandbox: t.sandbox };
         }
+        t.turns = [];
         this.threads.set(t.id, t);
+        FakeAppServer.disk.set(t.id, t);
         queueMicrotask(() => this.note('thread/started', { thread: { id: t.id } }));
         return { thread: { id: t.id, path: `/tmp/fake/${t.id}.jsonl`, ephemeral: false }, sandbox: t.sandbox };
       }
@@ -235,7 +277,8 @@ export class FakeAppServer {
         // As codex 0.172: a start or resume param applies, unless a turn override ever set the sandbox:
         // then the thread keeps it and resume's param changes nothing.
         if (!t.sticky) t.sandbox = fakeSandbox(p.sandbox, this.opts.sandbox);
-        return { thread: { id: t.id }, sandbox: t.sandbox };
+        const page = p.initialTurnsPage ? { data: [...(t.turns ?? [])].reverse().slice(0, p.initialTurnsPage.limit ?? 10).map((x) => ({ ...x, items: [...x.items] })), nextCursor: null, backwardsCursor: null } : null;
+        return { thread: { id: t.id, status: { type: 'idle' } }, sandbox: t.sandbox, initialTurnsPage: page };
       }
       case 'thread/unsubscribe': {
         const t = this.threads.get(p.threadId);
@@ -251,6 +294,7 @@ export class FakeAppServer {
         }
         const turnId = this.id('turn');
         t.turn = { id: turnId, steered: [], interrupted: false };
+        (t.turns ??= []).push({ id: turnId, status: 'inProgress', items: [{ type: 'userMessage', id: this.id('u'), clientId: p.clientUserMessageId ?? null, content: p.input }] });
         void this.runTurn(t, turnId, p);
         return { turn: { id: turnId, status: 'inProgress', items: [] } };
       }
@@ -258,6 +302,7 @@ export class FakeAppServer {
         const t = this.threads.get(p.threadId);
         if (!t?.turn || t.turn.id !== p.expectedTurnId) throw { code: -32600, message: 'expected turn mismatch' };
         t.turn.steered.push(textOf(p.input));
+        t.turns?.find((x) => x.id === t.turn!.id)?.items.push({ type: 'userMessage', id: this.id('u'), clientId: p.clientUserMessageId ?? null, content: p.input, steered: true });
         this.note('item/completed', { threadId: t.id, turnId: t.turn.id, item: { type: 'userMessage', id: this.id('u'), content: p.input } });
         return { turnId: t.turn.id };
       }
@@ -304,6 +349,9 @@ export class FakeAppServer {
       this.note('item/completed', { ...base, item: { type: 'agentMessage', id, text: answer, phase } });
     };
     const end = (status: string, error: unknown = null) => {
+      if (this.killed) return; // the process ended: the turn stays as exit() left it
+      const kept = t.turns?.find((x) => x.id === turnId);
+      if (kept) kept.status = status;
       this.note('thread/tokenUsage/updated', { ...base, tokenUsage: { total: { totalTokens: 2000, outputTokens: 40 * this.seq }, last: { totalTokens: 1500, outputTokens: 40 }, modelContextWindow: 272000 } });
       this.note('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1796364996 }, secondary: { usedPercent: 85, windowDurationMins: 10080, resetsAt: 1796900000 }, rateLimitReachedType: null } });
       t.turn = null;
@@ -333,6 +381,7 @@ export class FakeAppServer {
       this.note('item/started', { ...base, item: { type: 'agentMessage', id, text: '', phase: 'commentary' } });
       for (let i = 1; i <= 5; i++) {
         await this.sleep(this.opts.stepMs ?? 20);
+        if (this.killed) return;
         if (t.turn?.interrupted) return end('interrupted');
         this.note('item/agentMessage/delta', { ...base, itemId: id, delta: `${i}\n` });
       }
@@ -414,6 +463,21 @@ export class FakeAppServer {
     if (/COMPACT/.test(text)) {
       this.note('thread/compacted', { threadId: t.id, turnId });
       await say('compacted');
+      return end('completed');
+    }
+    if (/HANG/.test(text) || this.opts.hangWhen?.test(text)) {
+      const itemId = this.id('exec');
+      this.note('item/started', { ...base, item: { type: 'commandExecution', id: itemId, command: 'sleep 600', cwd: '/tmp', status: 'inProgress' } });
+      while (!this.killed && !t.turn?.interrupted) await this.sleep(5);
+      if (this.killed) return;
+      this.note('item/completed', { ...base, item: { type: 'commandExecution', id: itemId, command: 'sleep 600', status: 'failed', exitCode: null, aggregatedOutput: '' } });
+      return end('interrupted');
+    }
+    if (/SHRINK BY ITSELF/.test(text)) {
+      const id = this.id('cc');
+      this.note('item/started', { ...base, item: { type: 'contextCompaction', id } });
+      this.note('item/completed', { ...base, item: { type: 'contextCompaction', id } });
+      await say('compacted by itself');
       return end('completed');
     }
     if (/CRASH/.test(text)) {

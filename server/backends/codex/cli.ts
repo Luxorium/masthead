@@ -31,9 +31,14 @@ export type RunCli = (path: string, args: string[], env: Record<string, string |
 export interface AppServerProcess {
   stdin: Writable;
   stdout: Readable;
+  /** The process id, when known (for Masthead's log and for telling why it ended). */
+  readonly pid?: number;
   kill(): void;
-  /** Called once when the process has ended; `detail` is the end of its error output. */
-  onExit(cb: (detail: string) => void): void;
+  /**
+   * Called once when the process has ended; `detail` is the end of its error output (for Masthead's log
+   * only: it can hold any chat's text), `exit` its exit code or signal.
+   */
+  onExit(cb: (detail: string, exit?: { code: number | null; signal: string | null }) => void): void;
 }
 export type SpawnAppServer = (path: string, args: string[], env: Record<string, string | undefined>) => AppServerProcess;
 
@@ -59,18 +64,19 @@ function startTree(path: string, args: string[], env: Record<string, string | un
   let tail = '';
   child.stderr!.setEncoding('utf8');
   child.stderr!.on('data', (d: string) => (tail = (tail + d).slice(-4000)));
-  let exited: ((detail: string) => void) | null = null;
+  let exited: ((detail: string, exit?: { code: number | null; signal: string | null }) => void) | null = null;
   let done = false;
-  const finish = (why: string) => {
+  const finish = (why: string, code: number | null = null, signal: string | null = null) => {
     if (done) return;
     done = true;
-    exited?.(why);
+    exited?.(why, { code, signal });
   };
-  child.on('exit', (code, signal) => finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`));
+  child.on('exit', (code, signal) => finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`, code, signal));
   child.on('error', (e) => finish(e.message));
   return {
     stdin: child.stdin!,
     stdout: child.stdout!,
+    pid: child.pid,
     kill: () => killTree(child, deps),
     onExit: (cb) => (exited = cb),
   };

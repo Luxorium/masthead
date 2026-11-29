@@ -21,7 +21,7 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 3. Claude Code info: when `fakeBackendSelected(process.env)` (the scripted fake backend for the browser test and CI), a stand-in with no path. Otherwise `opts.claude`, or an empty one if a registry was passed, or `findClaude()`. That runs synchronously and can take as long as `claude --version` takes.
 4. The `BackendRegistry` (given, or new). Only on a real start (neither `claude` nor `registry` given) it calls `registry.detectAll()` in the background and then `backendsDetected()`.
 5. The `Store`, and a `Scheduler` whose limit for a tier is `tierLimit(settings, tier)`, which reads the tier's own team profile.
-6. Every saved conversation is restored with `Conversation.restore()`. For each, `store.collectBlobs()` (through `safely('images')`) removes pictures no transcript refers to any more.
+6. Every saved conversation is restored with `Conversation.restore()`. A lead's `ask_person` question that was open when Masthead stopped is shown again: `conv.openQuestion()` → `askOpened()`. For each, `store.collectBlobs()` (through `safely('images')`) removes pictures no transcript refers to any more.
 7. When there is a scratch root (the constructor's `scratchRoot` option; on a real start, without a given `store`, `scratchRoot()` in [server/service/scratch.ts](Source-Service.md#scratchts)), `sweepScratch()` runs 10 seconds later (`SWEEP_DELAY_MS`), off the start-up path. `App.sweepScratch(now?)` calls the module's `sweepScratch()` with `exists` = the conversation is loaded, `busy` = it is busy, and `activeAt` = its `meta.updatedAt`, so an existing chat's folder is kept while the chat was active or anything in the folder changed in the last 7 days. Failures are only logged (`safely('scratch folders')`). Deleting a conversation removes its folder too.
 
 ## `ConversationHost` implementation
@@ -39,7 +39,9 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 | `metaChanged(conv)` | Schedule a save; broadcast the list. |
 | `rateLimit(notice)` | Keep it as the latest notice of its program and window (`usageKey()`; sent to later tabs in `AppState.usage`), rewrite `usage.json` when there is a usage file, and broadcast `{t:'rate_limit'}`. The runtime sets `notice.backend`. |
 | `askPermission(conv, agent, ask)` | Create a `PermissionRequest` (kind `question` or `permission`; `canAlways` only for a permission the backend says can be remembered), keep it in `pending`, broadcast it, and return a promise settled by the person's answer, by the ask's abort signal ("The request was cancelled."), or by cancellation. Settling removes it and broadcasts `permission_resolved`. See [Permissions and questions](Permissions-and-Questions.md). |
-| `cancelPermissions(agentId)` | Deny every pending request from that agent ("The agent was stopped."). |
+| `cancelPermissions(agentId)` | Deny every pending request from that agent ("The agent was stopped."), except the lead's `ask_person` question (`ask: true`), which stays open when the lead is stopped. |
+| `askOpened(conv, ask)` | The lead's `ask_person` question as a card: a `PermissionRequest` with the question's id, kind `question`, `toolName: 'ask_person'` (`ASK_TOOL`), `input: {questions}`, `questions` and `canAlways: false`, kept in `pending` with `ask: true` and broadcast. No backend promise waits on it. Its `resolve` removes it, broadcasts `permission_resolved`, then calls `conv.dismissAsk(id)` for `deny` and `conv.answerAsk(id, answers)` otherwise. `autoAllowPending()` never settles it, as for every question. See [Permissions and questions](Permissions-and-Questions.md). |
+| `askClosed(conv, id)` | Removes that card from `pending`, if there, and broadcasts `permission_resolved`. |
 | `restartReason()` | Why the server was last restarted, when known: the constructor's `restartReason` option, which `server/main.ts` fills with `lastStopNotice(takeLastStop())` (`server/service/laststop.ts`: "Masthead was restarted because the computer ran out of memory.", else null). A restored conversation shows it once when it was active in the last 6 hours or the restart cut something off in it (`afterRestart()`). |
 | `lastItems(convId, agentId, n)` | The last `n` stored items, oldest first (`store.readItems(…, { limit: n })`); `afterRestart()` reads the lead's last 50 to find an unanswered message. |
 | `scratchDir(convId)` | Makes (`ensureScratch()`) and returns the conversation's scratch folder, or `undefined` when there is no scratch root or it cannot be made (logged; the agent then uses the system's temporary folder). |
@@ -53,7 +55,7 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 - `flush()`: write all pending saves now.
 - `keepAwake()` (private): `awake.set(true)` while the `keepAwake` setting is not `false` and `workingCount() > 0`, else `awake.set(false)`. It is called when a conversation's busy state changes, on delete, and on every settings update. (A stray doc comment, "Stops every agent and writes everything to disk.", sits above the `awake` field; it belongs to `shutdown()`.)
 - `updateSettings(next)` (private): every settings change goes through it. It keeps `next`, saves it with `saveSettings()` (through `safely('settings')`; a file from a newer Masthead is not written, see [Settings](Source-Settings.md#savesettingss-file--settings_file)), calls `keepAwake()`, `scheduler.limitsChanged()` and `settingsChanged()` on every conversation, then broadcasts `{t:'settings'}`.
-- `shutdown()`: `awake.stop()`, deny all pending approvals ("Masthead is shutting down."), `shutdown()` every conversation, `flush()`, and dispose the registry.
+- `shutdown()`: `awake.stop()`, deny all pending approvals ("Masthead is shutting down.") except the lead's `ask_person` questions, which are saved with their conversations and shown again at the next start, `shutdown()` every conversation, `flush()`, and dispose the registry.
 
 ## For the transport
 
@@ -128,7 +130,7 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 - **`permission`**: `answerPermission()`.
 - **`settings`**: `updateSettings(sanitizeSettings(raw, current))`, so a partial update changes only the fields it names. When the update carries `profiles`, they first pass through `freshProfileIds(profiles, current, held)`, where `held` is every conversation's `meta.profileId` (default `claude`). A new team that would take the id of a deleted team still used by chats gets a fresh id (`mini` → `mini-2`), so those chats keep the old team's levels.
 - **`rename`**: whitespace collapsed, trimmed, cut to 120 characters; an empty result changes nothing. Then `metaChanged()`.
-- **`delete`**: `stopAll()` and `shutdown()` on the conversation, cancel its save timer, forget it and its busy entry, `keepAwake()`, delete its folder, and broadcast `deleted` and the new list. The Hub drops its ring and subscriptions.
+- **`delete`**: `stopAll()` and `shutdown()` on the conversation, remove its `ask_person` card (`askClosed()`), cancel its save timer, forget it and its busy entry, `keepAwake()`, delete its folder, and broadcast `deleted` and the new list. The Hub drops its ring and subscriptions.
 - **`dirs`**: `listDirs(path)`.
 
 `conv(id)` looks a conversation up or throws `not_found` "That conversation no longer exists.".
@@ -147,7 +149,7 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 
 ## Validation helpers
 
-- `answerPermission(msg)`: settles a pending request; unknown ids are ignored (another tab may have answered). `deny` uses the given message or "The person declined this.". A question gets its string answers. `always` is honoured only when the request has `canAlways`; anything else is `allow`.
+- `answerPermission(msg)`: settles a pending request; unknown ids are ignored (another tab may have answered). `deny` uses the given message or "The person declined this.". A question gets its string answers (for an `ask_person` card they go to `conv.answerAsk()` through the entry's `resolve`; `deny` goes to `conv.dismissAsk()`). `always` is honoured only when the request has `canAlways`; anything else is `allow`.
 - `checkRefs(convId, raw, inline)`: null or missing gives none; not an array is `invalid` "Bad image list.". The refs and inline images together may be at most 8. Each ref's `blob` hash must be found in this conversation's store (`not_found` "That picture is not part of this conversation; attach it again."). The real file sizes are summed against 30 MiB. It returns clean refs with the stored media type, numeric `w`/`h` and the real byte count.
 - `imagesOf(convId, refs)`: reads each stored picture as base64 for the agent.
 - `checkImages(images)`: not an array gives none; more than 8 is `too_large`. Each must have an allowed type and base64 characters only ("Unsupported image."). Its decoded size is worked out from the base64 length less padding, and is limited to 5 MiB each and 30 MiB in total.
