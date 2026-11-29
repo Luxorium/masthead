@@ -127,6 +127,30 @@ test('ask: the card opens, the lead is idle meanwhile, and a click goes to the l
   app.shutdown();
 });
 
+test('ask: a typed answer reaches the lead while the turn that asked is still running', async (t) => {
+  const { app, convs, items, start, lastText } = setup();
+  t.after(() => app.shutdown());
+  let answeredDuringTurn = false;
+  const responder: Client = {
+    send(msg) {
+      if (msg.t !== 'permission_request' || !isAskTool(msg.request.toolName)) return;
+      const { id, convId } = msg.request;
+      // Simulate the answer arriving before the fake finishes emitting its "I asked you" turn.
+      queueMicrotask(() => {
+        answeredDuringTurn = convs.get(convId)!.lead.busy;
+        app.handle(responder, { t: 'permission', requestId: id, decision: 'allow', answers: { 'Which colour?': 'Green, please' } });
+      });
+    },
+  };
+  app.connect(responder);
+  const conv = await start('[[ask]]');
+  assert.equal(answeredDuringTurn, true);
+  const answer = items(conv.meta.id, conv.lead.id).find((i) => i.kind === 'user' && i.answers?.length);
+  assert.equal(answer?.kind, 'user');
+  assert.equal(answer.text, 'Which colour? → Green, please');
+  assert.match(lastText(conv)?.text ?? '', /Fake reply: Which colour\? → Green, please/);
+});
+
 test('ask: question text can match a property on Object.prototype', async (t) => {
   const { app, local, pending, items, start } = setup();
   t.after(() => app.shutdown());

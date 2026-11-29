@@ -30,7 +30,7 @@ import {
 import { Agent, clip, type AgentHost, type TurnOutcome } from '../runtime/agent.js';
 import { costFact, storedMeter } from '../runtime/meter.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
-import { messageEnvelope, reportEnvelope } from './prompts.js';
+import { messageEnvelope, reportEnvelope, SENT_WHILE_ANSWERING } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
 import type { AgentScratch } from '../service/scratch.js';
 import type { StoredConversation } from '../storage/store.js';
@@ -205,8 +205,7 @@ function cutOffByRestart(a: Agent): boolean {
  * are not woken: their lead is told with the person's next message.
  */
 const RESUME_WINDOW_MS = 6 * 60 * 60_000;
-/** The note on a person's message sent while the agent is still answering the one before. */
-export const SENT_WHILE_ANSWERING = '[Sent while you were still answering the previous message. If your answer already covers it, do not repeat yourself.]';
+export { SENT_WHILE_ANSWERING } from './prompts.js';
 
 /** Effects that would tell a parent about a child stopped as part of stopping the parent itself. */
 const QUIET: ReadonlySet<Effect['type']> = new Set(['report', 'childEndedQuietly', 'stopChildren']);

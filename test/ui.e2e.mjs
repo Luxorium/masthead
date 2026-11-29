@@ -869,6 +869,7 @@ try {
     await card.waitFor({ timeout: 20_000 });
     await card.locator('input.other').fill('Green, please');
     await card.locator('input.other').press('Enter');
+    check('ask: the typed answer is saved as entered', await answerIs(page, 'Green, please'));
     check('ask: a typed answer goes as it is', await leadSays('Fake reply: Which colour? → Green, please'));
 
     // Not answered: no turn; the chat says so.

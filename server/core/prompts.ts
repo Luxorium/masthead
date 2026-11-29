@@ -1,6 +1,9 @@
 import type { BackendCaps } from '../backends/types.js';
 import { EFFORTS, childTierOf, findTier, modelLabel, type Effort, type Settings, type Tier } from '../../shared/protocol.js';
 
+/** The note on a person's message sent while the agent is still answering the one before. */
+export const SENT_WHILE_ANSWERING = '[Sent while you were still answering the previous message. If your answer already covers it, do not repeat yourself.]';
+
 /** "a Sonnet 5.5", "an Opus 5.5". */
 export function withArticle(label: string): string {
   return `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
