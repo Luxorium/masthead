@@ -1,10 +1,10 @@
 # Index
 
-Every page in this wiki for Masthead 0.2.0, grouped. Start at [Home](Home.md). The plain-language user guide is separate, in [`docs/guide/`](../guide/README.md).
+Every page in the Masthead developer wiki, grouped. Start at [Home](Home.md). The plain-language user guide is separate, in [`docs/guide/`](../guide/README.md).
 
 ## Start here
 
-- [Home](Home.md): what Masthead is, a diagram of the whole, known limitations in 0.2.0, a map of the wiki.
+- [Home](Home.md): what Masthead is, a diagram of the whole, known limitations, a map of the wiki.
 - [Architecture](Architecture.md): the folders, which part owns what, the seams, and how a message travels from the page to an agent and back.
 - [Glossary](Glossary.md): every term used in the code and the wiki, in alphabetical order.
 - [Code coverage map](Code-Coverage-Map.md): every source file and the page and section that explains it.

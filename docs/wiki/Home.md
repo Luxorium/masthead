@@ -1,7 +1,6 @@
 # Masthead wiki
 
-This wiki describes the 0.3.0-beta.1 development line. The
-[release overview](../plans/0.3.0/README.md) tracks integration and links to the design notes.
+This wiki describes 0.3.0-beta.1. The [release overview](../plans/0.3.0/README.md) links to the design notes.
 For 0.2.0, see the [stable wiki](https://github.com/Luxorium/masthead/tree/v0.2.0/docs/wiki).
 
 Masthead is a local web app that runs a team of AI agents for you. It runs on your own computer (Linux, macOS 13 or newer, Windows 10 1809 or newer and 11; see [Platforms](Platforms.md)), serves a page at `http://127.0.0.1:7717` (`DEFAULT_PORT` in `server/paths.ts`) and drives the **agent programs already installed and signed in there**. Masthead never asks for, stores or handles a login: every agent uses whatever sign-in its program already has.
@@ -26,7 +25,8 @@ Use the [guide](../guide/README.md) for everyday tasks, including
 [installing](../guide/installing.md) and [updating](../guide/updating-and-your-data.md).
 For beta features, start with [mixed teams](Team-Profiles-and-Settings.md),
 [persistent question cards](Permissions-and-Questions.md), [chat search and export](../guide/finding-copying-and-shortcuts.md),
-[tool details](Source-Web-Components.md), and [Linux process scopes](Platforms.md#agents-programs-in-their-own-groups).
+[tool details](Source-Web-Components.md), [folder startup reviews](Folder-Startup-Review.md),
+and [Linux process scopes](Platforms.md#agents-programs-in-their-own-groups).
 
 ## The whole picture
 

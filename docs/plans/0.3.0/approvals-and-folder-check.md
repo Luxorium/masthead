@@ -1,9 +1,9 @@
 # 0.3.0: better approval answers, and a folder check before agents start
 
-Written 2026-11-29 by november, for 0.3.0-beta.1, on `work/approvals`. The lead (alpha) accepted the
-design with changes, applied below. Part A (approval answers) and part B (the folder check) are
-separate commits, so B can be left out of beta 1 on its own. How it works now:
-`docs/wiki/Permissions-and-Questions.md`; for the person: `docs/guide/first-chat.md`.
+This design records the approval and startup review work for 0.3.0-beta.1.
+The approval choices and folder startup review are separate changes. The
+[permission guide](../../guide/first-chat.md) describes the cards, and the
+[developer wiki](../../wiki/Permissions-and-Questions.md) describes the integrated approval behaviour.
 
 Formats are unchanged: storage 2, settings 2 (one optional, server-only field, `folderChecks`), page
 protocol 2 (optional fields only), usage.json 1.
@@ -155,4 +155,9 @@ See [The folder check](#b-the-folder-check-before-agents-start) for what is list
 
 ## B. The folder check before agents start
 
-(Written with part B.)
+Before agent launch, check the startup configuration for the agent's own program and compare it
+with the folder's accepted snapshot. Local and full-control devices can accept a current review
+and allow the launch. The upgrade accepts readable startup settings already present in saved chats'
+folders. Changes to those settings are reviewed on later launches. See the
+[folder startup design](folder-startup-review.md) and the
+[implementation notes](../../wiki/Folder-Startup-Review.md) for the final scan and checks.

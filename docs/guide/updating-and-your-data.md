@@ -82,8 +82,8 @@ Your chats and settings are kept when you update.
 
 ## Going back from 0.3.0 to 0.2.x
 
-0.3.0 stores nothing that 0.2.x cannot open: your chats, teams and settings still load there. A few
-things work differently after going back:
+Your chats, teams and settings can still load in 0.2.x. Beta settings and features can change or
+be lost when an older version rewrites them.
 
 - **Teams that use both programs** still run in 0.2.x, each level on its own program. But 0.2.x's
   team editor will not save such a team until every level uses one program, and it lists the team
@@ -105,7 +105,6 @@ the program they started on. An agent whose saved memory belongs to the other pr
 once.
 
 Making a backup first (above) is still the safest way back.
-
 
 ## Temporary files and reported cost
 

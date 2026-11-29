@@ -169,9 +169,9 @@ message to try again. Scripts that stop programs by name (for example `pkill -f 
 Masthead's Codex.
 
 "Codex could not be started. Masthead's log has the details." means a Codex command Masthead runs
-before starting it failed. Run `codex` in a terminal to see whether it works. Masthead's log is in
-the system journal on Linux (`journalctl --user -u masthead`), in `~/Library/Logs/Masthead/masthead.log`
-on macOS, or in the terminal where you ran `masthead serve`.
+before starting it failed. Run `codex` in a terminal to see whether it works. For details, find
+`masthead.log` in Masthead's data folder. `masthead doctor` prints its path.
+[Masthead's own log](#mastheads-own-log)
 
 ### "Masthead needs Claude Code to work"
 

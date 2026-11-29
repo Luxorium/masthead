@@ -86,10 +86,10 @@ back. Step by step: [Your first chat](docs/guide/first-chat.md).
 
 Choose Claude Code or Codex for each level of a team, answer the main assistant from choices above
 the message box, and see file changes in tool details and approval cards. Search chat titles,
-folders and recent messages, copy replies, or export a chat as Markdown. On Linux with the systemd
-user service, you can keep Claude Code agents’ browsers and servers running across a Masthead restart.
-See the [changelog](CHANGELOG.md#030-beta1) for changes and the
-[0.3.0 plan](docs/plans/0.3.0/README.md) for integration status.
+folders and recent messages, copy replies, or export a chat as Markdown. The Team panel shows
+waiting helpers, and the composer offers commands, skills and file mentions. On Linux with the
+systemd user service, you can keep Claude Code agents’ browsers and servers running across a
+Masthead restart. [Changelog](CHANGELOG.md#030-beta1) · [0.3.0 plan](docs/plans/0.3.0/README.md)
 
 ## Help
 

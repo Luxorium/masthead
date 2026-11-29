@@ -1,13 +1,16 @@
 # Building, testing and installing
 
-How Masthead is installed, built, checked and tested on Linux, macOS and Windows. Read from `package.json`, `vite.config.ts`, `web/vitest.config.ts`, `test/`, `scripts/`, `.github/workflows/ci.yml` and `AGENTS.md` on branch `next` on 2026-11-27 (release 0.2.0). Detailed pages: [Build configuration](Source-Build-Config.md), [Tests](Source-Tests.md), [Installing](Source-Install-Scripts.md), [CI](Source-CI.md), [Platforms](Platforms.md).
+How to build, test and install Masthead on Linux, macOS and Windows. Detailed pages:
+[Build configuration](Source-Build-Config.md) · [Tests](Source-Tests.md) ·
+[Installing](Source-Install-Scripts.md) · [CI](Source-CI.md) · [Platforms](Platforms.md).
 
 ## Requirements
 
 - **Linux, macOS or Windows** (`os` in `package.json`: `linux`, `darwin`, `win32`). The supported minimums, macOS 13+ and Windows 10 1809+ / 11, match Claude Code's and are decision D8 in `docs/plans/0.2.0/distribution.md`; nothing in the code checks them. WSL counts as Linux.
 - **Node.js 22 or newer** for the packaged app (`engines`). Building from source needs at least
   Node.js 22.12. Use Node.js 22.22.2+ (22.x), 24.15.0+ (24.x), or 26+ for the full test suite.
-- **Claude Code**, installed and signed in. It is not an npm dependency: Masthead finds the one on the machine ([Platforms](Platforms.md#finding-claude-code)).
+- **Claude Code or Codex**, installed and signed in, for real-agent work. Masthead finds the CLI
+  already on your system. [Platforms](Platforms.md#finding-claude-code) · [Codex backend](Source-Backend-Codex.md)
 - For the browser test only: Chromium (Playwright's own, or a system one).
 
 ## Installing from a release
@@ -57,8 +60,6 @@ masthead --version
 | `npm run test:live` | `node … --import tsx test/live.e2e.ts` | End-to-end against the real Claude Code. **Spends usage.** |
 | `npm start` | `node --disable-warning=… dist/server/main.js serve` | Runs the built server in the terminal, on 7717 unless `--port` or `MASTHEAD_PORT` says otherwise. |
 | `npm pack` | `prepack` (`npm run build`), then packs | The tarball, from the `files` list. |
-
-On 2026-11-27 (working tree on `next`, Linux, Node 26.13.1, other agents editing): each server test file run on its own gave 433 tests, 432 passed, 1 skipped, 0 failed; `npm run test:web` ran 20 files, 93 tests, all passed. After the last server changes `npm test` gave 435 tests, 434 passed, 1 skipped. `npm run check` and `npm pack` were not re-run for this revision (an earlier run the same day found 0 type errors).
 
 ## Output layout
 
