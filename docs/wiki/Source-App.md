@@ -2,6 +2,8 @@
 
 **Role:** the whole application behind the web page: settings, conversations, the slot scheduler, the agent backends, open approval requests, and, when offered, remote access. Its class comment states the key idea: browser tabs are views onto this state, and closing a tab stops nothing. `App` implements `ConversationHost`, so conversations report every change to it, and it saves and publishes. Which tab receives what, in which protocol version, is the [Hub](Source-Clients.md) in `server/app/clients.ts`.
 
+This page also covers `server/app/composer.ts` and `server/app/files.ts`, the server side of the message box's `/` and `@` menus (0.3.0): see [composerMessage()](#composermessage-the-message-boxs-menus).
+
 > Checked against the 0.2.0 source on branch `next`. Behaviour described here is read from the code, not run. Where a test covers a point, its file and name are given; the tests were not run for this page.
 
 ## `Client`
@@ -85,7 +87,7 @@ Every message from either listener arrives here. Nothing is thrown out of it.
 3. `hub.intercept(client, msg)`: the connection messages (`hello` with protocol, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`) end here.
 4. A `hello` without protocol from a device: `protocol` error "Say hello with protocol 2.". A device never gets the version 1 state (test "review: a remote device sending a plain v1 hello gets a protocol error, never the v1 state").
 5. A `hello` without protocol from a tab already on version 2: it gets `hub.stateV2(client)` again.
-6. `remoteMessage()`, then `dispatch()`.
+6. `remoteMessage()`, then `composerMessage()` (0.3.0), then `dispatch()`.
 
 Any error becomes `hub.error(client, e, ref)`, where `ref` is the message's `ref` when it is a string, cut to 80 characters. Version 2 tabs and devices get a `code` ([errors](Source-Clients.md#errors-clienterror-and-codeofe)).
 
@@ -111,9 +113,45 @@ Returns true for the types it handles. The comment says these come from the loca
 
 ### `/compact` and the compaction hooks
 
-- In **`send`** to an existing conversation, a message to the main assistant (no `agentId`, or the lead's) whose trimmed text is exactly `/compact` or `/compact <words>`, with no images, calls `conv.startCompact(words)` instead of `userSend()`. Anything else, including `/compact` to a helper, is chat.
+- In **`send`** to an existing conversation, a message to the main assistant (no `agentId`, or the lead's) whose trimmed text is exactly `/compact` or `/compact <words>`, with no images, calls `conv.startCompact(words)` instead of `userSend()`. Since 0.3.0 `/compact` to a helper, or with pictures, is refused by [refuseCommand](#refusecommandbackend-cwd-text) ("To tidy the team, send /compact on its own to the main assistant."); only the lead's `/compact` without pictures skips that check.
 - **`readItems(convId, agentId)`** (ConversationHost) returns the stored transcript (`store.loadItems`), for the `read_archive` tool.
 - **`compactChanged(conv)`** (ConversationHost) does nothing for a conversation that is no longer registered; otherwise it broadcasts `{t:'compact', convId, compact: meta.compact ?? null}` and `{t:'archived', convId, agents}` (the agents with `archived` set) to every tab.
+
+## composerMessage(): the message box's menus
+
+0.3.0. Handles `commands` and `files` ([shared/composer.ts](Source-Shared-Protocol.md#sharedcomposerts); shapes on [Browser/server protocol](Browser-Server-Protocol.md#the-message-boxs-menus-030)) and returns true for them. Each is answered to the asking tab only (`client.send`), with the message's `ref` (cut to 80 characters). The gate has already refused them from `read` and `approve` devices ([allowedMessage](Source-Remote-Access.md#allowedmessagerole-type-and-the-role-table): they are not in either list), and no subscription is needed.
+
+- **The folder:** the conversation's `meta.cwd`; for a new chat (`convId` null), `checkDir(msg.cwd)` or the default folder. An unknown `convId` is `not_found` ("That conversation no longer exists.").
+- **`files`** (`query`): `searchFiles(folder, query)` (below). The reply is `{t:'files', convId, query, files, more?, ref}`; a failure (a folder that is not a folder, say) is the same reply with `files: []` and `error`.
+- **`commands`** (`agentId?`, `cwd?`, `profile?`): the program of the agent the box writes to: in a conversation, the agent `agentId` (default the lead; an unknown one is `not_found`, "That agent no longer exists.") and `conv.backend(agent)`, so a helper in a mixed team gets its own program's list; for a new chat, the first tier of `profile` (else the default profile, else the first). Then `commands.menu(backend, folder)`; the reply is `{t:'commands', convId, agentId, commands, ref}` (`agentId` null for a new chat). Masthead's own `/compact` is added by the page, not here.
+
+`App.commands` is one `ComposerCommands` for the whole app.
+
+### refuseCommand(backend, cwd, text)
+
+Called in `send` before anything is stored or created: `commands.refusal(backend, cwd, text)`, and when that gives a reason, `ClientError('refused', reason)`. So the message is not sent, the page puts the text back in the box ([giveBack](Source-Web-Store.md)) and shows the one line. For a new chat it checks against the lead tier's backend and the new folder; in a conversation, against the target agent's program and `meta.cwd`, except `/compact` to the lead, which is Masthead's own (below). The rule itself: [Team rules](Team-Rules.md#commands-typed-in-the-message-box). Tested by "app: a message starting with a refused command is not sent and says why; the person’s own pass" in `test/composer.test.ts`.
+
+### `server/app/composer.ts`: `ComposerCommands`
+
+Keeps the agent programs' command lists and answers the two questions above. `new ComposerCommands(now = Date.now)`.
+
+- **`list(backend, cwd)`**: null when the backend has no `commands()` or runs none (`prefixOf()`). Otherwise one ask per program and folder (key `<backend id>\0<cwd>`), reused for 60 s (`LIST_MS`), or 10 s after a failure (`RETRY_MS`; the failure is logged as "Masthead could not list <label>'s commands: …" and the list is null). Each answer is also kept as the program's latest list, for any folder. Entries older than their time are dropped when a new ask is made.
+- **`menu(backend, cwd)`**: `menuCommands(backend.id, list)` ([server/core/commands.ts](Team-Rules.md#commands-typed-in-the-message-box)), or `[]` with no backend or no list.
+- **`refusal(backend, cwd, text)`**: decides at once, never waits: null with no backend, for a program that runs no commands, or when the text has no `/` (or `$` for Codex) at all. Otherwise `commandRefusal()` with this folder's list, else the program's latest list, else null (then only the built-in names in `REFUSE` decide). When this folder's list has not been asked for yet, it starts asking, for next time.
+
+Tested in `test/composer.test.ts`: "a program’s list is kept a minute per folder; a failure is asked again sooner" and "the check decides at once from the folder’s list, else the program’s latest, else the built-in names".
+
+### `server/app/files.ts`: the `@` file search
+
+Names of files in one folder, matched fuzzily. Read-only and bounded; the security side is on [Security model](Security-Model.md#the--file-search).
+
+- **`searchFiles(root, query, limit = MAX_FILE_RESULTS)`** (50): `\` in the query becomes `/`. A query over `MAX_FILE_QUERY` (200) characters, starting with `/`, starting with a drive (`C:`), with a `..` part or a NUL matches nothing. Otherwise it lists `realpath(root)` (`listFolder()`), scores every name (an empty query puts shallow, short paths first), sorts best first (ties by path), then checks only what it is about to offer, at most `limit × 4` names: each must still be a file, or a symbolic link that resolves to a file inside the folder (`inside()`, by `lstat` and `realpath`; a file's contents are never read). `more` is true when the listing was partial or more matched than were sent.
+- **`fuzzyScore(query, path)`**: case-insensitive. A query that is a plain piece of the path scores highest (1000), more in the file name (+500) and at its start (+200). Otherwise every query character must appear in order (null if not), with more for runs, word starts (after `/ . _ -` or a space) and the file name. Shorter paths win ties.
+- **`listFolder(root, now?)`**: a listing is reused for 15 s per folder (`CACHE_MS`); a failed one is forgotten. It tries git first, then the walk, within `LIST_MS` (about 2 s) and `MAX_LIST` (50,000 names); a listing cut short is `partial`. `clearFileCache()` is for tests.
+- **In a git work tree:** `git -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=false ls-files --cached --others --exclude-standard -z` in the folder, with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`. So `.gitignore` is honoured, untracked files are included, git takes no optional locks and does not start an fsmonitor program. A file deleted but still in the index is dropped by the check above. Any error (not a repository, no git) falls back to the walk.
+- **Elsewhere, the walk:** breadth-first, names sorted, at most 16 folders deep (`MAX_DEPTH`). It never enters a linked folder or one named in `SKIP`: `node_modules`, `.git`, `.hg`, `.svn`, `.jj`, `bower_components`, `.venv`, `venv`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.tox`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.cache`, `.gradle`, `.idea`, `target`, `dist`, `build`, `coverage`. Files and symbolic links are listed; other hidden files and folders are not skipped.
+
+Tested in `test/composer.test.ts` ("files: …": the walk and its skips, nothing outside the folder, names only and the cap, git and `.gitignore`).
 
 ## dispatch(): the version 1 messages
 
@@ -142,9 +180,10 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
    - The folder is `cwd`, or the default folder, checked by `checkDir()`.
    - **Profile:** a string `profile` must name an existing team profile, else `not_found` "There is no team profile …". Without one, the settings' `defaultProfile` is used.
    - **Lead backend:** the backend of the profile's first tier must be usable, else an error with Claude Code's own error or `registry.unavailableReason()`.
+   - **Commands (0.3.0):** `refuseCommand()` with that backend and the folder; a refused command creates no conversation.
    - The conversation is created and registered. If the folder differs from `defaultCwd`, it becomes the new default (through `updateSettings()`). `{t:'created', convId, ref}` goes to the requesting tab only.
    - Each inline image is stored with `storeImage()`, since there was no conversation to upload into beforehand; failures are skipped. `blobs` refs are not read for a new conversation.
-3. **Existing conversation:** `checkRefs()` validates the uploaded refs against this conversation; uploaded and inline pictures together must stay within 30 MiB. Inline images are stored too and their refs put first. The agent gets the inline images plus the uploaded pictures read back as base64 (`imagesOf()`).
+3. **Existing conversation:** `refuseCommand()` for the target agent's program (not for `/compact` to the lead); then `checkRefs()` validates the uploaded refs against this conversation; uploaded and inline pictures together must stay within 30 MiB. Inline images are stored too and their refs put first. The agent gets the inline images plus the uploaded pictures read back as base64 (`imagesOf()`).
 4. `conv.userSend(text, images, agentId?, refs?)`. The stored refs go on the person's transcript item; `images` (base64) is what the agent receives.
 
 ## Validation helpers

@@ -19,6 +19,7 @@ import { ClaudeBackend } from '../backends/claude/session.js';
 import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate } from '../backends/types.js';
 import { toolLine } from '../../shared/toolline.js';
 import { effortHeader, systemAppend } from '../core/prompts.js';
+import { startsWithCommand } from '../core/commands.js';
 import { SlotCancelled, type Scheduler } from '../core/scheduler.js';
 
 export type { Content } from '../backends/types.js';
@@ -317,7 +318,9 @@ export class Agent {
 
   private userMessage(content: Content): Msg {
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
-    if (this.toldEffort !== null && this.toldEffort !== this.info.effort) {
+    // Not in front of a command (/name): the program runs it only as the message's first word.
+    const first = typeof content === 'string' ? content : content.find((p) => p.type === 'text')?.text ?? '';
+    if (this.toldEffort !== null && this.toldEffort !== this.info.effort && !startsWithCommand(first)) {
       this.toldEffort = this.info.effort;
       const head = effortHeader(this.info.effort);
       content = typeof content === 'string' ? head + content : [{ type: 'text', text: head }, ...content];

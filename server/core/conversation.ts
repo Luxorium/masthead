@@ -28,6 +28,7 @@ import {
 import { Agent, clip, type AgentHost, type TurnOutcome } from '../runtime/agent.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
 import { messageEnvelope, reportEnvelope } from './prompts.js';
+import { startsWithCommand } from './commands.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
@@ -578,13 +579,15 @@ export class Conversation implements AgentHost, TeamActions {
     // get two answers that say the same thing.
     // Only when what it is answering came from the person: a busy turn for a helper's report is not a
     // previous message of theirs.
-    let content = target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
+    // A message that starts with a command (/name) must reach the program as it is: notes wait for the next one.
+    const command = startsWithCommand(text);
+    let content = !command && target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
     this.personPending.add(target.id);
-    if (target === this.lead) {
+    if (target === this.lead && !command) {
       const hint = this.compactHint();
       if (hint) content = `[${hint}]\n\n${content}`;
     }
-    const note = target === this.lead ? this.restartNote() : null;
+    const note = target === this.lead && !command ? this.restartNote() : null;
     if (note) {
       // Helpers cut off by a restart long ago, when the lead was not woken for them (see afterRestart).
       content = `[${note.lead}]\n\n${content}`;

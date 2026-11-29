@@ -12,10 +12,10 @@ import { ComposerCommands } from '../server/app/composer.ts';
 import { clearFileCache, fuzzyScore, searchFiles } from '../server/app/files.ts';
 import { claudeCommands, fromSdk } from '../server/backends/claude/commands.ts';
 import { fromSkills } from '../server/backends/codex/skills.ts';
-import { FAKE_COMMANDS } from '../server/backends/fake/index.ts';
+import { FAKE_COMMANDS, FAKE_PNG as PNG } from '../server/backends/fake/index.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
 import type { Backend, BackendCommand } from '../server/backends/types.ts';
-import { commandRefusal, menuCommands, resolveCommand } from '../server/core/commands.ts';
+import { commandRefusal, menuCommands, resolveCommand, startsWithCommand } from '../server/core/commands.ts';
 import { allowedMessage } from '../server/remote/authorise.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
@@ -63,7 +63,7 @@ test('commands: model, session, scheduling, internal and unvetted built-ins are 
     ['/dataviz', /only a few of the program’s own/],
     ['/brand-new-builtin', /only a few of the program’s own/],
     ['/__remote-workflow', /starts agents|Only Masthead starts agents/],
-    ['/compact', /main chat/],
+    ['/compact', /on its own to the main assistant/],
     ['/MODEL x', /model/],
   ];
   for (const [text, why] of cases) {
@@ -348,6 +348,10 @@ test('app: a message starting with a refused command is not sent and says why; t
   app.handle(client, { t: 'send', convId, text: '/compact', ref: 'r4' });
   await tick(50);
   assert.equal(got.find((m) => m.t === 'error' && m.ref === 'r4'), undefined);
+  // With a picture it would not tidy the team but reach the program's own /compact: refused.
+  app.handle(client, { t: 'send', convId, text: '/compact', images: [{ mediaType: 'image/png', data: PNG }], ref: 'r5' });
+  await tick(50);
+  assert.match(String(got.find((m) => m.t === 'error' && m.ref === 'r5')?.message), /on its own to the main assistant/);
 });
 
 test('app: the commands and files menus answer the asking tab with the agent’s program’s list and the folder’s files', async () => {
@@ -357,7 +361,7 @@ test('app: the commands and files menus answer the asking tab with the agent’s
   const reply = got.find((m) => m.t === 'commands' && m.ref === 'c1') as { commands: Array<{ name: string; insert: string }>; agentId: unknown };
   assert.deepEqual(reply.commands.map((c) => c.insert), ['/greet', '/hello'], 'the fake’s built-ins are refused, so not offered');
   assert.equal(reply.agentId, null);
-  assert.equal(FAKE_COMMANDS.length, 4);
+  assert.equal(FAKE_COMMANDS.length, 5);
   app.handle(client, { t: 'send', convId: null, text: 'start', ref: 's' });
   await tick(150);
   const convId = (got.find((m) => m.t === 'created') as { convId: string }).convId;
@@ -399,4 +403,25 @@ test('app: a read device that asks is refused by the gate, and nothing is listed
   app.handle(device, { t: 'commands', convId: null, ref: 'y' });
   await tick(30);
   assert.deepEqual(got.map((m) => [m.t, m.code]), [['error', 'refused'], ['error', 'refused']]);
+});
+
+test('commands: a message that starts with a command reaches the program unchanged, notes wait for the next one', async () => {
+  const { app, client, got, dir } = await setup();
+  assert.equal(startsWithCommand('  /greet x'), true);
+  assert.equal(startsWithCommand('/home/me/x'), false);
+  assert.equal(startsWithCommand('say /greet'), false);
+  app.handle(client, { t: 'send', convId: null, cwd: dir, text: 'Count slowly to three', ref: 'a' });
+  await tick(20);
+  const convId = (got.find((m) => m.t === 'created') as { convId: string }).convId;
+  const conv = app['conversations'].get(convId)!;
+  // Sent while the lead is still answering: an ordinary message would get the "sent while answering" line.
+  app.handle(client, { t: 'send', convId, text: '/greet please', ref: 'b' });
+  app.handle(client, { t: 'send', convId, text: 'plain words', ref: 'c' });
+  await tick(400);
+  const registry = app.registry as unknown as { get(id: string): { sessions: Array<{ received: Array<{ content: unknown }> }> } };
+  const sessions = registry.get('fake').sessions;
+  const texts = sessions.flatMap((s) => s.received.map((r) => (typeof r.content === 'string' ? r.content : JSON.stringify(r.content))));
+  assert.ok(texts.includes('/greet please'), JSON.stringify(texts));
+  assert.ok(texts.some((t) => t !== 'plain words' && t.endsWith('plain words')), 'an ordinary message in the same moment does get the line in front');
+  assert.equal(conv.lead.id.length > 0, true);
 });

@@ -1026,3 +1026,24 @@ test('agent: the effort is said again only when it changed since the agent was l
   await ticks();
   assert.doesNotMatch(text(2), /thinking effort/);
 });
+
+test('agent: nothing goes in front of a command (/name); the effort note waits for the next message', async () => {
+  const sched = new Scheduler(() => 1);
+  const { host, processes } = fakeHost(sched);
+  const a = new Agent({ ...info('bravo'), effort: 'high' }, host, { owesReport: true, seed: 'task' });
+  a.start();
+  await ticks();
+  const p = processes[0]!;
+  const text = (i: number) => JSON.stringify(p.received[i]!.message.content);
+  p.init();
+  p.result('Done.', p.uuids);
+  await ticks();
+  a.setEffort('low');
+  // Claude Code runs a command only as the message's first word.
+  a.deliver('/greet now');
+  await ticks();
+  assert.equal(text(1), '"/greet now"');
+  a.deliver('next thing');
+  await ticks();
+  assert.match(text(2), /^"?\(Your thinking effort is now low\.\)\\nnext thing/);
+});

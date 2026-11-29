@@ -176,6 +176,17 @@ Details and the pairing flow are on [Remote access](Remote-Access.md). In short:
 - **Served with:** the stored type as `Content-Type`, `nosniff`, `Content-Disposition: inline`, and its
   own CSP `default-src 'none'; …; sandbox`, so a picture opened on its own can run nothing.
 
+## The `@` file search
+
+Since 0.3.0, typing `@` in the message box searches file names in the chat's folder (`files` messages; `searchFiles()` in `server/app/files.ts`, see [Source-App](Source-App.md#serverappfilests-the--file-search)). It is bounded:
+
+- **Read-only, names only.** It lists names and never opens or reads a file. It changes nothing on disk.
+- **Never a path outside the folder.** The query is only matched against the listing, never used as a path; a query that starts with `/` or a drive (`C:`), has a `..` part or a NUL, or is over 200 characters matches nothing. A symbolic link is offered only when it resolves to a file inside the folder (`realpath`), and the walk never enters a linked folder. Every path offered is relative to the folder.
+- **No programs of the repository's.** In a git work tree it runs `git ls-files --cached --others --exclude-standard` (so `.gitignore` is honoured) with `core.fsmonitor=false`, `core.untrackedCache=false` and `GIT_OPTIONAL_LOCKS=0`, so git starts no fsmonitor program and takes no locks. Elsewhere a breadth-first walk skips dependency, build and version-control folders.
+- **Bounded work:** at most 50,000 names, about 2 s and 16 folders deep per listing; a listing is reused for 15 s; at most 50 results per answer, and only those are checked on disk.
+- **Who may use it:** the same as `send`. The local browser and `full` devices may; `approve` and `read` devices may not (`commands` and `files` are in neither of their lists in `allowedMessage()`, which 0.3.0 did not change), and they have no message box. The answer goes only to the tab that asked.
+- **Which folder:** the conversation's own; for a new chat, the folder the page names, which must exist (`checkDir()`), as for `send`. So a tab that may send can list file names in any folder it could start a chat in.
+
 ## Input checks and error codes
 
 - Every socket message is JSON; anything else is answered `{t:'error', code:'invalid'}`.
@@ -185,7 +196,7 @@ Details and the pairing flow are on [Remote access](Remote-Access.md). In short:
 | Code | Meaning |
 |---|---|
 | `protocol` | Wrong or missing protocol version (a device must say hello with protocol 2 first). |
-| `refused` | Not allowed: the device's role, a conversation not subscribed to, a remote-access change Tailscale refused. |
+| `refused` | Not allowed: the device's role, a conversation not subscribed to, a remote-access change Tailscale refused, a message that starts with an agent program's command the team rules do not pass (0.3.0, [Team rules](Team-Rules.md#commands-typed-in-the-message-box)). |
 | `not_found` | The conversation, agent, item, picture or team no longer exists here. |
 | `too_large` | Over a limit: message length, image count or size. |
 | `invalid` | Malformed or unknown request. |
@@ -237,6 +248,7 @@ modes apply only when Masthead creates the folder.
 - **No rate limit on the local socket**, and plain HTTP on loopback (anything able to capture loopback
   traffic, i.e. root, sees the key).
 - **The folder picker** lists folder names anywhere the server can read, for anyone with the socket.
+  The `@` file search does the same for file names in a new chat's folder, for any tab that may send.
 
 ## Related pages
 

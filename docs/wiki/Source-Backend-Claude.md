@@ -6,6 +6,7 @@
 |---|---|
 | `session.ts` | `ClaudeBackend`, `ClaudeBackendOptions`, `ClaudeSession`, `Channel`, `DISALLOWED`, `MISSING_SESSION`, `CLAUDE_CAPS`, `toolResultText` |
 | `mcp.ts` | The in-process MCP server holding the team tools: `MCP_NAME`, `zodShape`, `mcpServer` |
+| `commands.ts` | What a message starting with `/name` runs (0.3.0): `claudeCommands`, `fromSdk`, `LIST_TIMEOUT_MS` |
 | `env.ts` | Finding Claude Code (`claudeCandidates`, `resolveShim`, `locateClaude`, `findClaude`, types `ClaudeInfo` and `FindDeps`) and the environment it runs in (`agentEnv`) |
 
 ## `session.ts`
@@ -14,13 +15,14 @@
 
 An async queue used as the session's input stream. `push()` adds an item (ignored once closed), `close()` ends the stream after the items already queued.
 
-### `ClaudeBackend` (line 116)
+### `ClaudeBackend` (line 117)
 
 `id = 'claude-code'`, `label = 'Claude Code'`, `caps = CLAUDE_CAPS` (line 64; table on [the interface page](Backend-Interface.md#capabilities-per-backend)). Options (`ClaudeBackendOptions`): `path`, `version`, `error` as found by `findClaude()` at start-up; `find` (a function that looks for Claude Code again; the registry passes `findClaude` on a real start); and for tests `treeDeps` and `query`.
 
 - `detect()` calls `find` each time when it was given, so "Check again" finds a Claude Code installed later; without `find` (tests that hand in a fixed `claude`) it reports what it was given. `available` needs a path and no error (a binary whose `--version` fails is not usable). `signedIn: null`.
 - `models()` returns `[]` (the code comment says it is to be filled from `Query.supportedModels()` in a catalogue step; the tiers name their models directly).
 - `open()` returns a `ClaudeSession`.
+- `commands(cwd)` (0.3.0, line 154): `claudeCommands(path, cwd, query)` from [commands.ts](#commandsts); tests that hand in a fake `query` get their list from it.
 
 ### `ClaudeSession` (line 153)
 
@@ -124,6 +126,29 @@ Before 0.3.0 arrays and objects reached Claude Code as "any" (the comment in `mc
 
 A property's `description` is kept; properties not in `required` become optional.
 
+## `commands.ts`
+
+What Claude Code runs from a message that starts with `/name`, for the message box's `/` menu and the command check on `send` ([Team rules](Team-Rules.md#commands-typed-in-the-message-box)). 0.3.0.
+
+`claudeCommands(path, cwd, query?, timeoutMs = LIST_TIMEOUT_MS)` starts a short-lived Claude Code only to ask: `query({ prompt, options })` with an input stream that never yields, so **no message is sent** and nothing costs usage, then `Query.supportedCommands()`, which answers from the start-up handshake. The options:
+
+| Option | Why |
+|---|---|
+| `cwd` | The chat's folder: project commands and skills come from there. |
+| `env: agentEnv()`, `pathToClaudeCodeExecutable: path` | The same program and environment as an agent ([env.ts](#envts)). |
+| `persistSession: false` | No session file is saved. |
+| `strictMcpConfig: true` | None of the person's MCP servers start, so MCP prompts are not listed (they still run when typed). |
+| `settings: { disableAllHooks: true }` | No hooks run. |
+| `stderr: () => {}` | Its output is dropped. |
+
+It waits at most `LIST_TIMEOUT_MS` (10 s), then rejects ("Claude Code did not list its commands in time."). In every case it releases the input stream and calls `close()`. With no `path` it rejects with "Claude Code was not found." Seen with Claude Code 2.1.332: the list came back in about half a second.
+
+`fromSdk(list)` turns the SDK's `SlashCommand[]` into `BackendCommand[]` ([the interface](Backend-Interface.md#backendcommand-line-207)): `name`, `description` (empty when missing), `hint` from `argumentHint`, `aliases`, `builtin: c.builtin === true` (sdk.d.ts: true for Claude Code's own commands and bundled skills, absent for the person's, a project's, a plugin's or an MCP server's), `prefix: '/'`. Rows without a name are dropped.
+
+**Seen live** (Claude Code 2.1.332, Haiku, through the SDK): a custom project command (`/hello world`) and a project skill (`/greet`), sent as messages, both ran. `/init` and `/review` ran as normal turns whose tool use went through the usual approvals; `/context` and `/usage` only reported, at no cost; `/doctor` ran shell checks without being asked, and `/ide` installed an editor extension (both refused since). A message `@path` was expanded: with every read tool switched off, the agent answered with the file's contents, and without the `@` it could not.
+
+The list is the one at start-up: sdk.d.ts says Claude Code can find more skills while it works in a sub-folder, and those are not in the menu (they still run when typed).
+
 ## `env.ts`
 
 | Function | Behaviour |
@@ -162,7 +187,7 @@ These checks were made before or alongside the move into `server/backends/claude
 
 ## Tests
 
-`test/proctree.test.ts` checks that Claude Code is started through the tree spawner, that the SDK's kill ends the tree, and that stderr still reaches the missing-session check. The agent behaviour above is covered by `test/agent.test.ts` (which drives `ClaudeBackend` through `server/runtime/agent.ts` with a fake `query`) and `npm run test:live` (neither run for this page).
+`test/composer.test.ts` (0.3.0): "Claude Code is asked without a message, hooks, saved session or MCP servers, and is closed" checks `claudeCommands()` with a fake `query`, and `fromSdk()`. `test/proctree.test.ts` checks that Claude Code is started through the tree spawner, that the SDK's kill ends the tree, and that stderr still reaches the missing-session check. The agent behaviour above is covered by `test/agent.test.ts` (which drives `ClaudeBackend` through `server/runtime/agent.ts` with a fake `query`) and `npm run test:live` (neither run for this page).
 
 ## Related pages
 

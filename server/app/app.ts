@@ -726,9 +726,10 @@ export class App implements ConversationHost {
           firstRefs = refs;
         } else {
           conv = this.conv(msg.convId);
-          // `/compact` to the lead is Masthead's own (below); anything else that names a command is checked first.
+          // `/compact` on its own to the lead is Masthead's own (below); anything else that names a command is checked first.
           const target = typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : conv.lead;
-          if (target && !(target === conv.lead && /^\/compact(\s|$)/.test(text.trim()))) this.refuseCommand(conv.backend(target), conv.meta.cwd, text);
+          const pictures = images.length > 0 || (Array.isArray(sentRefs) && sentRefs.length > 0);
+          if (target && !(target === conv.lead && !pictures && /^\/compact(\s|$)/.test(text.trim()))) this.refuseCommand(conv.backend(target), conv.meta.cwd, text);
           // Pictures uploaded beforehand (POST /blob), plus any still sent inline: all become files of
           // this conversation, go on the person's item, and reach the agent as image content.
           const uploaded = this.checkRefs(conv.meta.id, sentRefs, images.length);

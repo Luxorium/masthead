@@ -5,7 +5,7 @@
  */
 import type { AgentCommand } from '../../shared/composer.js';
 import type { Backend, BackendCommand } from '../backends/types.js';
-import { commandRefusal, menuCommands, prefixOf } from '../core/commands.js';
+import { commandRefusal, menuCommands, prefixOf, startsWithCommand } from '../core/commands.js';
 
 /** A program's list is asked again after this long. */
 const LIST_MS = 60_000;
@@ -68,7 +68,8 @@ export class ComposerCommands {
   refusal(backend: Backend | undefined, cwd: string, text: string): string | null {
     if (!backend) return null;
     const prefix = prefixOf(backend.id);
-    if (!prefix || !text.trimStart().includes(prefix)) return null;
+    // Only a message that can name a command is checked (and makes the program's list be asked for).
+    if (!prefix || (prefix === '/' ? !startsWithCommand(text) : !/(^|\s)\$[A-Za-z0-9_]/.test(text))) return null;
     const entry = this.lists.get(`${backend.id}\0${cwd}`);
     const known = entry?.value ?? this.latest.get(backend.id) ?? null;
     if (entry?.value === undefined) void this.list(backend, cwd);

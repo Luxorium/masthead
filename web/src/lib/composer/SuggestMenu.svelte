@@ -21,7 +21,7 @@
   });
 </script>
 
-<div class="menu" class:tight>
+<div class="suggest" class:tight>
   {#if items.length > 0}
     <div {id} class="list" role="listbox" aria-label={label}>
       {#each items as item, i (item.key)}
@@ -48,7 +48,7 @@
 </div>
 
 <style>
-  .menu {
+  .suggest {
     margin: 0 6px 6px;
     border: 1px solid var(--border-strong);
     border-radius: 10px;
@@ -110,10 +110,15 @@
   .list + .status {
     border-top: 1px solid var(--border);
   }
+  /* Touch screens, and the phone layout (under 600 px) whatever the pointer. */
   @media (pointer: coarse) {
     .opt {
       min-height: 44px;
       align-items: center;
     }
+  }
+  :global(.shell.phone) .opt {
+    min-height: 44px;
+    align-items: center;
   }
 </style>

@@ -6,11 +6,12 @@ Where it lives:
 
 - Types: `shared/protocol.ts` (`ClientMsg`, `ServerMsg`, the version 1 set, already extended with paging fields, `blobs`, `profile` and the error `code`) and `shared/protocol-v2.ts` (`ClientMsgV2`, `ServerMsgV2`, including the remote-access and backend messages, `PROTOCOL_VERSION = 2`, `Capability`, `ErrorCode`, `CLIP_CHARS`, `RING_SIZE`, `ApprovalSummary`). The comment in `protocol-v2.ts` says the two files are to merge into one before 0.2.0; on disk they are still two.
 - Per-tab handling: `Hub` in `server/app/clients.ts` (versions, subscriptions, sequence numbers, draft deltas, clipping, error shapes, the role gate).
-- Requests: `App.handle()` → `Hub.admit()` → `Hub.intercept()` → `App.remoteMessage()` → `App.dispatch()` in `server/app/app.ts`.
+- Requests: `App.handle()` → `Hub.admit()` → `Hub.intercept()` → `App.remoteMessage()` → `App.composerMessage()` (0.3.0) → `App.dispatch()` in `server/app/app.ts`.
+- The message box's menus (0.3.0): `shared/composer.ts` (`CommandsRequest`, `CommandsReply`, `FilesRequest`, `FilesReply`, `AgentCommand`, `MAX_FILE_RESULTS`, `MAX_FILE_QUERY`); see [The message box's menus](#the-message-boxs-menus-030).
 - Socket plumbing: `attach()` in `server/transport/http.ts` (local) and `server/transport/remote.ts` (remote devices).
 - Image routes: `server/transport/blobs.ts`.
 
-Everything here was read from the code. It was not checked by running the app; the behaviour is covered by `test/protocol-v2.test.ts`, `test/protocol-v1.test.ts`, `test/backpressure.test.ts` and `test/send-images.test.ts`; the compaction messages by `test/compact-app.test.ts`; the `ask_person` card and its answers by `test/ask.test.ts`.
+Everything here was read from the code. It was not checked by running the app; the behaviour is covered by `test/protocol-v2.test.ts`, `test/protocol-v1.test.ts`, `test/backpressure.test.ts` and `test/send-images.test.ts`; the compaction messages by `test/compact-app.test.ts`; the `ask_person` card and its answers by `test/ask.test.ts`; the menus' `commands` and `files` by `test/composer.test.ts` and `web/test/composer-menus.test.ts`.
 
 ## The socket
 
@@ -63,6 +64,8 @@ sequenceDiagram
 | `AgentInfo.backend?` (in `agent`, `conversation`, `archived`) | The agent's program, a backend id such as `claude-code` or `codex`, fixed when it was created | `Conversation.restore()` sets it on load (`programOfTier()`). |
 | `RateLimitNotice.backend?` (in `rate_limit`, `state.usage`) | The program that sent the notice; the runtime sets it from the agent's session | `loadUsage()` sets it from the window id for notices saved before 0.3.0. |
 | `Settings.leanNoticeDone?` (in `state.settings`, `settings`) | The person answered the one-time connected-services notice | Missing means not answered yet. |
+
+0.3.0 also added two page messages, `commands` and `files`, for the message box's menus. They are answered only to the tab that asked, so pages that do not know them are not affected: see [The message box's menus](#the-message-boxs-menus-030).
 
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 
@@ -134,7 +137,7 @@ Messages handled by `App.dispatch()`:
 |---|---|---|---|
 | `open` | `convId` | Looks up the conversation. | Version 1 `conversation` (`conv`, `agents`, `pending`) to this tab. Version 2 pages use `subscribe` instead. |
 | `items` | `convId`, `agentId`, `before?`, `limit?` | See Paging. | `items` to this tab. |
-| `send` | `convId` (null = new conversation), `cwd?`, `text`, `images?`, `blobs?`, `agentId?`, `ref?`, `profile?` | Refuses an empty message ("The message is empty."), text over 400,000 characters, more than 8 images, an image over 5 MB, or images over 30 MB together (uploaded and inline counted together). Inline `images` must be PNG, JPEG, GIF or WebP in base64. `blobs` must name pictures already stored in **this** conversation (`checkRefs()`). With `convId: null`: `profile` must name an existing team profile (default: `settings.defaultProfile`), the lead tier's backend must be usable, `cwd` must be a folder (default `settings.defaultCwd`; `~` expands; a different folder becomes the new default), and inline images become stored files. Then `Conversation.userSend()` to the lead, or to `agentId`. **`/compact`**: text that is exactly `/compact`, optionally followed by words, sent to the lead (no `agentId`, or the lead's id) of an existing conversation with no images, is not delivered as chat: it calls `Conversation.startCompact(words)` (see [Compact team](Compact-Team.md)). Sent to a helper, or with images, it is an ordinary message. | `created {convId, ref}` to this tab for a new conversation; then events. |
+| `send` | `convId` (null = new conversation), `cwd?`, `text`, `images?`, `blobs?`, `agentId?`, `ref?`, `profile?` | Refuses an empty message ("The message is empty."), text over 400,000 characters, more than 8 images, an image over 5 MB, or images over 30 MB together (uploaded and inline counted together). Inline `images` must be PNG, JPEG, GIF or WebP in base64. `blobs` must name pictures already stored in **this** conversation (`checkRefs()`). With `convId: null`: `profile` must name an existing team profile (default: `settings.defaultProfile`), the lead tier's backend must be usable, `cwd` must be a folder (default `settings.defaultCwd`; `~` expands; a different folder becomes the new default), and inline images become stored files. Then `Conversation.userSend()` to the lead, or to `agentId`. **`/compact`**: text that is exactly `/compact`, optionally followed by words, sent to the lead (no `agentId`, or the lead's id) of an existing conversation with no images, is not delivered as chat: it calls `Conversation.startCompact(words)` (see [Compact team](Compact-Team.md)). With images it is an ordinary message. **Commands (0.3.0):** text that starts with an agent program's command the team rules do not pass is refused (`refused`), for the program of the agent it goes to, before anything is stored or created; this includes `/compact` to a helper on Claude Code. `/compact` to the lead is not checked. See [The message box's menus](#the-message-boxs-menus-030). | `created {convId, ref}` to this tab for a new conversation; then events. |
 | `interrupt` | `convId` | `interruptLead()`: ends the lead's current turn, keeps its session; agents it started keep working. | Events. |
 | `stop_agent` | `convId`, `agentId` | `stopAgent(agentId, 'Stopped by the person.')`: that agent and everything under it; on the lead, its agents are stopped and the lead interrupted. | Events. |
 | `stop_all` | `convId` | `stopAll()`. | Events. |
@@ -163,6 +166,8 @@ Messages handled by `App.remoteMessage()`:
 The role table is `allowedMessage()` in `server/remote/authorise.ts`: `read` may send `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`; `approve` adds `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel`; `full` may send everything except the local-only messages. So for team compaction: any device may read archived chats; an `approve` device may answer the card or cancel; only the local browser and `full` devices may `restore_agent`, switch `auto_compact`, or start a compaction (typing `/compact` is a `send`).
 
 A version 2 tab must also be subscribed to the conversation before sending `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent` or `auto_compact` (`Hub.admit()`; otherwise `refused`, "Subscribe to that conversation first."). Golf's [Security model](Security-Model.md) explains the roles.
+
+Messages handled by `App.composerMessage()` (0.3.0; the gate lets them through from the local browser and `full` devices only, like `send`): `commands` and `files`, see [The message box's menus](#the-message-boxs-menus-030).
 
 Any other `t` gets "Unknown request." (code `invalid`).
 
@@ -194,7 +199,24 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `archived` | `convId`, `agents: AgentInfo[]` | Every tab, right after each `compact`: the conversation's archived agents (those with `archived` set). Restoring sends `agent` instead. |
 | `archive_items` | `convId`, `agentId`, `items`, `cursor?`, `more?` | Reply to `archive_items`. |
 | `dirs` | `path`, `parent`, `entries`, `error?` | Reply to `dirs`. |
+| `commands` | `convId`, `agentId`, `commands: AgentCommand[]`, `ref?` | Reply to `commands`, to that tab only (0.3.0). |
+| `files` | `convId`, `query`, `files`, `more?`, `error?`, `ref?` | Reply to `files`, to that tab only (0.3.0). |
 | `error` | `message`, `code?`, `ref?` | Something the tab sent failed (below). |
+
+## The message box's menus (0.3.0)
+
+Two additive page messages for the message box's `/` and `@` menus. Types in `shared/composer.ts`; handled by `App.composerMessage()` ([Source-App](Source-App.md#composermessage-the-message-boxs-menus)). Each reply goes only to the tab that asked (`client.send`), never to other tabs and never through the ring, so a page that never asks never gets one. `ref` (a string, cut to 80 characters) is echoed so the page can match the reply to its latest question. No subscription is needed.
+
+| Page → server | Reply | What the server does |
+|---|---|---|
+| `{t:'commands', convId, agentId?, cwd?, profile?, ref?}` | `{t:'commands', convId, agentId, commands, ref}` | The commands of the program of the agent the box writes to: `agentId`, else the lead; for a new chat (`convId: null`), the lead tier of `profile` (else the default team) in `cwd` (else the default folder). `commands` is `AgentCommand[]` (`name`, `insert` such as `/name` or `$name`, `description`, `hint?`), already filtered by the team rules ([Team rules](Team-Rules.md#commands-typed-in-the-message-box)), the person's own first. `agentId` is null for a new chat. Masthead's own `/compact` is not in it; the page adds it. |
+| `{t:'files', convId, cwd?, query, ref?}` | `{t:'files', convId, query, files, more?, error?, ref}` | Paths relative to the chat's folder (`cwd` for a new chat), `/`-separated, best first, at most 50 (`MAX_FILE_RESULTS`). `more`: more matched, or the folder was too large to list whole. `error`: why nothing could be listed (for example a `cwd` that is not a folder). A query over 200 characters (`MAX_FILE_QUERY`) matches nothing. |
+
+An unknown `convId` or `agentId` is an `error` with code `not_found`; for `commands`, a new chat's `cwd` that is not a folder is an `error` with code `invalid`.
+
+**No version change.** `PROTOCOL_VERSION` stays 2 and nothing on disk changes. A page that does not know these types never sends them, so it never gets a reply. A 0.2.1 page would ignore one anyway: in its `web/src/lib/store.svelte.ts`, `receiveV2()` returns false for a type it does not know (its `default` case, lines 739–740), and the version 1 `switch` in `handle()` (lines 495–602) has no `default` case. Tested by "a page that never asked" in `web/test/composer-menus.test.ts`.
+
+**`send` and commands.** A `send` whose text starts with an agent program's command that the team rules do not pass is refused with code `refused` and one line ("/model isn’t available in Masthead. …"), and nothing is sent or created; `/compact` to the lead is Masthead's own and is not checked.
 
 ## Errors
 
@@ -208,7 +230,7 @@ Codes (`ErrorCode` in `shared/protocol-v2.ts`):
 | Code | Meaning |
 |---|---|
 | `protocol` | Wrong or missing protocol version: a remote device sent something before saying hello with protocol 2; a tab sent a version 2 message (`subscribe`, `unsubscribe`, `draft_sync`, `item_full`) before saying hello with protocol 2; or `hello` named a protocol other than 2. |
-| `refused` | Not allowed: the device's role does not permit the message ("This device may not do that."), a version 2 tab asked for a conversation it has not subscribed to (`open`, `items`, `item_full`, `draft_sync`, `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent`, `auto_compact`: "Subscribe to that conversation first."), a remote-access change was refused (with Tailscale's reason and, if needed, the command to run), or the local browser sent `forget_me`. |
+| `refused` | Not allowed: the device's role does not permit the message ("This device may not do that."), a version 2 tab asked for a conversation it has not subscribed to (`open`, `items`, `item_full`, `draft_sync`, `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent`, `auto_compact`: "Subscribe to that conversation first."), a remote-access change was refused (with Tailscale's reason and, if needed, the command to run), the local browser sent `forget_me`, or (0.3.0) a `send` starts with an agent program's command the team rules do not pass. |
 | `not_found` | The conversation, agent, item, picture or team profile does not exist here (also a picture ref from another conversation, and remote access on a server that does not offer it). |
 | `too_large` | Over a limit: message text (400,000 characters), image count (8), one image over 5 MB, images over 30 MB together. |
 | `invalid` | Malformed JSON or message, unknown request, or a bad field ("The message is empty.", "Unsupported image.", "Bad image list.", a folder that is not a folder, "Allow or deny."). |
@@ -246,7 +268,7 @@ A 0.1.x page (or any local tab that never says hello with protocol 2) keeps work
 - Errors come without `code`.
 - New conversations use the default team profile unless `send.profile` is given.
 
-**Optional fields, no version bump.** 0.3.0 added only an optional field: `answers` on a `user` item. `PROTOCOL_VERSION` stays 2. A page that does not know the field shows the item's `text`, which says the same thing, and shows the `ask_person` card like any other question card.
+**Optional fields, no version bump.** 0.3.0 added an optional field, `answers` on a `user` item, and two page messages, `commands` and `files`, answered only to a tab that asks ([The message box's menus](#the-message-boxs-menus-030)). `PROTOCOL_VERSION` stays 2. A page that does not know the field shows the item's `text`, which says the same thing, and shows the `ask_person` card like any other question card.
 
 Remote devices never get the adapter: `Hub.add()` starts them at version 0, and `App.handle()` refuses a plain `hello` from them.
 

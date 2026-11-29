@@ -20,7 +20,7 @@ It exports one object, `T` (declared `as const`), and five functions (`friendlyE
 | `team` | Team panel: "This chat uses the team …" (`usesTeam`), outline, Hide finished, the "N finished: …" row, expand and collapse labels, panel width, Stop (the tooltip `stopTitle(name)`, "Stop Bravo and its helpers", since 0.2.1), levels ("How many can work at once", "Longest thinking time"; 0.3.0: `runsOn(program)`, "Runs on Codex", on a mixed team's levels, and `modelOn(model, program)` for the outline's row label in a chat on more than one program) |
 | `progress` | 0.2.1: a helper's time on what it is doing ("under 1 min", "4 min", "1 h 5 min", "over …", the " · " separator), "Waiting for 2 helpers: Bravo, Charlie", show/hide what each helper is doing, "Open Bravo's chat", "Waiting for your answer" and its tooltip |
 | `preview` | The team outline's preview: "Report from", "Message from" and "Thinking…" |
-| `compact` | Tidying the team ([Compact team](Compact-Team.md)): the setting and per-chat switch, the card, progress lines and Cancel, the "Archived helpers (M)" row, the Archived note, Restore, the `/compact` hint |
+| `compact` | Tidying the team ([Compact team](Compact-Team.md)): the setting and per-chat switch, the card, progress lines and Cancel, the "Archived helpers (M)" row, the Archived note, Restore, and the `/compact` row of the **Commands** menu (`slashCompact`, `slashCompactHelp`) |
 | `usage` | Usage meter (with "not reported yet", `notReported`, since 0.2.1) and the names of usage windows; 0.3.0: `span(minutes)` names a Codex window by its length ("This week", "5 hours") and `spanOf(span, limit)` adds the limit for one other than the main one |
 | `settings` | Settings view: General, ask modes, thinking, Appearance, About. The `inherit` ask mode is not in `askChoices`/`askShort` since 0.3.0: `askInherit(program)`, `askInheritShort(program)`, `askInheritEach` and `askInheritEachShort`, put together by `askWords()` |
 | `leanNotice` | 0.3.0: the one-time notice about helpers that leave out connected services: its label, `body(teams, many)`, `and(first, last)`, and the buttons "Let them use connected services" and "Keep as it is" |
@@ -32,6 +32,7 @@ It exports one object, `T` (declared `as const`), and five functions (`friendlyE
 | `teams` | Agent programs, teams (with `moreInAdvanced`, the Simple pointer to "Show team controls"; 0.3.0 `levelNotReady(n, program)`), levels (0.3.0: "Runs on", "Choose a program for each level", `titleOn()`, `programChanged`, `notReady(program)`, and the plain labels "Name", "Longest thinking time"/"Thinking time", "How many can work at once", "Leave out connected services"), problems (the one-program problem is gone), the team chip |
 | `folder` | The folder picker |
 | `wants` | The "wants to …" phrase per tool on approval cards |
+| `menus` | 0.3.0: the message box's menus. `commands` "Commands" and `files` "Files in this chat’s folder" (the listboxes' names), `looking` "Looking…", `lookingCommands` "Looking for more commands…", `noFiles` "No matching files", `more` "More files match: keep typing to narrow it down", and `found(n)` "1 suggestion" / "N suggestions" for the live region ([Composer](Source-Web-Components.md#composersvelte)) |
 | `errors` | `notConnected` |
 
 Three private helpers: `plural(n, one, many)`; `roleWord(role)`, a device role in the page's words ("everything", "answer approvals and stop work", "read only") for the audit lines; and `when(ts)`, a short local date and time (also exposed as `T.remote.when`).
@@ -59,6 +60,8 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 | The message is empty. | Type a message first. |
 | Unsupported image. | That picture could not be used. Only PNG, JPEG, GIF and WebP pictures can be attached. |
 | … is not a folder. | The same sentence, then "Choose another folder under the message box." |
+
+A refused command (0.3.0) is not listed: its line, such as "/model isn’t available in Masthead. Masthead sets each agent’s model, effort and speed. Change them in Settings.", is written in plain words on the server (`REASONS` in `server/core/commands.ts`, [Team rules](Team-Rules.md#commands-typed-in-the-message-box)) and shown as it is.
 
 ### `programName`
 

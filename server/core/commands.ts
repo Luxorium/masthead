@@ -23,7 +23,7 @@ const REASONS: Record<Why, string> = {
   schedule: 'Masthead does not let agents schedule work for later.',
   screen: 'It needs the agent program’s own screen.',
   machine: 'It changes this computer’s setup. Run it in the agent program itself.',
-  compact: 'To tidy the team, send /compact in the main chat.',
+  compact: 'To tidy the team, send /compact on its own to the main assistant.',
   unvetted: 'Masthead passes on your own commands and skills, and only a few of the program’s own.',
 };
 
@@ -77,6 +77,15 @@ export function prefixOf(backendId: string): '/' | '$' | null {
 
 const NAME = String.raw`([A-Za-z0-9_][\w:.\-]*)(?=\s|$)`;
 
+/**
+ * Whether a message starts with `/name`: Claude Code runs it as a command only when it is the very
+ * first thing in the message, so Masthead adds nothing in front of such a message (a note it would
+ * have added waits for the next one).
+ */
+export function startsWithCommand(text: string): boolean {
+  return new RegExp(`^/${NAME}`).test(text.trimStart());
+}
+
 /** The row a typed name runs: a built-in row of that name wins, then any row of that name, then an alias (sdk.d.ts, SlashCommand.builtin). */
 export function resolveCommand(name: string, list: readonly BackendCommand[]): BackendCommand | undefined {
   const n = name.toLowerCase();
@@ -107,7 +116,8 @@ function verdict(backendId: string, prefix: '/' | '$', name: string, rest: strin
     if ((base === 'code-review' || base === 'review') && REVIEW_ARGS.test(rest)) return `${prefix}${name} ultra and max aren’t available in Masthead. Leave the level out, or use low, medium, high or xhigh.`;
     return null;
   }
-  if (row) return refusal(prefix, name, REFUSE[backendId]?.[row.name.toLowerCase()] ?? fixed ?? 'unvetted');
+  // /compact is Masthead's own word for tidying the team, whichever program runs the agent.
+  if (row) return refusal(prefix, name, row.name.toLowerCase() === 'compact' ? 'compact' : (REFUSE[backendId]?.[row.name.toLowerCase()] ?? fixed ?? 'unvetted'));
   return fixed ? refusal(prefix, name, fixed) : null; // unknown: the program says so itself
 }
 

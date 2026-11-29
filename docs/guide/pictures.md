@@ -16,7 +16,8 @@ You can show the agents pictures, such as a screenshot of an error or a sketch o
 ## Limits
 
 - PNG, JPEG, GIF and WebP pictures only. For other files (a PDF, say), put the file in the chat's
-  folder and mention its name in your message.
+  folder and mention its name in your message. Typing `@` lists the files in the folder: see
+  [Commands and files in the message box](commands-and-files.md).
 - At most 8 pictures per message, and 30 MB of pictures in total.
 - Large pictures are shrunk for you. A picture over 40 MB, or one still over 5 MB after shrinking,
   cannot be attached: use a smaller one.

@@ -63,6 +63,7 @@ export const FAKE_COMMANDS: BackendCommand[] = [
   { name: 'hello', description: 'A command of your own', hint: '<word>', builtin: false, prefix: '/' },
   { name: 'model', description: 'Set the model', hint: '<model>', builtin: true, prefix: '/' },
   { name: 'clear', description: 'Start a new session', aliases: ['new'], builtin: true, prefix: '/' },
+  { name: 'compact', description: 'Free up context', builtin: true, prefix: '/' },
 ];
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -115,7 +116,7 @@ export class FakeBackend implements Backend {
     return this.modelList.map((m) => ({ ...m, efforts: [...m.efforts], nativeEffort: { ...m.nativeEffort } }));
   }
 
-  /** A fixed list, as Claude Code reports one: two of the person's own and two built in (which the team rules refuse). */
+  /** A fixed list, as Claude Code reports one: two of the person's own and three built in (which the team rules refuse). */
   async commands(_cwd: string): Promise<BackendCommand[]> {
     return FAKE_COMMANDS.map((c) => ({ ...c }));
   }

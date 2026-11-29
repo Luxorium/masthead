@@ -2,7 +2,7 @@
 // not part of `npm test`; run it with `npm run test:live`. Every tier uses Haiku to keep it cheap.
 // It works in a fresh folder under the system temp directory and leaves that folder behind. It builds an
 // App with no remote access at all, so it never runs tailscale.
-import { existsSync, mkdtempSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentInfo, Item, PermissionRequest, ServerMsg } from '../shared/protocol.ts';
@@ -254,6 +254,39 @@ try {
   check('the answer is stored as the person\'s message with the choice', answerItem?.answers?.[0]?.answer === pick);
   check('the lead received the choice', new RegExp(`FRUIT=\\s*${pick}`, 'i').test(leadText()));
   check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
+
+  log('--- 11. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
+  mkdirSync(join(dir, '.claude', 'skills', 'greet'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Says the test phrase\n---\nWhen this skill is used, reply with exactly: SKILL-RAN-5150\n');
+  mkdirSync(join(dir, 'notes'), { recursive: true });
+  writeFileSync(join(dir, 'notes', 'secret.txt'), 'The secret word is PELICAN-7731.\n');
+  const replies: Record<string, any> = {};
+  const asker: Client = { send: (m) => { const x = structuredClone(m) as { ref?: string }; if (x.ref) replies[x.ref] = x; } };
+  app.connect(asker);
+  app.handle(asker, { t: 'commands', convId, ref: 'm1' });
+  app.handle(asker, { t: 'files', convId, query: 'secret', ref: 'f1' });
+  await until('the menus answer', () => !!replies.m1 && !!replies.f1, 30_000);
+  const menu: string[] = (replies.m1.commands ?? []).map((c: { insert: string }) => c.insert);
+  log(`menu: ${menu.join(' ')}`);
+  check('the / menu lists the project skill and the vetted built-ins', ['/greet', '/init', '/context', '/usage', '/code-review'].every((c) => menu.includes(c)));
+  check('the / menu leaves out refused built-ins', !menu.some((c) => ['/model', '/effort', '/clear', '/loop', '/schedule', '/doctor', '/compact', '/batch'].includes(c)));
+  check('the @ search finds the file in the chat\'s folder', JSON.stringify(replies.f1.files) === '["notes/secret.txt"]');
+  const userCount = () => (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'user').length;
+  const usersBefore = userCount();
+  app.handle(asker, { t: 'send', convId, text: '/model claude-opus-5-5', ref: 's1' });
+  await until('the refusal', () => !!replies.s1, 10_000);
+  check('/model is refused with a reason and never reaches the lead', replies.s1.t === 'error' && /^\/model isn’t available in Masthead/.test(String(replies.s1.message)) && userCount() === usersBefore);
+  app.handle(client, { t: 'send', convId, text: '/greet' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the skill turn settles', settled);
+  check('a project skill sent as /greet runs', /SKILL-RAN-5150/.test(leadText()));
+  const toolsBefore = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').length;
+  app.handle(client, { t: 'send', convId, text: 'What is the secret word in @notes/secret.txt? Answer from what you were given, in one line, without using any tool.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the @ turn settles', settled);
+  const readTools = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').slice(toolsBefore).map((i) => (i as { name: string }).name);
+  log(`tools in the @ turn: ${readTools.join(', ') || 'none'}`);
+  check('@path is expanded by Claude Code: the lead knew the file without reading it', /PELICAN-7731/.test(leadText()) && !readTools.some((n) => /^(Read|Bash|Grep|Glob)$/.test(n)));
 
   log('usage\n  ' + all().map((a) => `${a.name}: ctx ${a.usage.context} out ${a.usage.output} $${a.usage.costUsd.toFixed(4)} turns ${a.usage.turns}`).join('\n  '));
   check('usage was recorded', all().filter((a) => a.usage.turns > 0).every((a) => a.usage.context > 0 && a.usage.output > 0));

@@ -5,6 +5,8 @@
 - `shared/protocol.ts`: the base types (tiers, team profiles, settings, agents, items, conversations, approvals) and the **version 1** messages `ClientMsg` / `ServerMsg`.
 - `shared/protocol-v2.ts`: the messages that are new or changed in **protocol version 2**. Its header says it was kept separate while `protocol.ts` was being reworked and that the two were to merge into one file before 0.2.0; at 0.2.0 they are still two files.
 
+- `shared/composer.ts` (0.3.0): the two additive messages of the message box's menus, kept out of the unions above ([below](#sharedcomposerts)).
+
 How the messages are used, step by step, is on [Browser/server protocol](Browser-Server-Protocol.md). This page lists what each file defines.
 
 ## shared/protocol.ts
@@ -169,6 +171,22 @@ Every version 1 `ServerMsg` is also part of the union.
 `server/app/app.ts`, `server/app/clients.ts` (the hub that turns `App`'s version 1 events into what each tab asked for: unchanged for version 1 tabs, with subscriptions, `seq` and draft deltas for version 2 tabs), `web/src/lib/store.svelte.ts` and `test/protocol-v2.test.ts`.
 
 Not verified by running: this page was written from the code.
+
+## shared/composer.ts
+
+The message box's two menus: the agent program's commands (`/`) and files in the chat's folder (`@`). Additive page messages in protocol 2, with no version change: a page asks and the server answers that tab only, so a page that never asks never sees them ([Browser/server protocol](Browser-Server-Protocol.md#the-message-boxs-menus-030)). No Node or DOM imports. They are not part of `ClientMsgV2` / `ServerMsgV2`: the server reads them in `App.composerMessage()` and the page sends them with `store.request()` and reads them with `store.listen()`.
+
+| Name | What it is |
+|---|---|
+| `AgentCommand` | One menu row: `name` (without its leading character), `insert` (what choosing it puts in the box before a space: `/name` for Claude Code, `$name` for a Codex skill), `description` (one line), `hint?` (what to type after it, e.g. `<file>`). |
+| `CommandsRequest` | Page → server: `{t:'commands', convId: string \| null, agentId?, cwd?, profile?, ref?}`. `agentId` defaults to the lead; a new chat sends `cwd` and `profile` instead of a `convId`. |
+| `CommandsReply` | Server → page: `{t:'commands', convId, agentId: string \| null, commands: AgentCommand[], ref?}`, already filtered by the team rules. |
+| `FilesRequest` | Page → server: `{t:'files', convId, cwd?, query, ref?}`; a new chat sends `cwd`. |
+| `FilesReply` | Server → page: `{t:'files', convId, query, files, more?, error?, ref?}`. `files` are relative to the chat's folder, `/`-separated, best first; `more` means more matched (or the folder was too large to list whole); `error` says why nothing could be listed. |
+| `MAX_FILE_RESULTS` | 50: at most this many files in one reply. |
+| `MAX_FILE_QUERY` | 200: a longer query matches nothing. |
+
+Imported by `server/app/app.ts`, `server/app/composer.ts`, `server/app/files.ts`, `server/core/commands.ts` and `web/src/lib/composer/menus.svelte.ts`. Tested through them in `test/composer.test.ts` and `web/test/composer-menus.test.ts`.
 
 ## Related pages
 

@@ -582,7 +582,6 @@ export const T = {
     archivedNote: 'This helper was archived when the team was tidied. You can read its chat; to give it work again, restore it.',
     restore: 'Restore',
     restoreTitle: 'Bring this helper back into the team',
-    slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
   },

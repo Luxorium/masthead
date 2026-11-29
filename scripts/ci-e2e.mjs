@@ -18,6 +18,10 @@ const data = join(tmp, 'data');
 const config = join(tmp, 'config');
 const work = join(tmp, 'work');
 for (const d of [data, config, work]) mkdirSync(d, { recursive: true });
+// Files for the message box's @ search (the chat folder is `work`).
+mkdirSync(join(work, 'docs'), { recursive: true });
+writeFileSync(join(work, 'docs', 'plan-notes.md'), '# Plan\n');
+writeFileSync(join(work, 'README.md'), '# Work\n');
 // Default permission mode, so the fake's approval request shows a card.
 writeFileSync(
   join(config, 'settings.json'),

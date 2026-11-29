@@ -228,7 +228,7 @@ describe('with a question card open', () => {
     reply('commands', { agentId: 'L', commands: [{ name: 'greet', insert: '/greet', description: 'Says hello' }] });
     await tick();
     expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy();
-    expect(screen.getByRole('listbox').closest('.menu')?.classList.contains('tight')).toBe(true);
+    expect(screen.getByRole('listbox').closest('.suggest')?.classList.contains('tight')).toBe(true);
     await key('1');
     await key('2');
     expect(answer).not.toHaveBeenCalled();
