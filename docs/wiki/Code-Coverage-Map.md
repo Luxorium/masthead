@@ -104,6 +104,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/Composer.svelte` | [Web Components](Source-Web-Components.md#composersvelte) |  |
 | `web/src/lib/FirstRun.svelte` | [Web Components](Source-Web-Components.md#firstrunsvelte) |  |
 | `web/src/lib/FolderPicker.svelte` | [Web Components](Source-Web-Components.md#folderpickersvelte) |  |
+| `web/src/lib/LeanNotice.svelte` | [Web Components](Source-Web-Components.md#leannoticesvelte) | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) |
 | `web/src/lib/PermissionCard.svelte` | [Web Components](Source-Web-Components.md#permissioncardsvelte) |  |
 | `web/src/lib/SettingsMenu.svelte` | [Web Components](Source-Web-Components.md#settingsmenusvelte) |  |
 | `web/src/lib/SettingsView.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |  |
@@ -125,6 +126,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/settings/ProfileChip.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#profilechipsvelte) |  |
 | `web/src/lib/settings/ProfilesSection.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#profilessectionsvelte) |  |
 | `web/src/lib/settings/TeamEditor.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#teameditorsvelte) |  |
+| `web/src/lib/settings/lean.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) | [Web Components](Source-Web-Components.md#leannoticesvelte) |
 | `web/src/lib/settings/logic.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingslogicts) |  |
 | `web/src/lib/settings/text.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingstextts) |  |
 | `web/src/lib/settings/types.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingstypests) |  |
@@ -155,6 +157,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -174,6 +177,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/tiers.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/transcript.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/usage-meter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/words.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/vitest.config.ts` | [Web Tests](Source-Web-Tests.md#vitestconfigts-and-setupts) |  |
 
@@ -232,6 +236,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/launcher.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/live.e2e.ts` | [Claude Code: `test/live.e2e.ts](Live-Tests.md#claude-code-testlivee2ets) | [Source-Tests](Source-Tests.md) |
 | `test/machine.test.ts` | [Tests](Source-Tests.md) | [State machine](State-Machine.md) |
+| `test/mixed-team.live.ts` | [Claude Code and Codex: `test/mixed-team.live.ts`](Live-Tests.md#claude-code-and-codex-testmixed-teamlivets) | [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams) |
+| `test/mixed-team.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams) |
 | `test/platform.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/proctree.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/prompts.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |

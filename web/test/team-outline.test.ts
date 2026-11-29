@@ -93,4 +93,16 @@ describe('TeamOutline', () => {
     await fireEvent.click(screen.getByText('1 finished: Charlie'));
     expect(screen.getByRole('treeitem', { name: /^Charlie/ })).toBeTruthy();
   });
+
+  it('names each agent’s program only when the chat’s agents run on more than one', async () => {
+    render(TeamOutline);
+    expect(document.querySelector('.program')).toBeNull();
+    // bravo and its helpers run on Codex; the rest on Claude Code.
+    store.agents = Object.fromEntries(team().map((a) => [a.id, { ...a, backend: ['alpha', 'golf'].includes(a.id) ? 'claude-code' : 'codex' }]));
+    await tick();
+    const program = (name: RegExp) => screen.getByRole('treeitem', { name }).querySelector(':scope > .row .program')?.textContent;
+    expect(program(/^Bravo/)).toBe('Codex');
+    expect(program(/^Alpha/)).toBe('Claude Code');
+    expect(screen.getByRole('treeitem', { name: /^Bravo, Opus 5\.5 on Codex,/ })).toBeTruthy();
+  });
 });

@@ -86,7 +86,7 @@ One tier from untrusted input, laid over a copy of `base`. The caller fixes the 
 
 - `model` must match `MODEL_ID`. If the label was the default one made from the old model, the label follows the new model.
 - `label`: a non-empty string after trimming, cut to 40 characters.
-- `backend`: a string that matches `BACKEND_ID` is taken and clears any `unusable` mark. This checks the form only. Whether the backend exists is decided at run time ([Backend interface](Backend-Interface.md)). A string that does not match is still kept (cut to 80 characters), never swapped for `claude-code`, and the tier gets `unusable: '"<backend>" is not a valid agent program name.'`, so it cannot start.
+- `backend`: each tier keeps its own, so the tiers of one profile may name different programs (a mixed team; the page offers this from 0.3.0). A string that matches `BACKEND_ID` is taken and clears any `unusable` mark. This checks the form only. Whether the backend exists is decided at run time ([Backend interface](Backend-Interface.md)). A string that does not match is still kept (cut to 80 characters), never swapped for `claude-code`, and the tier gets `unusable: '"<backend>" is not a valid agent program name.'`, so it cannot start.
 - `effort`: one of `low`, `medium`, `high`, `xhigh`.
 - `max`: `clampInt` to 0–12 (`MAX_PER_TIER`). This is **never** taken for the first tier.
 - `lean`: a boolean.
@@ -118,7 +118,7 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 3. If `raw` is not an object, return `withCompat(d)`.
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
-6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
+6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `leanNoticeDone` (0.3.0, optional) is taken only when it is `true`, so once the person has answered the connected-services notice no patch can make it show again; a missing field means not answered yet. `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
 7. Return `withCompat(d)`.
 
 ### `SETTINGS_FORMAT`

@@ -20,6 +20,11 @@ export function settingsPatch(before: Settings, next: Settings): SettingsPatch {
   return patch as SettingsPatch;
 }
 
+/** Where a usage notice is kept: one per program and window. */
+export function usageKey(n: RateLimitNotice): string {
+  return `${n.backend ?? ''}|${n.type ?? ''}`;
+}
+
 /** What identifies a usage notice for dismissing the banner: a change in any of these shows it again. */
 export function limitKey(n: RateLimitNotice): string {
   return `${n.type ?? ''}|${n.status}|${n.resetsAt ?? ''}`;

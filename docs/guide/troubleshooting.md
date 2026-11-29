@@ -14,6 +14,7 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 |---|---|
 | **Node.js** | "Install Node.js 22 or newer." |
 | **Claude Code** | Not found: "Install Claude Code (https://code.claude.com/docs/en/setup) and sign in by running `claude` once." Found but its version could not be read: "Check that `<path> --version` works." |
+| **Codex** (and any other agent program one of your teams uses) | One line each, saying its version, whether it is signed in and which teams use it. If no team uses it, it is only a note. A `[WARN]` when only helper levels use it and it is not ready: those helpers cannot start. A `[FAIL]` when it is a team's main assistant's program and not ready: that team cannot start. The `fix:` line is the program's own message, for example "Codex is not signed in. Run `codex login`." |
 | **Config folder**, **Data folder** | "does not exist yet (made on first start)" is fine. Not a folder: "Move … out of the way." Not writable: "Make … writable by your user." |
 | **Secret** | "does not exist yet (made on first start)" is fine. A folder: "Remove …; a new secret is made on the next start." Readable by others (macOS, Linux): "Restart Masthead: a secret others could read is replaced with a new one (sign in again with masthead)." Windows, reachable by others: "Delete … and restart Masthead; a new private secret is made." |
 | **Port 7717** (or the port your service uses) | "in use by another program": "Stop that program, or use another port: masthead --port <n>." "served by this Masthead" is fine. |
@@ -106,6 +107,18 @@ Masthead could not find Claude Code, or Claude Code is not signed in.
 If you installed Claude Code while Masthead was running as a service, run `masthead service install`
 again so the service finds it. `masthead doctor` shows where Masthead looks.
 
+### "… is not ready on this computer, so helpers on this level cannot start"
+
+A team uses Codex (or Claude Code) for some helper levels, and that program is missing or signed
+out. The rest of the team works, and the main assistant does that work itself.
+
+1. Sign in to the program (for Codex: run `codex login` in a terminal), or install it.
+2. In the settings, under **Agents on this computer**, press **Check again**.
+3. Or edit the team and choose another program for that level under **Runs on** (see
+   [Teams and agent programs](teams-and-agent-programs.md#using-both-programs-in-one-team)).
+
+`masthead doctor` shows the same problem as a `[WARN]` line for that program.
+
 ### "Masthead isn't answering" or "Not connected"
 
 The page lost Masthead. Run `masthead status`; if it is not running, run `masthead`. If it does not
@@ -113,7 +126,8 @@ start, run `masthead serve` in a terminal to see why.
 
 ### "You've reached your Claude usage limit."
 
-Your Claude plan's limit was reached. Helpers pause (**Paused until … · usage limit**) and carry on by
+Your Claude plan's limit was reached (with Codex it says **your Codex usage limit**: your Codex
+plan's limit). Helpers pause (**Paused until … · usage limit**) and carry on by
 themselves when it resets. Nothing is lost.
 
 ### Something else
