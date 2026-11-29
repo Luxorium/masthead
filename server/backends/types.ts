@@ -96,6 +96,8 @@ export interface SessionSpec {
   model: string;
   effort: Effort;
   cwd: string;
+  /** Recheck before an asynchronous backend opens or reopens a thread in cwd. */
+  beforeOpen?: () => Promise<void> | undefined;
   /** Masthead's system text for this agent. */
   instructions: string;
   tools: ToolDef[];

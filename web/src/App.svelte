@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Composer from './lib/Composer.svelte';
   import FirstRun from './lib/FirstRun.svelte';
+  import FolderCheckCard from './lib/FolderCheckCard.svelte';
   import LeanNotice from './lib/LeanNotice.svelte';
   import PermissionCard from './lib/PermissionCard.svelte';
   import SettingsView from './lib/SettingsView.svelte';
@@ -222,6 +223,9 @@
           <!-- Every device sees what is waiting; a read-only one is told it cannot answer (PermissionCard). -->
           {#each store.convPending as request (request.id)}
             <PermissionCard {request} />
+          {/each}
+          {#each store.currentFolderChecks as request (request.id)}
+            <FolderCheckCard {request} />
           {/each}
           <CompactCard />
           <!-- Messages between agents held back (meta.messageGuard), with Allow more. -->

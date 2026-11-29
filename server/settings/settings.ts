@@ -19,6 +19,7 @@ import {
 } from '../../shared/protocol.js';
 import { HOME, SETTINGS_FILE } from '../paths.js';
 import { writeFileAtomic } from '../storage/atomic.js';
+import type { FolderChecksState } from '../app/folder-checks.js';
 import { DEFAULT_COMPACT_TOKENS, MAX_COMPACT_TOKENS, MIN_COMPACT_TOKENS } from '../core/tidy.js';
 
 const MODEL_ID = /^[A-Za-z0-9._\-\[\]:]{1,80}$/;
@@ -304,7 +305,22 @@ function readJson(file: string): Record<string, unknown> | null {
  * - A file from a newer Masthead (version above SETTINGS_FORMAT) is never written by this one: the
  *   app runs on defaults in memory and `settingsProblem()` says why.
  */
-export function loadSettings(file: string = SETTINGS_FILE): Settings {
+export type ServerSettings = Settings & { folderChecks?: FolderChecksState };
+
+function storedSettings(raw: Record<string, unknown>): ServerSettings {
+  const settings: ServerSettings = sanitizeSettings(raw);
+  const value = raw.folderChecks;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return settings;
+  const folders: FolderChecksState = Object.create(null);
+  for (const [key, hashes] of Object.entries(value)) {
+    if (!hashes || typeof hashes !== 'object' || Array.isArray(hashes)) continue;
+    const entries = Object.entries(hashes).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && /^[0-9a-f]{64}$/.test(entry[1]));
+    folders[key] = Object.fromEntries(entries);
+  }
+  return { ...settings, folderChecks: folders };
+}
+
+export function loadSettings(file: string = SETTINGS_FILE): ServerSettings {
   readOnly.delete(file);
   // A new install: the one-time notice for people updating (lean second levels from before 0.2.1) never shows.
   if (!existsSync(file)) return { ...defaultSettings(), leanNoticeDone: true };
@@ -332,14 +348,14 @@ export function loadSettings(file: string = SETTINGS_FILE): Settings {
     if (copy && copy.version === SETTINGS_FORMAT) {
       const older: Record<string, unknown> = {};
       for (const k of V1_FIELDS) if (k in raw) older[k] = raw[k];
-      return sanitizeSettings(older, sanitizeSettings(copy));
+      return sanitizeSettings(older, storedSettings(copy));
     }
   }
-  return sanitizeSettings(raw);
+  return storedSettings(raw);
 }
 
 /** Writes the settings and their v2 copy; does nothing for a file from a newer Masthead. */
-export function saveSettings(s: Settings, file: string = SETTINGS_FILE): void {
+export function saveSettings(s: ServerSettings, file: string = SETTINGS_FILE): void {
   if (readOnly.has(file)) return;
   const text = JSON.stringify(s, null, 2) + '\n';
   writeFileAtomic(file, text);

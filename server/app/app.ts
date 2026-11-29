@@ -12,6 +12,7 @@ import {
   type AppState,
   type ClientMsg,
   type Draft,
+  type FolderCheckProgram,
   type ImageAttachment,
   type Item,
   type PermissionRequest,
@@ -23,7 +24,7 @@ import type { Agent } from '../runtime/agent.js';
 import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
 import { ensureAgentScratch, removeAgentScratch, removeScratch, removeShortScratch, scratchRoots, sweepScratch, type AgentScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
-import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
+import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles, type ServerSettings } from '../settings/settings.js';
 import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
@@ -37,6 +38,8 @@ import { ComposerCommands } from './composer.js';
 import { searchFiles } from './files.js';
 import type { CommandsReply, FilesReply } from '../../shared/composer.js';
 import { searchChats, type SearchSource } from './search.js';
+import { canReviewFolder } from '../remote/authorise.js';
+import { FolderChecks, folderProgram, grandfatherFolders } from './folder-checks.js';
 import type { BackendStatusV2, QueuedAgentV2, SlotTierV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
@@ -96,7 +99,24 @@ const SLOTS_MS = 250;
  */
 export class App implements ConversationHost {
   readonly scheduler: Scheduler;
-  private currentSettings: Settings;
+  private currentSettings: ServerSettings;
+  private folderSends = new Map<Client, AbortController>();
+  private folderChecks = new FolderChecks({
+    accepted: () => this.currentSettings.folderChecks ?? {},
+    save: (folderChecks) => {
+      if (settingsProblem(this.settingsFile)) throw new ClientError('refused', 'Masthead cannot save this folder decision while its settings file is read-only.');
+      const next = { ...this.currentSettings, folderChecks };
+      try {
+        saveSettings(next, this.settingsFile);
+      } catch {
+        throw new ClientError('refused', 'Masthead could not save this folder decision. The agents were not started.');
+      }
+      this.currentSettings = next;
+    },
+    mode: () => this.currentSettings.permissionMode,
+    show: (check, owner) => this.sendFolderReview({ t: 'folder_check', check }, owner),
+    close: (check, trusted, owner) => this.sendFolderReview({ t: 'folder_check_resolved', id: check.id, trusted }, owner),
+  });
   private settingsFile: string;
   private claude: ClaudeInfo;
   private store: Store;
@@ -171,6 +191,26 @@ export class App implements ConversationHost {
       if (ask) this.askOpened(conv, ask);
       // Images no transcript refers to any more (a conversation saved by an older run, a failed send).
       this.safely('images', () => void this.store.collectBlobs(conv.meta.id));
+    }
+    if (this.currentSettings.folderChecks === undefined && !settingsProblem(this.settingsFile)) {
+      const targets = [...this.conversations.values()].flatMap((conv) => {
+        const programs = new Set([
+          ...conv.infos().map((agent) => agent.backend),
+          ...conv.meta.team?.map((tier) => tier.backend) ?? [],
+        ]);
+        return [...programs].filter((id): id is FolderCheckProgram => !!id && !!folderProgram(id)).map((program) => ({ cwd: conv.cwd, program }));
+      });
+      const folderChecks = grandfatherFolders(targets);
+      // Persist the upgrade baseline before a restored chat's queued resume can start.
+      if (saved.length) {
+        this.safely('settings', () => {
+          const next = { ...this.currentSettings, folderChecks };
+          saveSettings(next, this.settingsFile);
+          this.currentSettings = next;
+        });
+      } else {
+        this.currentSettings = { ...this.currentSettings, folderChecks };
+      }
     }
     // Old scratch folders go shortly after start, off the start-up path; a failure is only logged.
     if (this.scratch) {
@@ -262,7 +302,22 @@ export class App implements ConversationHost {
   }
 
   settings(): Settings {
-    return this.currentSettings;
+    const { folderChecks: _, ...publicSettings } = this.currentSettings;
+    return publicSettings;
+  }
+
+  beforeLaunch(conv: Conversation, backend: string, signal: AbortSignal): { cwd: string; answer?: Promise<boolean> } {
+    const program = folderProgram(backend);
+    return program ? this.folderChecks.check(conv.cwd, program, { convId: conv.meta.id, signal }) : { cwd: conv.cwd };
+  }
+
+  private sendFolderReview(msg: ServerMsg, owner?: Client): void {
+    if (owner) owner.send(msg);
+    else for (const client of this.hub.clients()) if (this.canReviewFolder(client)) client.send(msg);
+  }
+
+  private canReviewFolder(client: Client): boolean {
+    return canReviewFolder(client.role) && this.hub.supports(client, 'folder-check');
   }
 
   claudePath(): string | null {
@@ -468,6 +523,7 @@ export class App implements ConversationHost {
 
   shutdown(): void {
     this.shuttingDown = true;
+    for (const wait of this.folderSends.values()) wait.abort();
     this.awake?.stop();
     this.scheduler.onChange(null);
     if (this.slotsTimer) clearTimeout(this.slotsTimer);
@@ -529,7 +585,7 @@ export class App implements ConversationHost {
     const backends = client && this.hub.isV2(client) ? { backends: this.registry.status() satisfies BackendStatusV2[] } : {};
     // Files this Masthead will not write over (written by a newer version, or unreadable), said plainly.
     const problems = client && this.hub.isV2(client) ? this.problems() : [];
-    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.currentSettings, conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()], ...(this.scopes ? { agentGroups: true } : {}) };
+    return { ...remote, ...backends, ...(problems.length ? { problems } : {}), ...(client?.blobToken ? { blobToken: client.blobToken } : {}), version: VERSION, settings: this.settings(), ...(client && this.canReviewFolder(client) ? { folderChecks: this.folderChecks.visible(client) } : {}), conversations: this.metas(), claude: this.claude, home: HOME, pending: [...this.pending.values()].map((p) => p.request), usage: [...this.usage.values()], ...(this.scopes ? { agentGroups: true } : {}) };
   }
 
   /** Every tab, in the protocol version it speaks; see clients.ts. */
@@ -595,7 +651,9 @@ export class App implements ConversationHost {
   disconnect(client: Client): void {
     this.searchPending.delete(client);
     this.searchVersions.set(client, (this.searchVersions.get(client) ?? 0) + 1);
+    const wait = this.folderSends.get(client);
     this.hub.remove(client);
+    wait?.abort();
   }
 
   /** Handles one message from a browser tab. Anything malformed is answered with an error, never thrown. */
@@ -848,6 +906,30 @@ export class App implements ConversationHost {
     return conv;
   }
 
+  private deferSend(client: Client, msg: Extract<ClientMsg, { t: 'send' }>, cwd: string, backend: string): boolean {
+    const program = folderProgram(backend);
+    if (!program) return false;
+    if (this.folderSends.has(client)) throw new ClientError('refused', 'Answer the open folder check before sending another message.');
+    const wait = new AbortController();
+    const check = this.folderChecks.check(cwd, program, {
+      convId: msg.convId ?? undefined,
+      owner: msg.convId ? undefined : client,
+      signal: wait.signal,
+      canReview: this.canReviewFolder(client),
+      client,
+      ref: typeof msg.ref === 'string' ? msg.ref.slice(0, 80) : undefined,
+    });
+    if (!check.answer) return false;
+    this.folderSends.set(client, wait);
+    void check.answer.then((trust) => {
+      this.folderSends.delete(client);
+      if (wait.signal.aborted) return;
+      if (trust) this.handle(client, msg);
+      else this.hub.error(client, new ClientError('refused', 'The agents were not started.'), typeof msg.ref === 'string' ? msg.ref.slice(0, 80) : undefined);
+    });
+    return true;
+  }
+
   private dispatch(client: Client, msg: ClientMsg): void | Promise<void> {
     if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') throw new Error('Malformed message.');
     switch (msg.t) {
@@ -906,6 +988,7 @@ export class App implements ConversationHost {
           const leadBackend = (profiles.find((p) => p.id === profile) ?? profiles[0])?.tiers[0]?.backend ?? 'claude-code';
           const backend = this.registry.get(leadBackend);
           if (!backend) throw new Error(leadBackend === 'claude-code' ? (this.claude.error ?? 'Claude Code was not found.') : this.registry.unavailableReason(leadBackend));
+          if (this.deferSend(client, { ...msg, cwd, profile }, cwd, leadBackend)) return;
           const pending = this.checkCommand(backend, cwd, text);
           if (pending) return pending.then(resumeSend);
           conv = Conversation.create(this, cwd, profile);
@@ -923,6 +1006,7 @@ export class App implements ConversationHost {
           conv = this.conv(msg.convId);
           // `/compact` on its own to the lead is Masthead's own (below); anything else that names a command is checked first.
           const target = (typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : undefined) ?? conv.lead;
+          if (!target.hasProcess && this.deferSend(client, msg, conv.cwd, conv.backendId(target))) return;
           const pictures = images.length > 0 || (Array.isArray(sentRefs) && sentRefs.length > 0);
           if (!(target === conv.lead && !pictures && compact)) {
             const pending = this.checkCommand(conv.backend(target), conv.meta.cwd, text);
@@ -961,6 +1045,12 @@ export class App implements ConversationHost {
         return;
       case 'stop_all':
         this.conv(msg.convId).stopAll();
+        this.folderChecks.cancelConversation(msg.convId);
+        return;
+      case 'folder_check_answer':
+        if (!this.canReviewFolder(client)) throw new ClientError('refused', 'This device may not answer folder checks.');
+        if (typeof msg.id !== 'string' || (msg.decision !== 'trust' && msg.decision !== 'cancel')) throw new ClientError('invalid', 'That is not a folder check answer.');
+        this.folderChecks.answer(msg.id, msg.decision === 'trust', client);
         return;
       case 'permission':
         this.answerPermission(msg, client);
@@ -988,6 +1078,7 @@ export class App implements ConversationHost {
         const conv = this.conv(msg.convId);
         conv.stopAll();
         conv.shutdown();
+        this.folderChecks.cancelConversation(conv.meta.id);
         for (const p of [...this.pending.values()]) if (p.ask && p.request.convId === conv.meta.id) this.askClosed(conv, p.request.id);
         const timer = this.dirty.get(conv.meta.id);
         if (timer) clearTimeout(timer);
@@ -1013,15 +1104,15 @@ export class App implements ConversationHost {
 
   private updateSettings(next: Settings): void {
     const modeChanged = next.permissionMode !== this.currentSettings.permissionMode;
-    this.currentSettings = next;
-    this.safely('settings', () => saveSettings(next, this.settingsFile));
+    this.currentSettings = { ...next, folderChecks: this.currentSettings.folderChecks };
+    this.safely('settings', () => saveSettings(this.currentSettings, this.settingsFile));
     this.keepAwake();
     this.scopes?.settingsChanged();
     this.scheduler.limitsChanged();
     // Running agents take up what can change without restarting them.
     for (const conv of this.conversations.values()) conv.settingsChanged();
     if (modeChanged) this.autoAllowPending(next.permissionMode);
-    this.broadcast({ t: 'settings', settings: next });
+    this.broadcast({ t: 'settings', settings: this.settings() });
   }
 
   /** Open approvals the new mode would not have asked for are allowed (bypass: all but questions; acceptEdits: file edits). */

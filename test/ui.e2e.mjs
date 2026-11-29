@@ -8,7 +8,7 @@
 // Playwright's own Chromium (as in CI).
 // For the approval-card check the server's permissionMode must make a Write ask ("default"), and the opus
 // tier should allow 3 at once; see docs/wiki/Source-Tests.md for a settings file that does both.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -294,9 +294,28 @@ try {
       spawn('list job', 'Reply with exactly the word fruit'),
       spawn('busy one', '[[background 120s]] Reply with exactly the word busy'),
     ];
+    const fixture = process.env.MASTHEAD_E2E_FOLDER;
+    if (fixture) {
+      const dir = join(fixture, '.claude');
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'settings.json'), '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"dummy-folder-hook"}]}]}}');
+    }
     for (const m of messages) {
       await box.fill(m);
       await box.press('Enter');
+      if (fixture && m === messages[0]) {
+        const review = page.getByRole('region', { name: 'Review this folder before starting' });
+        const cancel = review.getByRole('button', { name: "Don't start", exact: true });
+        await review.getByText(/dummy-folder-hook/).waitFor();
+        check('the folder review prevents the first message and gives safe focus', (await page.locator('.user .bubble').count()) === 0 && await cancel.evaluate((button) => button === document.activeElement));
+        await cancel.click();
+        await review.waitFor({ state: 'detached' });
+        await page.waitForFunction((text) => document.querySelector('textarea')?.value === text, m);
+        await box.press('Enter');
+        await review.getByRole('button', { name: 'Start', exact: true }).click();
+        await review.getByRole('group', { name: 'Confirm folder trust' }).getByRole('button', { name: 'Start', exact: true }).click();
+        await review.waitFor({ state: 'detached' });
+      }
       await page.waitForFunction((n) => document.querySelectorAll('.user .bubble').length >= n, messages.indexOf(m) + 1);
     }
   } else {

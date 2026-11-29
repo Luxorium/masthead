@@ -69,6 +69,15 @@ sequenceDiagram
 
 **`epoch`** is six random bytes in hex, made when the server starts (`Hub.epoch`). A page sends it back with `subscribe`, so a `seq` from an earlier server start is never replayed.
 
+## Folder startup review
+
+In protocol 2, pages that advertise `folder-check` can receive `folder_check {check, ref?}`,
+`folder_check_resolved {id, trusted}` and the optional `state.folderChecks` list. The request lists
+item kinds, paths, details and new or changed labels. The local page and full devices can send
+`folder_check_answer {id, decision: 'trust' | 'cancel'}`. An older page trying to start work that
+requires review gets a normal error, with the send reference for draft recovery. The saved acceptance
+hashes are server settings and stay out of page messages.
+
 ## Subscriptions, `seq` and resync
 
 Per conversation, the `Hub` keeps a ring of recent version 2 events (`record()`): each gets the next `seq` for that conversation. The ring holds at most 500 events (`RING_SIZE`) and stops growing past 8 MiB (`RING_BYTES`); older events drop off the front.
