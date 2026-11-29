@@ -144,7 +144,8 @@ test('characterisation: protocol v1 state, conversation and items messages keep 
   assert.deepEqual(opened.map((m) => m.t), ['conversation']);
   const conv = opened[0] as Extract<ServerMsg, { t: 'conversation' }>;
   assert.deepEqual(Object.keys(conv).sort(), ['agents', 'conv', 'pending', 't']);
-  assert.deepEqual(Object.keys(conv.agents[0]!).sort(), ['convId', 'createdAt', 'effort', 'id', 'model', 'name', 'parentId', 'status', 'task', 'tier', 'title', 'usage']);
+  // `backend` was added in 0.3.0, optional; a version 1 page ignores it.
+  assert.deepEqual(Object.keys(conv.agents[0]!).sort(), ['backend', 'convId', 'createdAt', 'effort', 'id', 'model', 'name', 'parentId', 'status', 'task', 'tier', 'title', 'usage']);
   const items = send({ t: 'items', convId: 'conv-a', agentId: 'lead-a' });
   assert.deepEqual(items.map((m) => m.t), ['items']);
   assert.deepEqual(Object.keys(items[0]!).sort(), ['agentId', 'convId', 'draft', 'items', 't']);
