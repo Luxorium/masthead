@@ -873,6 +873,72 @@ try {
       await teamItem('E2E again').getByRole('button', { name: 'Remove team' }).click();
       await teamItem('E2E again').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
       check('a new copy is not counted as used by the removed team’s chat', (await teamItem('E2E again').count()) === 0 && (await page.locator('.toast', { hasText: /chats? uses? it/ }).count()) === 0);
+
+      // Mixed team (0.3.0): the main assistant on the fake program, its helpers on the second fake program
+      // (ci-e2e.mjs switches it on with MASTHEAD_FAKE_SECOND=1). Skipped when the server has no second program.
+      if ((await teamItem('E2E pair').count()) && (await page.evaluate(() => true))) {
+        await teamItem('E2E pair').getByRole('button', { name: 'Make a copy' }).click();
+        editor = teams.locator('form.editor');
+        await editor.getByLabel('Team name').fill('E2E mixed');
+        const perLevel = editor.getByLabel('Choose a program for each level');
+        if (await perLevel.count()) {
+          check('one program per team stays the simple case: a single "Runs on" picker', (await editor.getByLabel('Runs on').count()) === 1);
+          await perLevel.check();
+          check('"Choose a program for each level" gives every level its own picker', (await editor.getByLabel('Runs on').count()) === 2);
+          await editor.getByLabel('Runs on').nth(1).selectOption({ label: 'Second fake program' });
+          await editor.screenshot({ path: `${shots}/9-mixed-editor-${scheme}.png` });
+          await editor.getByRole('button', { name: 'Save team' }).click();
+          await teamItem('E2E mixed').waitFor();
+          check('the team list names each level\'s program in a mixed team', (await teamItem('E2E mixed').getByText(/Level 2 helper: .*\(Second fake program\)/).count()) === 1);
+          await menu.getByRole('button', { name: 'Close settings' }).click();
+          await menu.waitFor({ state: 'detached' });
+          await page.goto(base);
+          await page.waitForSelector('text=What are we working on?');
+          const chip = page.locator('.chip-wrap .chip');
+          await chip.click();
+          await page.getByRole('menuitemradio', { name: /E2E mixed/ }).click();
+          const task = JSON.stringify({ title: 'mixed helper', task: 'Reply with exactly the word fruit' }).replace(/\[/g, '\\u005b');
+          await page.locator('textarea').fill(`Call the tool spawn_agent with input ${task}`);
+          await page.locator('textarea').press('Enter');
+          await page.waitForFunction(() => location.hash.startsWith('#/c/'), null, { timeout: 15_000 });
+          await page.locator('.team-btn').waitFor({ timeout: 30_000 }).catch(() => {});
+          if (!(await page.locator('aside.right').count())) await page.locator('.team-btn').click().catch(() => {});
+          const helperRow = page.locator('aside.right div.row', { hasText: 'mixed helper' });
+          await helperRow.waitFor({ timeout: 20_000 }).catch(() => {});
+          check('in a mixed chat the team panel names the program each agent runs on', (await helperRow.locator('.program', { hasText: 'Second fake program' }).count()) === 1);
+          await page.locator('section.levels').waitFor({ timeout: 10_000 }).catch(() => {});
+          check('the levels say which program each runs on', (await page.locator('section.levels', { hasText: 'Runs on Second fake program' }).count()) === 1);
+          await page.screenshot({ path: `${shots}/9-mixed-team-${scheme}.png` });
+          // The one-time notice about helpers that leave out connected services: on for the second level
+          // of a saved team, it shows outside the settings; "Keep as it is" changes nothing and it stays gone.
+          await gear.click();
+          await menu.waitFor();
+          await teams.getByRole('button', { name: 'Edit E2E mixed', exact: true }).click();
+          editor = teams.locator('form.editor');
+          await editor.getByLabel('Leave out connected services').nth(1).check();
+          await editor.getByRole('button', { name: 'Save team' }).click();
+          await menu.getByRole('button', { name: 'Close settings' }).click();
+          const notice = page.getByRole('region', { name: 'Connected services for helpers' });
+          await notice.waitFor({ timeout: 5000 }).catch(() => {});
+          check('a team whose helpers leave out connected services gets the one-time notice', (await notice.count()) === 1 && /E2E mixed/.test((await notice.textContent()) ?? ''));
+          await notice.getByRole('button', { name: 'Keep as it is' }).click();
+          await page.reload();
+          await page.waitForSelector('textarea');
+          check('"Keep as it is" is remembered', (await page.getByRole('region', { name: 'Connected services for helpers' }).count()) === 0);
+          await gear.click();
+          await menu.waitFor();
+          await teams.getByRole('button', { name: 'Edit E2E mixed', exact: true }).click();
+          editor = teams.locator('form.editor');
+          check('"Keep as it is" left the switch as it was', await editor.getByLabel('Leave out connected services').nth(1).isChecked());
+          await editor.getByRole('button', { name: 'Cancel' }).click();
+          answers.push(true, true);
+          await teamItem('E2E mixed').getByRole('button', { name: 'Remove team' }).click();
+          await teamItem('E2E mixed').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        } else {
+          log('no second agent program on this server: mixed team checks skipped');
+          await editor.getByRole('button', { name: 'Cancel' }).click();
+        }
+      }
     } else {
       await gear.click();
       await menu.waitFor();
