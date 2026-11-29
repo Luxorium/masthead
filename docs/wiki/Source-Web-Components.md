@@ -1,6 +1,6 @@
 # Web components
 
-The Svelte components in `web/src/lib/`, `web/src/lib/transcript/`, `web/src/lib/team/` and `web/src/lib/find/`, as of Masthead 0.2.0 (the `find/` folder came later: [Finding, copying and shortcuts](#finding-copying-and-shortcuts-find)). Each reads from the shared `store` ([Web store](Source-Web-Store.md)) and sends its actions through it; none opens a socket itself. Image components are on [Images](Source-Web-Images.md), and the settings view with its team and remote-access parts on [Settings and remote access](Source-Web-Settings-and-Remote.md). The layout that places them is on [Web front end](Source-Web-Front-End.md#layout-appsvelte).
+The Svelte components in `web/src/lib/`, `web/src/lib/transcript/`, `web/src/lib/team/`, `web/src/lib/composer/` and `web/src/lib/find/`, as of Masthead 0.2.0 (the `composer/` and `find/` folders came later: [Finding, copying and shortcuts](#finding-copying-and-shortcuts-find)). Each reads from the shared `store` ([Web store](Source-Web-Store.md)) and sends its actions through it; none opens a socket itself. Image components are on [Images](Source-Web-Images.md), and the settings view with its team and remote-access parts on [Settings and remote access](Source-Web-Settings-and-Remote.md). The layout that places them is on [Web front end](Source-Web-Front-End.md#layout-appsvelte).
 
 All visible words come from `T` in `text.ts` ([Text and words](Source-Web-Text.md)), with a few exceptions named below. Agent names are always shown through `displayName()` from `shared/protocol.ts`: "bravo" is shown as "Bravo", "alpha-ii" as "Alpha II". Model names go through `modelLabel()`.
 
@@ -20,7 +20,7 @@ App
 │  │               InboundItem, NoticeItem, DraftView, StatusLine ─ AgentSpan, Expander;
 │  │               Thumbs ─ ImageViewer
 │  └─ dock: DeviceRequestCard, PermissionCard, CompactCard, CompactProgress,
-│           Composer ─ AnswerMarker, FolderPicker, ProfileChip (or the
+│           Composer ─ AnswerMarker, SuggestMenu, FolderPicker, ProfileChip (or the
 │           "Archived" note; on a device that may not act, the role note instead)
 └─ TeamPanel ─ CompactProgress, TeamOutline ─ Expander, AgentSpan, StopControl;
                CompactHistory ─ Expander; TierControls
@@ -78,8 +78,38 @@ The message box, in the dock. App remounts it (inside `{#key store.composerKey}`
 - **Pictures.** + opens a file picker; paste and drop work too. Checks, shrinking and upload: [Images](Source-Web-Images.md#attaching-pictures-composersvelte).
 - **Under the box, new chat:** the folder chip ("Folder ~/projects/x"), which opens `FolderPicker`; the team chip `ProfileChip`, when more than one team can start now or when the only one that can is not the default (then the chip names it and the chat starts with it); and on the very first chat, "Agents can read and change files in this folder."
 - **Under the box, existing chat:** the folder as a static chip (full path in its tooltip), and Stop all.
-- **The `/compact` hint.** In an existing chat, while the text is a prefix of `/compact` with no space, a small `role="listbox"` offers "/compact: Tidy the team now". Tab, a click, or Enter before the word is complete fills in `/compact `; Enter on the full word sends it as typed, and the server treats it as a request to tidy the team ([Compact team](Compact-Team.md)). Not shown in a new chat or while messaging a helper directly.
+- **The menus** (0.3.0; before, a hint that offered only `/compact`). `/` at the very start of the box opens **Commands**: Masthead's own `/compact` ("Tidy the team now: archive finished helpers and free up memory", only to the lead of a chat that has started), then the commands of the program of the agent the box writes to (a helper written to directly gets its own program's list, without `/compact`). `@` at the start of a word opens **Files in this chat’s folder**. State in a `ComposerMenus` ([below](#composermenussveltets)), drawn by [SuggestMenu](#suggestmenusvelte) between any card in the dock and the box, in the page flow, so a question card above pushes up and nothing overlaps; with a card open (`store.convPending` not empty) the menu is `tight`. The text box carries `aria-autocomplete="list"`, `aria-controls` (the listbox while it has rows) and `aria-activedescendant` (the highlighted row), so the keys stay in the box. Keys while a menu is open (not during IME composition): ↑/↓ move; Esc closes it and leaves the text, and does not reach the question card; Tab chooses the highlighted row. Enter chooses a file, or a command after a bare `/` or arrow-key navigation. Enter sends a fully typed command or a slash-leading word without navigation. Choosing replaces the `/word` or `@word` with the row's `insert` and one space (`applyChoice()`) and puts the caret after it. Typing, clicks, key-ups and focus update the menu (`caretMoved()`); leaving the box closes it. A polite `.sr-only` line says "N suggestions" (`T.menus.found`). Devices that may not send have no box, so no menu. What is sent is the text as typed; the server checks commands ([Team rules](Team-Rules.md#commands-typed-in-the-message-box)), and a refused one comes back into the box with its reason.
 - **Advanced only:** the model that will answer, its thinking time, and the short "when to ask" mode (`askWords(mode, askPrograms(profiles, backends), true)`: `inherit` reads "Claude Code settings", "Codex settings" or "Each program’s settings" after the programs the teams use). For a chat without a lead yet it reads the first level of the chat's profile, else the team picked on the new-chat screen, else the default.
+
+## SuggestMenu.svelte
+
+`web/src/lib/composer/SuggestMenu.svelte` (0.3.0): the list under the message box's text for both menus. Props `id`, `label` (the listbox's name: `T.menus.commands` or `T.menus.files`), `items` (`MenuItem[]`), `active`, `status` (one line under the rows), `tight`, `onpick(i)`, `onhover(i)`.
+
+- A `role="listbox"` whose rows are `role="option"` buttons with ids `<id>-<i>`, `aria-selected` on the highlighted one, `tabindex="-1"`; the text box names the highlighted row, so focus never leaves it. `mousedown` is prevented so a click does not blur the box; a click or tap chooses (`onpick`), moving the mouse highlights (`onhover`).
+- Each row: the label in bold (a command as it is inserted, `/greet` or `$greet`; a file's name), the hint in a monospace face, then the detail (the description; a file's folder), cut with an ellipsis.
+- The highlighted row is scrolled into view as the arrows move it.
+- The status line shows **Looking…**, **Looking for more commands…**, **No matching files** or **More files match: keep typing to narrow it down** ([Text](Source-Web-Text.md#textts)).
+- Sizes: the list is at most 264 px or 32% of the screen height, whichever is smaller; `tight` (a card is open above the box) makes it 176 px or 20%. On touch screens (`pointer: coarse`), and in the phone layout (`.shell.phone`, under 600 px) whatever the pointer, rows are at least 44 px. Colours come from the theme variables (`--raised`, `--border-strong`, `--accent-soft`, `--muted`, `--faint`), so light and dark both work.
+
+## composer/menus.svelte.ts
+
+`ComposerMenus` (0.3.0): the state behind the two menus, one per message box. The box is remounted for each chat and agent, so nothing outlives its target. `new ComposerMenus(target)` where `target()` gives a `MenuTarget`: `convId`, `agentId?` (a helper written to directly), `cwd?` and `profile?` (a new chat), and `own` (Masthead's own commands: `/compact` for the lead of a chat that has started, else none). It listens for `commands` and `files` replies (`store.listen()`); `destroy()` stops listening.
+
+- **State:** `trigger` (from `triggerAt()`), `active` (the highlighted row), `program` (the program's commands; null until they arrive), `files` (the latest file answer).
+- **`items`:** for `/`, `own` then `program`, filtered by `filterCommands()`, each labelled with its `insert`; for `@`, one row per file with `insert: '@path'`, the name as label and its folder as detail.
+- **`open`:** there is a trigger, Esc has not dismissed it, and there are rows, or it is the file menu, or the commands are still on their way. So with no commands at all (a helper whose program runs none) the `/` menu stays closed.
+- **`status`:** "Looking for more commands…" until the program's list arrives; for files, "Looking…" until an answer for the current folder and query arrives, "No matching files", an error from the server, or the "More files match" line when `more`. The composer announces status and result counts.
+- **`update(text, caret)`:** after each change; resets the highlight when the menu or its query changes. Esc (`dismiss()`) closes the menu for that word only; it opens again for another word.
+- **Asking:** `commands` once per target (`[convId, agentId, cwd, profile]`), again if no answer came within 6 s (a dropped connection); a new chat sends `cwd` and `profile`, an existing one only `convId` and `agentId`. `files` 90 ms after typing pauses, using the current folder and query. A new chat sends `cwd`. Each request carries a fresh `ref`. A pending request is canceled locally when its folder or query changes, and only a response for the current search is used. Nothing is sent while disconnected.
+
+## composer/suggest.ts
+
+Plain functions for the menus, no DOM or store (0.3.0):
+
+- **`triggerAt(text, caret)`:** `command` when the text before the caret is `/` and a word with no `/` or space, at the very start of the box (so `/home/me/x` is not one); `file` when `@` starts a word (at the start or after a space). Gives the query, where the `/` or `@` is, and where the word ends (the caret may be inside it). Else null.
+- **`filterCommands(items, query)`:** names starting with the query (or with a `:`-separated part of the name starting with it) first, then names containing it, then names with its letters in order; the original order within each; case-insensitive.
+- **`applyChoice(text, trigger, insert)`:** the word replaced by `insert` and one space (none added when a space already follows); the caret goes after the space.
+- **`splitPath(path)`:** a file's name and its folder (empty at the top), for a row.
 
 ## FolderPicker.svelte
 
@@ -128,7 +158,7 @@ How a file change reads (0.3.0). `web/src/lib/diff.ts` is pure (no DOM); `web/sr
 
 ## visible.ts
 
-`web/src/lib/visible.ts` (0.3.0): characters that change how text reads without showing, drawn as visible marks such as ⟨U+202E⟩. A right-to-left override can make `/w/run‮txt.sh` look like `/w/runhs.txt`; every text an agent program supplies for a person to approve goes through here. Marked: direction controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), zero-width and invisible ones (U+00AD, U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180E, U+200B–U+200D, U+2060–U+2064, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB, the tag characters U+E0000–U+E007F) and every other control character except tab and newline. A joiner inside an emoji is marked too. `showHidden(s)` gives the text with marks, `hasHidden(s)` says whether there are any, `hiddenParts(s)` cuts it into plain runs and marks (for drawing marks apart), `markOf(ch)` gives one mark. Non-strings give an empty answer, never a throw. Used by [`DiffView`](#diffts-and-diffviewsvelte), `ToolItem` and the permission card.
+`web/src/lib/visible.ts` (0.3.0): characters that change how text reads without showing, drawn as visible marks such as ⟨U+202E⟩. A right-to-left override can make `/w/run‮txt.sh` look like `/w/runhs.txt`; every text an agent program supplies for a person to approve goes through here. Marked: direction controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), zero-width and invisible ones (U+00AD, U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180E, U+200B–U+200D, U+2060–U+2064, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB, the tag characters U+E0000–U+E007F) and every other control character except tab and newline. A joiner inside an emoji is marked too. `showHidden(s)` gives the text with marks, `hasHidden(s)` says whether there are any, `hiddenParts(s)` cuts it into plain runs and marks (for drawing marks apart), `markOf(ch)` gives one mark. Non-strings give an empty answer, never a throw. Used by [`DiffView`](#diffts-and-diffviewsvelte), `ToolItem`, the permission card, and the message box's `@` menu for file names from disk (the name and folder of each row; the inserted `@path` stays exact).
 
 ## TeamPanel.svelte
 

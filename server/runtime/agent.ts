@@ -27,6 +27,8 @@ export type { Content } from '../backends/types.js';
 /** What an agent needs from the conversation that owns it. */
 export interface AgentHost {
   readonly cwd: string;
+  /** Whether `text` starts with a command this agent's program runs; nothing is put in front of such a message. */
+  isCommand?(agent: Agent, text: string): boolean;
   readonly scheduler: Scheduler;
   settings(): Settings;
   claudePath(): string | null;
@@ -348,15 +350,25 @@ export class Agent {
   }
 
   private userMessage(content: Content): Msg {
+    // The program recognizes a command only as the message's first word.
+    const first = typeof content === 'string' ? content : content.find((p) => p.type === 'text')?.text ?? '';
+    const command = this.host.isCommand?.(this, first);
     // After a compaction, once: who it is and what it owes (the summary may have dropped it).
+<<<<<<< HEAD
     const command = typeof content === 'string' && /^\/[\w-]+(?:\s|$)/.test(content.trimStart());
+=======
+>>>>>>> fb4fcc9
     if (this.compactNote && !command) {
       const note = this.compactNote;
       this.compactNote = null;
       content = typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: `${note}\n\n` }, ...content];
     }
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
+<<<<<<< HEAD
     if (!command && this.toldEffort !== null && this.toldEffort !== this.info.effort) {
+=======
+    if (this.toldEffort !== null && this.toldEffort !== this.info.effort && !command) {
+>>>>>>> fb4fcc9
       this.toldEffort = this.info.effort;
       const head = effortHeader(this.info.effort);
       content = typeof content === 'string' ? head + content : [{ type: 'text', text: head }, ...content];

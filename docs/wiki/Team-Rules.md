@@ -108,6 +108,70 @@ Only a sub-agent can wait: the lead's `send_message` has no `wait` input. `messa
 
 The person can type to any agent directly (`userSend()` with an `agentId`); the message goes in as a plain user message, not in an envelope, and passes a usage-limit pause.
 
+## Commands typed in the message box
+
+0.3.0, `server/core/commands.ts`. The person can type an agent program's own command or skill in the message box. Because every start, message and effort change goes through Masthead's team, a message that names one is checked on the server before it is sent (`App.checkCommand()` in `send`, for the program of the agent it goes to; [Source-App](Source-App.md#checkcommandbackend-cwd-text)). A refused message is not sent: the tab gets a `refused` error with one line, "/name isn’t available in Masthead. " and the reason, and the page puts the text back in the box. The `/` menu offers only what passes ([the menu](#the-menu-menucommands)).
+
+**How a program runs commands** (`prefixOf()`): Claude Code (and the fake) runs `/name` when it is the first word of the message; Codex runs a skill named as `$name` anywhere in the text (Codex 0.172, seen live; `/name` is only text to it). Any other program runs none. The name must be followed by a space or the end, so a path such as `/home/me/x` is not a command.
+
+**Which row a typed name runs** (`resolveCommand()`, as sdk.d.ts describes `SlashCommand.builtin`): a built-in row of that name, then any row of that name, then a row that has it as an alias. So the person's own command that shares a built-in's alias (their own `/new`, an alias of `/clear`) runs and passes, and one named exactly like a built-in (their own `/clear`) is hidden by the built-in: refused and left out of the menu.
+
+**What passes:**
+
+- The person's own skills and commands (user, project and plugin), with any arguments. On Codex, skills of scope `user`, `admin` and `repo`.
+- On Claude Code, the built-ins in `ALLOW`: `/init`, `/code-review` (alias `/review`), `/context`, `/usage` (aliases `/cost`, `/stats`). Each was tried live with Haiku through the Agent SDK (Claude Code 2.1.332): `/init` and `/review` run as normal turns whose tool use goes through the usual approvals; `/context` and `/usage` only report, at no cost. `/code-review` or `/review` with the word `ultra` (a paid cloud review) or `max` (Masthead has no max) is refused: "/code-review ultra and max aren’t available in Masthead. Leave the level out, or use low, medium, high or xhigh."
+- A name the program does not know and `REFUSE` does not name: the program answers for itself.
+
+**What is refused** (`REFUSE`, and the reason shown):
+
+| Group | Claude Code names | Reason shown |
+|---|---|---|
+| Model, effort and speed | `model`, `effort`, `fast`, `advisor` | Masthead sets each agent’s model, effort and speed. Change them in Settings. |
+| Permissions and settings | `permissions`, `allowed-tools`, `auto-mode-setup`, `fewer-permission-prompts`, `sandbox`, `add-dir`, `update-config`, `config`, `settings`, `hooks`, `plan` | Masthead decides what agents may do. Change it in Settings. |
+| Sign-in, plans and billing | `login`, `logout`, `usage-credits`, `extra-usage`, `upgrade`, `privacy-settings`, `design`, `design-consent`, `design-revoke`, `design-sync`, `ultrareview`, `passes`, `feedback`, `bug`, `install-slack-app` | Sign-in, plans and billing stay in the agent program itself. |
+| The session itself | `clear`, `reset`, `new`, `resume`, `continue`, `branch`, `fork`, `rewind`, `checkpoint`, `rename`, `name`, `color`, `autocompact`, `export`, `exit`, `quit`, `goal`, `focus`, `output-style`, `debug`, `reload-plugins`, `reload-skills`, `btw`, `recap` | Masthead looks after each agent’s session itself. |
+| `/compact` to a helper, with a picture, or as a new chat's first message | `compact` (on any program that lists it) | To tidy the team, send /compact on its own to the main assistant. (On its own to the lead, `/compact` is Masthead's own team tidy-up and is not checked; see [Compact team](Compact-Team.md).) |
+| Starting agents | `agents`, `list-agents`, `peers`, `batch`, `deep-research`, `workflow-authoring`, `__remote-workflow`, `workflow-launch-exec`, `tasks`, `bashes`, `send-to-project`, `teleport`, `remote-control`, `rc`, `remote-env` | Only Masthead starts agents, through its team. |
+| Scheduling | `loop`, `proactive`, `schedule`, `routines` | Masthead does not let agents schedule work for later. |
+| The program's own screens | `theme`, `vim`, `statusline`, `keybindings`, `help`, `status`, `memory`, `skills`, `release-notes`, `stickers`, `mobile`, `skill-doctor`, `insights` | It needs the agent program’s own screen. |
+| Changes to this computer's setup | `doctor`, `checkup`, `ide`, `heapdump`, `import`, `terminal-setup`, `mcp`, `plugin`, `plugins`, `install-github-app`, `plugin-authoring`, `run-skill-generator` | It changes this computer’s setup. Run it in the agent program itself. (`/doctor` was seen running shell checks unasked, `/ide` installing an editor extension.) |
+| Not yet vetted | `dataviz`, `verify`, `simplify`, `claude-api`, `run`, `security-review`, `team-onboarding`, `claude-approvals` | Masthead passes on your own commands and skills, and only a few of the program’s own. |
+
+Codex's own (`system`) skills at the time are refused when named with `$`: `create-statusline` (screen), `skill-installer` and `skill-creator` (this computer's setup), `imagegen` and `openai-docs` (not vetted), `review-agent` (starting agents).
+
+**Built-ins not in either list.** The program's list marks its own commands (`builtin`), so any other built-in, such as one a later Claude Code adds, is refused until it is vetted, with the "not yet vetted" reason. The names above still refuse when the list is not known yet.
+
+**When the list is due for discovery.** If the message may name a command, `ComposerCommands.prepare()` waits up to ten seconds for a list from the target program in this folder. Subsequent sends to the chat stay in order. If discovery fails, the last successful list supplies built-ins only and the fixed `REFUSE` names still apply. Unknown names go through as ordinary text. Opening the `/` menu can start the same discovery before sending.
+
+**Only the person's messages are checked.** A message from another agent reaches a Claude Code agent inside an `<agent-message>` envelope, so it never starts with a command. Codex runs a `$name` anywhere in the text, and messages, tasks and reports between agents are not checked, so an agent could name a Codex skill in a message to a Codex agent (read from the code, not tried).
+
+### Nothing in front of a command: `startsWithCommand()`
+
+Claude Code runs a command only when it is the very first thing in the message. So when the person's
+text starts with a name the agent's program runs (`startsWithCommand(backendId, text, list)`: the
+leading `/name` resolves in the program's list for the folder; before the list is known, only the
+built-ins in `ALLOW` count), Masthead puts nothing in front of it: the "sent while answering" line,
+the tidy hint, the restart note (`Conversation.userSend`), the post-compaction note and the effort note (`Agent.userMessage`)
+wait for the next message. The conversation asks the app (`ConversationHost.isCommand`, answered by
+`ComposerCommands.isCommand` from the lists it already has; no new ask).
+
+Any other text that starts with `/` is ordinary text: a path such as `/home/me/notes.md is out of date`
+(a `/` inside the first word) or a word that is no command, such as `/tmp looks full`. It is neither
+refused nor held back, and gets the usual lines. Seen live with Claude Code 2.1.332 on Haiku: both
+reach the model as text (no "unknown command"), and the lead answers them. Codex treats `/` as text
+anyway (`test/composer.test.ts` checks the text reaches `turn/start` unchanged).
+
+A skill or command added while an agent's session is running is listed in the menu (the list is asked
+of a new short-lived Claude Code), but that running session loads skills only when it starts, so it
+may answer that it does not know it until it next starts (seen live). Masthead does not pass
+`/reload-skills` (it changes the session).
+
+### The menu: `menuCommands()`
+
+What the `/` menu offers for an agent on a program: exactly what `commandRefusal()` lets through. For each name (case-insensitive, first row wins) it takes the row a typed name runs (`resolveCommand()`), so a person's command hidden by a refused built-in is left out; names starting with `__` are left out. The person's own come first, then the allowed built-ins, each sorted by name. Each becomes an `AgentCommand` (`insert` is `/name` or `$name`); the description and hint are made one line, cut at 160 characters. Masthead's own `/compact` is added by the page, for the lead of a chat that has started.
+
+Tested in `test/composer.test.ts` (the "commands: …" tests).
+
 ## Who may ask the person
 
 Only the lead talks to the person. It asks with the team tool `ask_person`, which `teamToolDefs()` gives to the lead only and `Conversation.ask()` checks again; it returns at once, the person sees a card, and their answer arrives as their message ([Permissions and questions](Permissions-and-Questions.md)). Since 0.3.0 Claude Code's own `AskUserQuestion` is disallowed for every agent. The runtime still opens each session with `canAskPerson: this.isLead` (`launch()` in `server/runtime/agent.ts`): the Codex backend answers a non-lead's `request_user_input` with no answers. Sub-agents' prompt says "You cannot ask the person anything. If you are blocked, ask "X" with send_message and wait: true." Tool approval requests are separate: any agent's tool use can raise one; see [Safety model](Safety-Model.md).

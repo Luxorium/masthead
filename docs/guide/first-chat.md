@@ -16,6 +16,8 @@
    - Look through this folder and tell me what this project does.
    - Find and fix the failing tests, then explain what was wrong.
    - Write a short README for this project.
+   Type `/` at the start for the agent's commands, or `@` to name a file in the folder: see
+   [Commands and files in the message box](commands-and-files.md).
 6. Press the **↑** button (**Send**), or Enter.
 7. The answer appears in the chat. While it works you see **Working…** or **Thinking…**.
 

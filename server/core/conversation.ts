@@ -59,6 +59,8 @@ export interface ConversationHost {
   backendProblem?(backendId: string): string | undefined;
   /** A program's name for agents ("Codex"); the id when unknown. */
   backendLabel?(backendId: string): string;
+  /** Whether `text` starts with a command program `backendId` runs in `cwd` (core/commands.ts startsWithCommand); false when not known. */
+  isCommand?(backendId: string, cwd: string, text: string): boolean;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder, made if need be; undefined when there is none. */
@@ -603,13 +605,15 @@ export class Conversation implements AgentHost, TeamActions {
     // get two answers that say the same thing.
     // Only when what it is answering came from the person: a busy turn for a helper's report is not a
     // previous message of theirs.
-    let content = target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
+    // A message that starts with a command of the agent's program must reach it as it is: notes wait for the next one.
+    const command = this.isCommand(target, text);
+    let content = !command && target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
     this.personPending.add(target.id);
-    if (target === this.lead) {
+    if (target === this.lead && !command) {
       const hint = this.compactHint();
       if (hint) content = `[${hint}]\n\n${content}`;
     }
-    const note = target === this.lead ? this.restartNote() : null;
+    const note = target === this.lead && !command ? this.restartNote() : null;
     if (note) {
       // Helpers cut off by a restart long ago, when the lead was not woken for them (see afterRestart).
       content = `[${note.lead}]\n\n${content}`;
@@ -708,6 +712,10 @@ export class Conversation implements AgentHost, TeamActions {
   }
   settings(): Settings {
     return this.host.settings();
+  }
+  /** Whether `text` starts with a command `agent`'s program runs (a path such as /tmp is not one). */
+  isCommand(agent: Agent, text: string): boolean {
+    return this.host.isCommand?.(this.backendId(agent), this.meta.cwd, text) ?? false;
   }
   /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
   backendId(agent: Agent): string {

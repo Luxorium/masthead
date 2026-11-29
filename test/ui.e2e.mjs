@@ -875,6 +875,118 @@ try {
     check('ask: a message typed instead closes the card', (await card.count()) === 0 && (await leadSays('typed')));
   }
 
+  // ---- The message box's menus (0.3.0): `/` lists Masthead's and the agent program's commands, `@`
+  // files in the chat's folder (ci-e2e.mjs puts docs/plan-notes.md there). Fake only: the fake program
+  // reports /greet and /hello as the person's own and /model, /clear and /compact as built in (refused).
+  if (fake) {
+    log('message box menus');
+    await page.locator('button', { hasText: 'New chat' }).first().click();
+    const mbox = page.locator('.composer textarea');
+    const commands = page.getByRole('listbox', { name: 'Commands' });
+    const files = page.getByRole('listbox', { name: 'Files in this chat’s folder' });
+    await mbox.fill('Reply with exactly the word menus');
+    await mbox.press('Enter');
+    await page.locator('.item', { hasText: 'menus' }).last().waitFor({ timeout: 15_000 });
+    await mbox.fill('');
+    await mbox.pressSequentially('/');
+    await commands.getByRole('option', { name: /\/greet/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+    const names = (await commands.locator('.label').allTextContents()).join(',');
+    log(`menus: commands ${names}`);
+    check('menus: "/" lists /compact and the program’s own commands, not refused built-ins', names === '/compact,/greet,/hello');
+    check('menus: the box names the highlighted row', (await mbox.getAttribute('aria-activedescendant')) === (await commands.getByRole('option').first().getAttribute('id')));
+    await axeCheck(page, 'command menu');
+    await page.screenshot({ path: `${shots}/menu-commands-${scheme}.png` });
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    check('menus: arrows and Enter put the command in the box', (await mbox.inputValue()) === '/greet ');
+    check('menus: the menu closes after choosing', (await commands.count()) === 0);
+    // A refused command is not sent: the reason shows and the text stays in the box.
+    const bubbles = await page.locator('.user .bubble').count();
+    await mbox.fill('/model fake-small');
+    await mbox.press('Enter');
+    const refused = await page.locator('.toast', { hasText: /^\/model isn’t available in Masthead\./ }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check('menus: a refused command is not sent and says why', refused && (await page.locator('.user .bubble').count()) === bubbles);
+    check('menus: the refused text goes back into the box', await page.waitForFunction(() => (document.getElementById('message'))?.value === '/model fake-small', null, { timeout: 5_000 }).then(() => true, () => false));
+    const withPath = '/docs/plan-notes.md needs an update';
+    await mbox.fill(withPath);
+    await mbox.press('Enter');
+    await page.locator('.user .bubble').getByText(withPath, { exact: true }).waitFor({ timeout: 5_000 });
+    check('menus: a message starting with a path is sent as typed', (await mbox.inputValue()) === '');
+    // The @ menu: fuzzy search, a tap chooses, Esc leaves the @ as typed.
+    await mbox.fill('');
+    await mbox.pressSequentially('Read @plan');
+    await files.getByRole('option').first().waitFor({ timeout: 10_000 }).catch(() => {});
+    const fileRow = (await files.getByRole('option').first().textContent().catch(() => '')) ?? '';
+    check('menus: "@" finds files in the chat’s folder, with their folder', /plan-notes\.md/.test(fileRow) && /docs/.test(fileRow));
+    await axeCheck(page, 'file menu');
+    await page.screenshot({ path: `${shots}/menu-files-${scheme}.png` });
+    await files.getByRole('option').first().click();
+    check('menus: choosing a file inserts @path', (await mbox.inputValue()) === 'Read @docs/plan-notes.md ');
+    await mbox.pressSequentially('and @zzzz');
+    await page.locator('.suggest .status', { hasText: 'No matching files' }).waitFor({ timeout: 10_000 }).catch(() => {});
+    await page.keyboard.press('Escape');
+    check('menus: Esc closes the file menu and leaves the @ as typed', (await page.locator('.suggest').count()) === 0 && (await mbox.inputValue()) === 'Read @docs/plan-notes.md and @zzzz');
+    await mbox.fill('');
+
+    // With a question card open: the menu opens between the card and the box, both stay readable,
+    // number keys typed in the box do not answer, and Esc closes the menu, not the card.
+    const card = page.locator('[role="alertdialog"][aria-label="Question from Alpha"]');
+    await mbox.fill('Pick a colour [[ask]]');
+    await mbox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    // On a phone the chat list and team panel are drawers that make the chat inert: close them there,
+    // and put them back as they were afterwards.
+    const teamWasOpen = (await page.locator('.team-btn.on').count()) > 0;
+    const chatsWereOpen = (await page.getByRole('button', { name: 'Show chats' }).count()) === 0;
+    const sizes = [];
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      await mbox.fill('');
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(250); // the page's width queries answer after the resize
+      for (let i = 0; i < 3 && (await page.locator('main[inert]').count()); i++) {
+        // The backdrop's own click closes both drawers (a drawer covers most of the backdrop).
+        await page.locator('.backdrop').dispatchEvent('click').catch(() => {});
+        await page.waitForTimeout(150);
+      }
+      await mbox.click();
+      await mbox.pressSequentially('/');
+      await commands.waitFor({ timeout: 10_000 }).catch(() => {});
+      const m = await page.evaluate(() => {
+        const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+        const c = r('[role="alertdialog"]');
+        const menu = r('.suggest');
+        const box = r('.composer');
+        if (!c || !menu || !box) return null;
+        const opt = r('.suggest [role="option"]');
+        return { cardBottom: c.bottom, cardTop: c.top, menuTop: menu.top, menuBottom: menu.bottom, boxTop: box.top, boxBottom: box.bottom, vh: innerHeight, opt: opt?.height ?? 0 };
+      });
+      const ok = !!m && m.cardBottom <= m.menuTop + 1 && m.menuBottom <= m.boxTop + 1 && m.cardTop >= 0 && m.boxBottom <= m.vh + 1 && m.menuBottom - m.menuTop > 40;
+      log(`menus with a question card at ${w}x${h}: ${JSON.stringify(m)}`);
+      sizes.push(ok ? 'ok' : `${w}x${h}`);
+      if (w === 390) check('menus: rows are at least 44 px high on a phone', (m?.opt ?? 0) >= 44);
+      await page.screenshot({ path: `${shots}/menu-with-question-${w}-${scheme}.png` });
+    }
+    check('menus: with a question card open the menu sits between the card and the box, all on screen (1440×900 and 390×844)', sizes.every((x) => x === 'ok'));
+    await page.keyboard.press('1');
+    await page.keyboard.press('2');
+    check('menus: number keys with the menu open do not answer the question', (await card.count()) === 1 && (await mbox.inputValue()) === '/12');
+    await mbox.fill('pick');
+    await page.keyboard.press('2');
+    check('menus: number keys in a non-empty box do not answer the question', (await card.count()) === 1 && (await mbox.inputValue()) === 'pick2');
+    await mbox.fill('');
+    await mbox.pressSequentially('/');
+    await commands.waitFor({ timeout: 10_000 }).catch(() => {});
+    await page.keyboard.press('Escape');
+    check('menus: Esc closes the menu but not the question card', (await commands.count()) === 0 && (await card.count()) === 1);
+    await mbox.fill('');
+    await card.getByRole('button', { name: /Red/ }).click();
+    await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(200);
+    if (chatsWereOpen && (await page.getByRole('button', { name: 'Show chats' }).count())) await page.getByRole('button', { name: 'Show chats' }).click();
+    if (teamWasOpen && !(await page.locator('.team-btn.on').count())) await page.locator('.team-btn').click();
+  }
+
   if (fake) {
     // Tidying the team (fake only: helpers finish on cue). Automatic path: 15 finished helpers and a
     // lead turn end cross the threshold; Masthead archives them and posts a summary.
@@ -913,7 +1025,7 @@ try {
 
     // The "/" hint, and the card path with automatic tidying off.
     await page.locator('textarea').fill('/');
-    check('typing "/" shows the /compact command', (await page.locator('.slash-item', { hasText: '/compact' }).count()) === 1);
+    check('typing "/" shows the /compact command', (await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: /\/compact/ }).count()) === 1);
     await page.locator('textarea').fill('');
     await page.locator('#settings-gear').click();
     const autoBox = page.getByRole('dialog', { name: 'Settings' }).getByLabel(/Tidy the team automatically/);

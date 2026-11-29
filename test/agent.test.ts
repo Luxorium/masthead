@@ -1089,3 +1089,42 @@ test('agent: the effort is said again only when it changed since the agent was l
   await ticks();
   assert.doesNotMatch(text(2), /thinking effort/);
 });
+
+test('agent: nothing goes in front of a command of its program; the effort note waits for the next message', async () => {
+  const sched = new Scheduler(() => 1);
+  const { host, processes } = fakeHost(sched);
+  // The host knows /greet as a command of this agent's program (the conversation asks the app).
+  (host as { isCommand?: (a: unknown, t: string) => boolean }).isCommand = (_a, t) => t.startsWith('/greet');
+  const a = new Agent({ ...info('bravo'), effort: 'high' }, host, { owesReport: true, seed: 'task' });
+  a.start();
+  await ticks();
+  const p = processes[0]!;
+  const text = (i: number) => JSON.stringify(p.received[i]!.message.content);
+  p.init();
+  p.result('Done.', p.uuids);
+  await ticks();
+  a.setEffort('low');
+  // Claude Code runs a command only as the message's first word.
+  a.deliver('/greet now');
+  await ticks();
+  assert.equal(text(1), '"/greet now"');
+  a.deliver('/tmp is full');
+  await ticks();
+  assert.match(text(2), /^"?\(Your thinking effort is now low\.\)\\n\/tmp is full/, 'a path is ordinary text: the note goes in front');
+});
+
+test('agent: the post-compaction note waits for the next ordinary message', async () => {
+  const { host, turns, wait, backend } = onFake();
+  (host as { isCommand?: (a: unknown, t: string) => boolean }).isCommand = (_a, t) => t === '/greet';
+  const lead = new Agent({ ...info('alpha'), parentId: null }, host);
+  lead.deliver('Reply with exactly the word FIRST');
+  await wait(() => turns.length === 1);
+  assert.deepEqual(await lead.compact({ note: 'Remember your task.' }), { ok: true });
+  lead.deliver('/greet');
+  await wait(() => turns.length === 2);
+  lead.deliver('/tmp looks full');
+  await wait(() => turns.length === 3);
+  const received = backend.sessions[0]!.received;
+  assert.equal(received[1]!.content, '/greet');
+  assert.equal(received[2]!.content, 'Remember your task.\n\n/tmp looks full');
+});

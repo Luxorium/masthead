@@ -12,7 +12,7 @@ Backends in 0.2.0:
 
 ## `server/backends/types.ts`
 
-### `Backend` (line 243)
+### `Backend` (line 261)
 
 | Member | Meaning |
 |---|---|
@@ -20,9 +20,23 @@ Backends in 0.2.0:
 | `detect()` | What is installed: a `BackendInfo`. |
 | `models()` | The models this backend offers: `ModelInfo[]`. |
 | `open(spec, events)` | Starts a `Session`. Must not throw for an ordinary failure: it reports `events.exited({ failure })` instead. |
+| `commands?(cwd)` | Optional (0.3.0): what a message starting with `/name` or `$name` runs in a session in `cwd`, as `BackendCommand[]` (below). Sends no message, saves nothing and runs no hooks; rejects when it cannot tell. Used for the message box's `/` menu and for the command check on `send` ([server/core/commands.ts](Team-Rules.md#commands-typed-in-the-message-box)). Claude Code and Codex have it, and the fake. |
 | `dispose?()` | Optional: stops shared processes (for example one app-server per backend) when the app shuts down. |
 
 `BackendId` is `'claude-code' | 'codex' | 'fake'` or any other string.
+
+### `BackendCommand` (line 207)
+
+One command or skill the agent program runs when a message starts with it (0.3.0).
+
+| Field | Meaning |
+|---|---|
+| `name` | Without its leading character. |
+| `description` | One line from the program. |
+| `hint?` | What to type after it, for example `<file>`. |
+| `aliases?` | Other names that run it. |
+| `builtin` | The program's own (built in or bundled), not one the person added. The team rules pass only a few built-ins. |
+| `prefix` | How a message runs it: `'/'` (Claude Code) or `'$'` (a Codex skill). |
 
 ### `BackendInfo` (line 12)
 
@@ -276,7 +290,7 @@ Used by the runtime for an agent's out-of-memory message ([Agent life cycle](Age
 
 ## Tests
 
-`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/scoped.test.ts`: `startProgram()` with and without a scope, its fallbacks, `withoutServiceVars()`, `exitReason()`. `test/backend-conformance.ts`: the shared conformance suite.
+`test/composer.test.ts` (0.3.0): `commands()` of Claude Code (no message, hooks, saved session or MCP servers) and of Codex (`skills/list`), and the cache in `server/app/composer.ts`. `test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/backend-conformance.ts`: the shared conformance suite. `test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/scoped.test.ts`: `startProgram()` with and without a scope, its fallbacks, `withoutServiceVars()`, `exitReason()`. `test/backend-conformance.ts`: the shared conformance suite.
 
 ## Related pages
 

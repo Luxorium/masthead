@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { EFFORTS, type Effort } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ModelInfo, Session, SessionEvents, SessionSpec } from '../types.js';
 import { plan, type Step } from './script.js';
 
 export { plan, type Step } from './script.js';
@@ -58,6 +58,14 @@ export interface FakeOptions {
   backgroundMs?: number;
 }
 
+export const FAKE_COMMANDS: BackendCommand[] = [
+  { name: 'greet', description: 'Says hello (a skill)', builtin: false, prefix: '/' },
+  { name: 'hello', description: 'A command of your own', hint: '<word>', builtin: false, prefix: '/' },
+  { name: 'model', description: 'Set the model', hint: '<model>', builtin: true, prefix: '/' },
+  { name: 'clear', description: 'Start a new session', aliases: ['new'], builtin: true, prefix: '/' },
+  { name: 'compact', description: 'Free up context', builtin: true, prefix: '/' },
+];
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -106,6 +114,11 @@ export class FakeBackend implements Backend {
 
   async models(): Promise<ModelInfo[]> {
     return this.modelList.map((m) => ({ ...m, efforts: [...m.efforts], nativeEffort: { ...m.nativeEffort } }));
+  }
+
+  /** A fixed list, as Claude Code reports one: two of the person's own and three built in (which the team rules refuse). */
+  async commands(_cwd: string): Promise<BackendCommand[]> {
+    return FAKE_COMMANDS.map((c) => ({ ...c }));
   }
 
   open(spec: SessionSpec, events: SessionEvents): Session {

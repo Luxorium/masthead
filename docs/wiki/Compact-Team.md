@@ -22,7 +22,7 @@ Every number lives in `server/core/tidy.ts`, whose header comment explains the r
 
 ### The person's /compact
 
-Text sent to the lead of an existing conversation that is exactly `/compact`, optionally followed by words, with no images, is not chat: `App` calls `Conversation.startCompact(words)` (see [Browser/server protocol](Browser-Server-Protocol.md)). The words go to the lead as the flow's `note`. Sent to a helper, or with images, it is an ordinary message. It starts a tidy whatever the thresholds say (trigger `person`).
+Text sent to the lead of an existing conversation that is exactly `/compact`, optionally followed by words, with no images, is not chat: `App` calls `Conversation.startCompact(words)` (see [Browser/server protocol](Browser-Server-Protocol.md)). The words go to the lead as the flow's `note`. It starts a tidy whatever the thresholds say (trigger `person`). Before 0.3.0, sent with images or to a helper it was an ordinary message, so Claude Code ran its own `/compact` on that agent. Since 0.3.0 both are refused on Claude Code ("To tidy the team, send /compact on its own to the main assistant.", [Team rules](Team-Rules.md#commands-typed-in-the-message-box)); to a Codex agent it is plain text.
 
 ### Automatic checks: `tidyCheck(trigger)`
 

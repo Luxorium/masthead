@@ -5,7 +5,7 @@
 | File | Contents |
 |---|---|
 | `script.ts` | `plan(text, info?)`: the steps a message leads to (`info.hasImage` adds the image reply); the `Step` type |
-| `index.ts` | `fakeBackendSelected`, `FAKE_CAPS`, `FAKE_MODELS`, `FakeOptions`, `secondFake`, `FAKE_PNG`, `FakeBackend`, `FakeSession`, and a re-export of `plan` and `Step` |
+| `index.ts` | `fakeBackendSelected`, `FAKE_CAPS`, `FAKE_MODELS`, `FAKE_COMMANDS`, `FakeOptions`, `secondFake`, `FAKE_PNG`, `FakeBackend`, `FakeSession`, and a re-export of `plan` and `Step` |
 
 ## Selection
 
@@ -64,6 +64,7 @@ Before planning, `plan()` removes the note Masthead puts before a compacted help
 - `id` and `label` from `opts.id` and `opts.label`, default `'fake'` and `'Fake backend'` (0.3.0: a test of a mixed team runs two fakes, e.g. one as `claude-code` and one as `codex`). `caps` is `FAKE_CAPS` (every flag on; table on [the interface page](Backend-Interface.md#capabilities-per-backend)) merged with `opts.caps`.
 - `detect()`: available, `version: 'fake-1'`, `signedIn: true`, overridden by `opts.detected` (for example a program that is not signed in). `models()`: copies of `FAKE_MODELS` (`fake-large`, all levels, 200,000 context, default; `fake-small`, low to high, 100,000) or `opts.models`.
 - Options (`FakeOptions`): `id`, `label`, `detected`, `caps` and `models` (above), `stepMs` (default 0, so unit tests run fast), `slowMs` (150), `backgroundMs` (50).
+- `commands(cwd)` (0.3.0): copies of `FAKE_COMMANDS`, whatever the folder, shaped like a Claude Code list: two of the person's own (`greet` "Says hello (a skill)"; `hello` "A command of your own", hint `<word>`) and three built in (`model`, hint `<model>`; `clear`, alias `new`; `compact`), all with `prefix: '/'`. The team rules ([Team rules](Team-Rules.md#commands-typed-in-the-message-box)) pass the first two and refuse the built-ins (the fake has no allow list), so the `/` menu shows `/greet` and `/hello`, and `/model …` is refused (`/compact` with a picture, or to a helper, too). A fake with another id (`fake-2`) runs no commands (`prefixOf()` knows only `claude-code`, `codex` and `fake`), so its menu has none.
 - `sessions`: every session opened, for tests to inspect.
 - `stored`: session id → `{ lastWord, extra? }`, standing in for a CLI's session files (`extra`: tokens `[[memory]]` added since the last compaction). `forget(id)` (line 118) deletes one, as if its file were removed.
 
@@ -100,7 +101,7 @@ Before planning, `plan()` removes the note Masthead puts before a compacted help
 
 ## Tests
 
-`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/agent.test.ts`, `test/send-images.test.ts` and `test/ask.test.ts` (`[[ask]]`, `[[ask-several]]`) use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
+`test/fake-backend.test.ts` (conformance suite and the fake's own behaviour), `test/registry.test.ts` (selection), `test/composer.test.ts` (`FAKE_COMMANDS` through the App's menus and command check), `test/agent.test.ts`, `test/send-images.test.ts` and `test/ask.test.ts` (`[[ask]]`, `[[ask-several]]`) use it; `test/ui.e2e.mjs` and `scripts/ci-e2e.mjs` start a server with it.
 
 ## Related pages
 

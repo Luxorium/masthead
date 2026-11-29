@@ -54,7 +54,7 @@ Each backend is told to hide its own team features, so work cannot start outside
 
 **Codex** (`server/backends/codex/`). Codex's sub-agent tools (`collaboration.*`, `spawn_agent`, `wait_agent`, …) are removed through its model catalogue (`multi_agent_version` set to null, `server/backends/codex/cli.ts`), and the features `multi_agent`, `multi_agent_v2`, `goals` and `image_generation` are switched off per thread (`config()`). Detection checks the rendered prompt for such tools; if any remain, Codex is marked unusable: "Codex's own sub-agent tools could not be switched off (…), so a Codex team could break the team rules." As a last fallback, a native sub-agent Codex starts anyway is stopped and the agent told to use `spawn_agent` and `send_message`. A non-lead's `request_user_input` is answered empty without reaching the person (in Masthead's threads Codex does not call it at all; see [Codex backend](Source-Backend-Codex.md#approvals-and-questions)).
 
-Skills: Masthead does not filter the person's skills. A skill that tells an agent to use one of the tools above finds it switched off.
+Skills: Masthead does not filter the person's skills. A skill that tells an agent to use one of the tools above finds it switched off. The program's own commands and bundled skills, typed by the person in the message box, are checked: see section 15.
 
 ## 4. Team tools run inside the server
 
@@ -185,6 +185,15 @@ Where a team can still hang:
 - A **background command that never ends** keeps the lead `waiting` until someone stops it (sub-agents are closed by the background cap). Codex does not report background commands at all (`caps.background: false`), so nothing waits for them.
 - An **approval nobody answers** pauses the agent with no time limit.
 - A **foreground command that hangs** is bounded only by the backend's own timeouts, and by the run-time limit if the person set one.
+
+## 15. Commands typed in the message box
+
+Since 0.3.0 the message box lists the agent program's commands (`/name` for Claude Code, a `$name` skill for Codex), and the person can type any of them. Many of the program's own would go around the team: change the model or effort, the permissions, the session itself, start or schedule agents, or change this computer's setup. So `send` checks the message on the server before it reaches the agent (`commandRefusal()` in `server/core/commands.ts`, called by `App.checkCommand()`), and a refused message is not sent; the person gets one line saying why.
+
+- **Passes:** the person's own skills and commands, and on Claude Code only `/init`, `/code-review` (`/review`), `/context` and `/usage` (`/cost`, `/stats`), each tried live: the first two run as normal turns whose tool use goes through the usual approvals, the others only report. A review with `ultra` (a paid cloud review) or `max` is refused.
+- **Refused:** every other built-in command and bundled skill, by name (`REFUSE`, grouped with reasons on [Team rules](Team-Rules.md#commands-typed-in-the-message-box)) and, once the program's list is known, any built-in the list marks that is not allowed, so a command a later version adds stays refused until it is vetted. Codex's own `system` skills are refused when named with `$`.
+- **Not checked:** messages between agents. To Claude Code they arrive in an envelope, so they never start with a command; Codex runs a `$name` anywhere in the text, so a message or task from one agent to a Codex agent could name a Codex skill (read from the code, not tried).
+- **Listing costs nothing and runs nothing of the person's:** Claude Code's list comes from a short-lived Claude Code that sends no message, runs no hooks, saves no session and starts no MCP servers ([commands.ts](Source-Backend-Claude.md#commandsts)); Codex's from `skills/list` on the shared app-server.
 
 ## What this does not protect against
 

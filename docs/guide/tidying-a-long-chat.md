@@ -58,7 +58,8 @@ anyone who could not be.
 
 ## Tidy now: /compact
 
-Type `/compact` in the message box and send it to tidy the team at once.
+Type `/compact` in the message box and send it to tidy the team at once. Typing `/` lists it as
+**/compact** ([Commands and files in the message box](commands-and-files.md)).
 
 ## Archived helpers
 

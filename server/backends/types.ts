@@ -252,6 +252,24 @@ export interface PermissionAnswer {
   note?: string;
 }
 
+/**
+ * A command or skill the agent program runs when a message starts with it. The team rules
+ * (server/core/commands.ts) decide which ones Masthead passes on.
+ */
+export interface BackendCommand {
+  /** Without its leading character. */
+  name: string;
+  description: string;
+  /** What to type after it, e.g. `<file>`. */
+  hint?: string;
+  /** Other names that run it. */
+  aliases?: string[];
+  /** The program's own (built in or bundled), not one the person added. */
+  builtin: boolean;
+  /** How a message runs it: `/name` or `$name`. */
+  prefix: '/' | '$';
+}
+
 export interface Backend {
   readonly id: BackendId;
   readonly label: string;
@@ -260,6 +278,11 @@ export interface Backend {
   models(): Promise<ModelInfo[]>;
   /** Must not throw for an ordinary failure: report events.exited({ failure }) instead. */
   open(spec: SessionSpec, events: SessionEvents): Session;
+  /**
+   * Optional: what a message starting with `/name` or `$name` runs in a session in `cwd`. Sends no
+   * message, saves nothing and runs no hooks. Rejects when it cannot tell.
+   */
+  commands?(cwd: string): Promise<BackendCommand[]>;
   /** Optional: stop shared processes (e.g. one app-server per backend) when the app shuts down. */
   dispose?(): Promise<void>;
 }
