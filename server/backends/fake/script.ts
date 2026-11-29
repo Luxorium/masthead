@@ -23,6 +23,8 @@
  * list_agents, keep the first finished helper it lists (with a reason) and call compact_team.
  * Anything else gets "Fake reply: <the message's first line>".
  */
+import { SENT_WHILE_ANSWERING } from '../../core/prompts.js';
+
 export type Step =
   | { kind: 'reply'; text: string }
   | { kind: 'word'; word: string }
@@ -99,7 +101,10 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
   if (info.hasImage) steps.push({ kind: 'reply', text: 'I see an image.' });
   // Only markers that say nothing (think, background, memory) still need a reply.
   if (!steps.some((s) => s.kind !== 'think' && s.kind !== 'memory')) {
-    const first = text.trim().split('\n')[0] ?? '';
+    // Echo the person's message even if it arrived before the previous answer finished.
+    const note = `${SENT_WHILE_ANSWERING}\n\n`;
+    const reply = text.startsWith(note) ? text.slice(note.length) : text;
+    const first = reply.trim().split('\n')[0] ?? '';
     steps.push({ kind: 'reply', text: `Fake reply: ${first.replace(/\[\[[^\]]*\]\]/g, '').trim().slice(0, 120) || '(empty)'}` });
   }
   return steps;
