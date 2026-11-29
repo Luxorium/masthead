@@ -31,6 +31,13 @@ describe('the question card', () => {
     expect(answer).toHaveBeenCalledWith('q1', 'allow', { 'Which colour?': 'Red' });
   });
 
+  it.each(['constructor', '__proto__'])('keeps the selected answer for question text %s', async (question) => {
+    const answer = vi.spyOn(store, 'answer').mockImplementation(() => {});
+    render(PermissionCard, { request: ask([{ ...colour, question }]) });
+    await fireEvent.click(screen.getByRole('button', { name: /Red/ }));
+    expect(answer).toHaveBeenCalledWith('q1', 'allow', { [question]: 'Red' });
+  });
+
   it('needs Answer for several questions, with multi-select and typed text', async () => {
     const answer = vi.spyOn(store, 'answer').mockImplementation(() => {});
     render(PermissionCard, { request: ask([colour, sizes]) });

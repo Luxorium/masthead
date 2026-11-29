@@ -4,23 +4,27 @@ Masthead is an app on your own computer that runs a team of AI helpers for you, 
 You talk to one main assistant. When the work calls for it, it brings in helpers, using the Claude
 Code (or Codex) already installed and signed in on your computer.
 
-These pages are for Masthead 0.2.0. The words in **bold** are the words
-you will see on the page.
+These pages describe Masthead 0.3.0-beta.1. The words in **bold** are the words you will see
+on the page. For a stable install, use [Masthead 0.2.0](https://github.com/Luxorium/masthead/releases/latest)
+and its [versioned guide](https://github.com/Luxorium/masthead/tree/v0.2.0/docs/guide).
+Use the [install steps below](installing.md) to download and check either version.
 
 1. [Installing Masthead](installing.md): Windows, macOS and Linux.
 2. [Your first chat](first-chat.md)
 3. [Helpers and the team](helpers-and-team.md): levels, the Team panel, stopping.
 4. [Pictures](pictures.md): attaching pictures to a message.
-5. [Teams and agent programs](teams-and-agent-programs.md): Claude Code, Codex, and teams that use both.
-6. [Your account, API keys and the terms](accounts-and-terms.md): which account is used, and how to
+5. [Commands and files in the message box](commands-and-files.md): `/` for the agent's commands, `@`
+   for files in the chat's folder.
+6. [Teams and agent programs](teams-and-agent-programs.md): Claude Code, Codex, and teams that use both.
+7. [Your account, API keys and the terms](accounts-and-terms.md): which account is used, and how to
    use an API key instead of a plan.
-7. [Tidying a long chat](tidying-a-long-chat.md)
-8. [Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md):
+8. [Tidying a long chat](tidying-a-long-chat.md)
+9. [Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md):
    search, Copy, Export as Markdown, the keys.
-9. [Keeping the computer awake](keeping-awake.md)
-10. [Using Masthead from your phone](phone.md)
-11. [Updating, and where your data is kept](updating-and-your-data.md)
-12. [Troubleshooting](troubleshooting.md)
+10. [Keeping the computer awake](keeping-awake.md)
+11. [Using Masthead from your phone](phone.md)
+12. [Updating, and where your data is kept](updating-and-your-data.md)
+13. [Troubleshooting](troubleshooting.md)
 
 **Good to know**
 

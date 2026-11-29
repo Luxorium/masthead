@@ -10,12 +10,19 @@
   import { fmtTokens, store } from './store.svelte.ts';
   import { T } from './text.ts';
   import { ui } from './ui.svelte.ts';
-  import { profileById } from './tiers.ts';
+  import { profileById, tierSpec } from './tiers.ts';
 
   const lead = $derived(store.lead);
   const chatTeam = $derived(store.conv ? profileById(store.settings, store.conv.profileId ?? store.settings?.defaultProfile) : undefined);
   const pct = $derived(lead && lead.usage.contextMax > 0 ? Math.min(100, Math.round((lead.usage.context / lead.usage.contextMax) * 100)) : 0);
-  const totalOut = $derived(store.agentList.reduce((n, a) => n + a.usage.output, 0));
+  const agents = $derived([...store.agentList, ...store.archivedAgents]);
+  const totalOut = $derived(agents.reduce((n, a) => n + a.usage.output, 0));
+  const outputUncertain = $derived(agents.some((a) => a.usage.outputUncertain));
+  const totalCost = $derived(agents.reduce((n, a) => n + a.usage.costUsd, 0));
+  const costOld = $derived(agents.some((a) => a.usage.costOld));
+  const costPartial = $derived(agents.some((a) => a.usage.costPartial && (a.backend ?? tierSpec(store.settings, a.tier)?.backend) !== 'codex'));
+  const hasCodex = $derived(agents.some((a) => (a.backend ?? tierSpec(store.settings, a.tier)?.backend) === 'codex'));
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
 
   /** Dragging the left edge: the column grows as the pointer moves left. */
   function startDrag(e: PointerEvent) {
@@ -81,8 +88,18 @@
       <!-- When this chat's team was last tidied; opens the list of runs. Read-only, so every device sees it. -->
       <CompactHistory />
       <p class="small muted memory" title={T.team.memoryDetail(fmtTokens(lead.usage.context), fmtTokens(lead.usage.contextMax), fmtTokens(totalOut))}>
-        {T.team.memory(pct)}{#if ui.advanced} · {T.team.memoryDetail(fmtTokens(lead.usage.context), fmtTokens(lead.usage.contextMax), fmtTokens(totalOut))}{/if}
+        {T.team.memory(pct)}{#if ui.advanced} · {T.team.memoryDetail(fmtTokens(lead.usage.context), fmtTokens(lead.usage.contextMax), fmtTokens(totalOut))}{#if outputUncertain} {T.team.outputEstimate}{/if}{/if}
       </p>
+      {#if ui.advanced}
+        <p class="small muted memory" title={T.team.costHelp}>
+          {#if totalCost > 0}{T.team.cost(`${costPartial && !costOld ? '≥' : ''}${usd.format(totalCost)}`)}
+          {:else if !hasCodex}{T.team.noCost}
+          {/if}
+          {#if costOld} {T.team.costUncertain}{/if}
+          {#if costPartial} {T.team.costPartial}{/if}
+          {#if hasCodex} {T.team.codexCost}{/if}
+        </p>
+      {/if}
     </section>
   {/if}
 

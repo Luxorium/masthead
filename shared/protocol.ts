@@ -238,6 +238,13 @@ export interface AgentUsage {
    * reports cost only when a turn finishes, so that turn's cost was never received. Absent = complete.
    */
   costPartial?: boolean;
+  /**
+   * costUsd was summed by Masthead before 0.3.0, which counted a resumed session's cost again for each
+   * process it started, so it may be too high. Masthead did not store enough history to recover it.
+   */
+  costOld?: boolean;
+  /** Older Codex output figures may also include usage counted on earlier resumes. */
+  outputUncertain?: boolean;
   turns: number;
 }
 
@@ -318,7 +325,8 @@ export type Item =
       text: string;
       status?: AgentStatus;
     })
-  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string });
+  /** brief (0.3.0): what agents read instead of `text` (read_archive), when `text` carries the person's steps. */
+  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string; brief?: string });
 
 /** An item before the transcript gives it an id and a time. */
 export type NewItem = Item extends infer T ? (T extends Item ? Omit<T, 'id' | 'ts'> & { id?: string } : never) : never;
@@ -408,16 +416,16 @@ export interface CompactState {
   auto: boolean;
   /** Why it started, for the lead and the summary ("the team has 16 finished helpers"). */
   reason?: string;
-  /** The lead has had a turn since being asked; if it ends another without choosing, nothing is archived. */
-  askedAnswered?: boolean;
   keep: CompactKeep[];
   /** Names of the helpers to archive (proposed) or archived (later phases). */
   archive: string[];
   note: string;
   /** Names of agents still to compact their memory. */
   pending: string[];
+  /** Agents whose compaction completed, preserved across restarts. */
+  compacted?: string[];
   /** Agents whose compaction failed or was skipped, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
   startedAt: number;
   /** What set it off (0.3.0; missing in older files). */
   trigger?: CompactTrigger;
@@ -442,7 +450,14 @@ export interface CompactRun {
   archived: string[];
   compacted: string[];
   /** Agents that could not be compacted, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
+}
+
+/** An agent not compacted: `why` for the person (the Team panel); `brief` (0.3.0), when set, for agents (read_archive). */
+export interface CompactFailure {
+  name: string;
+  why: string;
+  brief?: string;
 }
 
 export interface QuestionOption {
@@ -486,11 +501,43 @@ export interface PermissionRequest {
   title?: string;
   description?: string;
   input: unknown;
-  /** True when Claude Code offered rules that would stop it asking again. */
+  /** True when the program offered a rule that would stop it asking again (see `standing`). */
   canAlways: boolean;
   questions?: Question[];
   ts: number;
+  /**
+   * Since 0.3.0, optional: the "don't ask again" rules Masthead can describe in plain words, narrowest
+   * first. A page sends the chosen `id` back as `permission.standing`; a bare 'always' can only select
+   * a temporary rule.
+   * Absent (an older server, or nothing describable): a page falls back to `canAlways`.
+   */
+  standing?: StandingOption[];
 }
+
+/**
+ * One "don't ask again" rule an approval may leave behind, taken from the program's own suggestion.
+ * `where` says where it is kept and for how long:
+ * - `session`: this agent's Claude Code session, until it stops or restarts;
+ * - `thread`: this agent's Codex thread, until Codex or Masthead restarts;
+ * - `codexRules`: the person's Codex rules file, for every Codex session on the computer.
+ */
+export interface StandingOption {
+  id: string;
+  where: 'session' | 'thread' | 'codexRules';
+  covers: StandingCover[];
+}
+
+/**
+ * What a rule covers, one line each, in the program's own terms (`text` is a command, command start,
+ * tool name, web host, folder or file).
+ */
+export interface StandingCover {
+  kind: 'command' | 'prefix' | 'tool' | 'site' | 'read' | 'edit' | 'file';
+  text: string;
+}
+
+/** The longest note the person may send with a deny. */
+export const MAX_DENY_NOTE = 500;
 
 /** An image stored on the server (per conversation, content-addressed). */
 export interface BlobRef {
@@ -579,7 +626,10 @@ export type ClientMsg =
       decision: 'allow' | 'always' | 'deny';
       /** For questions: question text -> chosen answer. */
       answers?: Record<string, string>;
+      /** With 'deny': the person's note, what the agent should do instead (at most MAX_DENY_NOTE characters). */
       message?: string;
+      /** Since 0.3.0, optional, with 'always': the `id` of the chosen `PermissionRequest.standing` rule. */
+      standing?: string;
     }
   | { t: 'settings'; settings: SettingsPatch }
   /** Put a built-in team profile back to its defaults (claude; codex from the installed CLI). */

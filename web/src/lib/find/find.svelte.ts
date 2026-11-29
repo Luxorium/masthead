@@ -89,6 +89,8 @@ class Find {
   /** Asks the server to search the messages, a moment after the person stops typing. */
   queueTextSearch(query: string): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
+    // Invalidate an in-flight response as soon as the query changes, not after the debounce.
+    const ref = `find-${++this.searchRef}`;
     const q = query.trim();
     if (q.length < 2 || !store.v2 || !store.connected) {
       this.searching = false;
@@ -96,7 +98,6 @@ class Find {
     }
     this.searching = true;
     this.searchTimer = setTimeout(() => {
-      const ref = `find-${++this.searchRef}`;
       this.askedFor = q;
       if (!store.connected || !store.request({ t: 'search', query: q, ref })) this.searching = false;
     }, 250);
@@ -104,7 +105,7 @@ class Find {
 
   /** The server's answer; only the latest search counts. */
   textResults(msg: Record<string, unknown>): void {
-    if (msg.ref !== `find-${this.searchRef}`) return;
+    if (msg.ref !== `find-${this.searchRef}` || this.query.trim() !== this.askedFor) return;
     this.hits = Array.isArray(msg.hits) ? (msg.hits as TextHit[]) : [];
     this.partial = msg.partial === true;
     this.hitsQuery = this.askedFor;
@@ -119,12 +120,14 @@ class Find {
     // When the message is on the first page loaded, scroll to it and highlight it (Transcript does it).
     for (let i = 0; i < 60; i++) {
       await sleep(50);
-      if (store.convId !== conv.id) return;
+      if (store.convId !== conv.id || (store.viewAgentId ?? conv.leadId) !== hit.agentId) return;
       const items = store.items[hit.agentId];
       if (!items) continue;
       if (items.some((it) => it.id === hit.itemId)) progress.showItem(hit.itemId);
+      else store.fail('The matching message is older than the messages shown. Use Show earlier to find it.');
       return;
     }
+    if (store.convId === conv.id && (store.viewAgentId ?? conv.leadId) === hit.agentId) store.fail('Could not load the matching message. Try opening the chat again.');
   }
 
   /** Says something to screen readers; the same words twice are still read twice. */

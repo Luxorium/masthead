@@ -9,6 +9,9 @@
  * - "Call the tool T with input {json}"         → an item/tool/call request, then the tool's text
  * - "Count slowly …"                            → a slow turn (deltas); steered text is answered too
  * - "Run the shell command `c`"                 → a command approval request; declined → "denied"
+ * - "Run as 0.172 the command `c`"              → the same, offering what codex 0.172 offers (accept, an
+ *                                                 execpolicy amendment, cancel); an acceptForSession is
+ *                                                 remembered for that exact command in that thread
  * - "EDIT FILE"                                 → a file-change approval request
  * - "ASK PERSON"                                → item/tool/requestUserInput
  * - "WANT PERMISSION"                           → item/permissions/requestApproval
@@ -19,6 +22,7 @@
  * - "COMPACT"                                   → thread/compacted
  * - "CRASH"                                     → the process exits mid-turn
  * - "HANG"                                      → a shell command that runs until the turn is interrupted or the process ends
+ * - "DONE THEN CRASH"                           → the turn completes in Codex's record, then the process exits before turn/completed
  * - "SHRINK BY ITSELF"                          → Codex compacts by itself mid-turn (a contextCompaction item)
  * - "WITHDRAW"                                  → an approval request that Codex withdraws (serverRequest/resolved)
  * thread/compact/start runs as a turn of its own, as codex-cli 0.172.0 does (turn/started, a
@@ -27,6 +31,7 @@
  * Threads are kept "on disk" (FakeAppServer.disk) from their start, as rollout files are, with each turn's
  * user messages under their client ids; a new fake server resumes them, and `initialTurnsPage` returns the
  * latest turns. A turn running when the process ends comes back "interrupted" (as codex-cli 0.172.0 does).
+ * thread/inject_items adds to the thread's history (`injected`) without a turn, as codex-cli 0.172.0 does.
  */
 import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
@@ -47,10 +52,18 @@ export interface FakeCodexOptions {
   stepMs?: number;
   /** The next N app-servers started end during `initialize` (a server that dies at start). */
   dieAtStart?: number;
-  /** When the process ends, messages steered into the running turn are lost (as a SIGKILL lost them in codex 0.172). */
+  /** When the process ends, messages steered into the running turn are lost (as one still on its way to Codex is). */
   loseSteersOnCrash?: boolean;
   /** A turn whose text matches also runs like "HANG". */
   hangWhen?: RegExp;
+  /** thread/inject_items fails (an older Codex). */
+  injectFails?: boolean;
+  /** Receive turn/start without handling it or storing its input. */
+  holdTurnStart?: boolean;
+  /** The next `times` runs of `codex debug <cmd>` fail with this error output. */
+  cliFails?: { cmd: 'models' | 'prompt-input'; stderr: string; times: number };
+  /** A command answer not in availableDecisions fails the command unstarted, saying nothing (a Codex that refuses it). */
+  refuseUnlisted?: boolean;
 }
 
 export const FAKE_CATALOG = {
@@ -101,6 +114,11 @@ export class FakeCodex {
       const s = this.opts.signedIn === undefined ? true : this.opts.signedIn;
       return s === true ? ok('Logged in using ChatGPT\n') : s === false ? { code: 1, stdout: 'Not logged in\n', stderr: '' } : { code: 2, stdout: '', stderr: '???' };
     }
+    const fails = this.opts.cliFails;
+    if (fails && fails.times > 0 && args[0] === 'debug' && args[1] === fails.cmd) {
+      fails.times--;
+      return { code: 1, stdout: '', stderr: fails.stderr };
+    }
     if (args[0] === 'debug' && args[1] === 'models') return ok(JSON.stringify(FAKE_CATALOG));
     if (args[0] === 'debug' && args[1] === 'prompt-input') {
       const i = args.findIndex((a) => a.startsWith('model_catalog_json='));
@@ -132,7 +150,11 @@ interface Thread {
   turn: { id: string; steered: string[]; interrupted: boolean } | null;
   /** Every turn with its user messages, as the rollout file keeps them. */
   turns?: FakeTurn[];
+  /** Raw items added with thread/inject_items (in the model's history, in no turn). */
+  injected?: unknown[];
   params: any;
+  /** Commands allowed with acceptForSession in this thread (codex: that exact command, while the server runs). */
+  forSession?: Set<string>;
   /** The thread's sandbox. A turn's sandboxPolicy override sticks (`sticky`): resume params then change nothing (codex 0.172). */
   sandbox?: unknown;
   sticky?: boolean;
@@ -149,6 +171,8 @@ function fakeSandbox(mode: unknown, own?: unknown): unknown {
 
 export class FakeAppServer {
   readonly received: Array<{ method: string; params: any; id?: number | string }> = [];
+  /** Every command approval answer, in order. */
+  readonly decisions: unknown[] = [];
   readonly threads = new Map<string, Thread>();
   /** Ids of ephemeral threads started (probes); none is ever kept. */
   readonly ephemeral: string[] = [];
@@ -197,6 +221,11 @@ export class FakeAppServer {
 
   calls(method: string): any[] {
     return this.received.filter((r) => r.method === method).map((r) => r.params);
+  }
+
+  /** Output that was still on its way when the process ended: written even after exit(). */
+  late(m: unknown): void {
+    this.toClient.write(JSON.stringify(m) + '\n');
   }
 
   private send(m: unknown): void {
@@ -277,7 +306,9 @@ export class FakeAppServer {
         // As codex 0.172: a start or resume param applies, unless a turn override ever set the sandbox:
         // then the thread keeps it and resume's param changes nothing.
         if (!t.sticky) t.sandbox = fakeSandbox(p.sandbox, this.opts.sandbox);
-        const page = p.initialTurnsPage ? { data: [...(t.turns ?? [])].reverse().slice(0, p.initialTurnsPage.limit ?? 10).map((x) => ({ ...x, items: [...x.items] })), nextCursor: null, backwardsCursor: null } : null;
+        // As codex 0.172: the "summary" view (the default) holds only a turn's first user message; "full" holds every one.
+        const full = p.initialTurnsPage?.itemsView === 'full';
+        const page = p.initialTurnsPage ? { data: [...(t.turns ?? [])].reverse().slice(0, p.initialTurnsPage.limit ?? 10).map((x) => ({ ...x, items: full ? [...x.items] : x.items.slice(0, 1) })), nextCursor: null, backwardsCursor: null } : null;
         return { thread: { id: t.id, status: { type: 'idle' } }, sandbox: t.sandbox, initialTurnsPage: page };
       }
       case 'thread/unsubscribe': {
@@ -286,6 +317,7 @@ export class FakeAppServer {
         return {};
       }
       case 'turn/start': {
+        if (this.opts.holdTurnStart) return new Promise(() => {});
         const t = this.threads.get(p.threadId);
         if (!t) throw { code: -32600, message: 'unknown thread' };
         if (p.sandboxPolicy) {
@@ -305,6 +337,13 @@ export class FakeAppServer {
         t.turns?.find((x) => x.id === t.turn!.id)?.items.push({ type: 'userMessage', id: this.id('u'), clientId: p.clientUserMessageId ?? null, content: p.input, steered: true });
         this.note('item/completed', { threadId: t.id, turnId: t.turn.id, item: { type: 'userMessage', id: this.id('u'), content: p.input } });
         return { turnId: t.turn.id };
+      }
+      case 'thread/inject_items': {
+        const t = this.threads.get(p.threadId);
+        if (!t) throw { code: -32600, message: 'unknown thread' };
+        if (this.opts.injectFails) throw { code: -32601, message: 'unknown method thread/inject_items' };
+        (t.injected ??= []).push(...p.items);
+        return {};
       }
       case 'thread/compact/start': {
         const t = this.threads.get(p.threadId);
@@ -388,6 +427,30 @@ export class FakeAppServer {
       this.note('item/completed', { ...base, item: { type: 'agentMessage', id, text: '1\n2\n3\n4\n5', phase: 'commentary' } });
       const extra = (t.turn?.steered ?? []).some((s) => /EXTRA/.test(s));
       await say(extra ? 'DONE EXTRA' : 'DONE');
+      return end('completed');
+    }
+    if ((m = /Run as 0\.172 the command `([^`]+)`/.exec(text))) {
+      const itemId = this.id('exec');
+      const command = `/usr/bin/bash -lc '${m[1]}'`;
+      const argv = m[1]!.split(' ');
+      this.note('item/started', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: 'inProgress' } });
+      const offered = ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: argv } }, 'cancel'];
+      let decision: unknown = 'accept';
+      if (!t.forSession?.has(command)) {
+        const r = await this.ask('item/commandExecution/requestApproval', { ...base, itemId, kind: 'command', command, cwd: '/tmp', reason: null, proposedExecpolicyAmendment: argv, availableDecisions: offered });
+        decision = r.decision;
+        this.decisions.push(decision);
+      }
+      const listed = offered.some((d) => JSON.stringify(d) === JSON.stringify(decision)) || (typeof decision === 'object' && decision !== null && 'acceptWithExecpolicyAmendment' in decision);
+      if (!listed && this.opts.refuseUnlisted) {
+        this.note('item/completed', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: 'failed', exitCode: null, processId: null, aggregatedOutput: null } });
+        await say('exec_command failed: approval request failed');
+        return end('completed');
+      }
+      if (decision === 'acceptForSession') (t.forSession ??= new Set()).add(command);
+      const ok = decision !== 'decline' && decision !== 'cancel';
+      this.note('item/completed', { ...base, item: { type: 'commandExecution', id: itemId, command, cwd: '/tmp', status: ok ? 'completed' : 'declined', exitCode: ok ? 0 : null, processId: ok ? 1 : null, aggregatedOutput: ok ? 'conformance\n' : null } });
+      await say(ok ? 'It printed: conformance' : 'The command was denied.');
       return end('completed');
     }
     if ((m = /Run the shell command `([^`]+)`/.exec(text))) {
@@ -479,6 +542,14 @@ export class FakeAppServer {
       this.note('item/completed', { ...base, item: { type: 'contextCompaction', id } });
       await say('compacted by itself');
       return end('completed');
+    }
+    if (/DONE THEN CRASH/.test(text)) {
+      await say('the work is done');
+      const kept = t.turns?.find((x) => x.id === turnId);
+      if (kept) kept.status = 'completed';
+      t.turn = null;
+      this.exit('panic: after the turn');
+      return;
     }
     if (/CRASH/.test(text)) {
       this.exit('panic: fake crash');

@@ -96,7 +96,7 @@ The runtime then starts fresh, **once**: it forgets the session id and seed, add
 
 ## 8. Process lost
 
-Codex agents share one app-server, and its end is mostly handled inside the Codex backend: a working agent's turn is carried on once after a restart (the runtime sees one turn and an info notice), an idle agent is told nothing and its thread reopens when next used. Only a second end during the carried-on turn, or a restart that keeps failing, reaches the runtime as `exited`, and then as below. See [When the app-server ends unexpectedly](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly).
+Codex agents share one app-server, and its end is mostly handled inside the Codex backend: a working agent's turn is carried on once after a restart (the runtime sees one turn and an info notice); a turn the person stopped (before the end, or while it waited) ends as interrupted with no notice, as a healthy one would; an idle agent is told nothing and its thread reopens when next used. Only a second end during the carried-on turn, a restart that keeps failing, or a reopen whose Codex commands fail ("Codex could not be started. Masthead's log has the details.") reaches the runtime as `exited`, and then as below. See [When the app-server ends unexpectedly](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly).
 
 If the session ends without Masthead asking (`closing` is false) and it is not a missing session, the runtime clears `unanswered` and the run text (after holding messages if it was the usage limit) and calls `host.processLost(agent, failure or 'The agent process ended unexpectedly.', usageLimit?)`. A failed `open()` and a refused slot come the same way. The conversation cancels the agent's open approvals and feeds `ProcessLost` to the machine: an error notice, the slot released, then a pause at the usage limit, or for a sub-agent a failure reported to its parent, or for the lead `waiting`/`idle`.
 
@@ -126,7 +126,7 @@ The same path relaunches a **stale** process. Settings the running process canno
 - **Without a process** the session is resumed quietly for it: a slot is taken (given up after 60 s with "No free place to run it came up within a minute; try again later."), nothing is sent and no status is set, so a finished agent stays `done`. Afterwards the process is closed again and the slot released, unless messages are waiting.
 - **Messages delivered meanwhile** wait in the backlog and are sent afterwards into the same process. An agent that is not live (a finished helper given new work) shows `queued` while its work waits behind the compaction, never `done`.
 - **The note.** If the compaction succeeded and the caller gave a `note`, it goes before the agent's next message, once. The conversation gives every helper one (who it is, who started it, its task, whom its final message reports to, which helpers still work for it); the lead gets none.
-- **Not a turn.** No `turnEnded`, no turn counted, the run text and the report debt untouched. The context size is read again afterwards.
+- **Between turns.** Compaction leaves the run text and report debt unchanged. Codex adds its own compaction turn to the count via `turnCounted()`. The runtime reads the context size again afterwards.
 
 ## Checked against a real Claude Code
 

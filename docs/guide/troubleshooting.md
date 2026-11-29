@@ -26,6 +26,8 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 | **SDK private binary** | A `[WARN]`, not a failure: an unused private copy of Claude Code was installed with Masthead. Harmless, but you can reinstall without it: run the install command from [Installing Masthead](installing.md) again (it includes `--os=none --cpu=none`). |
 | **Keep awake** | The tool that keeps the computer awake was not found, so it may sleep while agents work. On Linux: "Install systemd (systemd-inhibit), or keep the computer awake yourself". See [Keeping the computer awake](keeping-awake.md). |
 | **Log file** | Never a problem: where Masthead's own log is and how big it is (see [Masthead's own log](#mastheads-own-log) below). "made on the next start" means Masthead has not run since it was installed or updated. |
+| **Agent temporary folder path** | A `[WARN]` when the path is too long for browsers and other programs that make local sockets. Use the shorter on-disk cache path suggested by doctor. |
+| **Scratch folders** | How much the agents' scratch folders hold (their temporary files and browser profiles), and the three largest chats. A `[WARN]` past 5 GB. A chat's folder goes when you delete the chat, and when Masthead starts once the chat has been idle 7 days; delete chats you no longer need, or remove a chat's folder (the fix line names where they are) when none of its agents is working. |
 
 ## Common problems
 
@@ -151,16 +153,25 @@ Masthead asking (another program stopped it, or the computer ran out of memory),
 again within a few seconds:
 
 - An agent that was working gets this notice, and is asked to carry on where it was. For a helper,
-  the main chat shows the same line with the helper's name. Something it
-  had sent shortly before may be sent to it again, with a note to check before repeating work.
+  the main chat shows the same line with the helper's name. A message sent to the agent shortly
+  before, which Codex had not kept, is sent to it again, with a note to check before repeating work.
 - A permission card that was open goes away; the agent asks again if it still needs to.
 - Agents that were not working are told nothing; they pick up again the next time they are needed.
+- If you pressed **Stop** just before, or while Codex is being started again, the agent stops and is
+  not asked to carry on. If you sent a message to the main assistant while Codex was restarting,
+  that message stays in the chat and goes into its context for the next turn.
 
 "Codex stopped again while this agent was working" means it stopped a second time during the same
 piece of work: the agent is not asked to carry on twice, so send it a message to carry on. "Kept
-stopping when Masthead started it again" means Codex stopped three times within two minutes, so
-Masthead stopped trying; check that `codex` works in a terminal, then send a message to try again.
-Scripts that stop programs by name (for example `pkill -f codex`) also stop Masthead's Codex.
+stopping when Masthead started it again" means Codex stopped, or failed to start again, three times
+within two minutes, so Masthead stopped trying; check that `codex` works in a terminal, then send a
+message to try again. Scripts that stop programs by name (for example `pkill -f codex`) also stop
+Masthead's Codex.
+
+"Codex could not be started. Masthead's log has the details." means a Codex command Masthead runs
+before starting it failed. Run `codex` in a terminal to see whether it works. Masthead's log is in
+the system journal on Linux (`journalctl --user -u masthead`), in `~/Library/Logs/Masthead/masthead.log`
+on macOS, or in the terminal where you ran `masthead serve`.
 
 ### "Masthead needs Claude Code to work"
 

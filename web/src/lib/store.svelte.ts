@@ -792,7 +792,8 @@ export class Store {
     const page = this.pages[agentId];
     if (!this.convId || !page || !page.more || page.loading) return;
     page.loading = true;
-    this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    if (this.agents[agentId]?.archived) this.request({ t: 'archive_items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    else this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
   }
 
   newConversation(): void {
@@ -879,8 +880,9 @@ export class Store {
     this.send({ t: 'settings', settings: patch });
   }
 
-  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>): void {
-    if (!this.send({ t: 'permission', requestId, decision, answers })) return;
+  /** `extra`: a deny's note (`message`), or the chosen "don't ask again" rule (`standing`). */
+  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>, extra?: { message?: string; standing?: string }): void {
+    if (!this.send({ t: 'permission', requestId, decision, answers, ...extra })) return;
     this.pending = this.pending.filter((p) => p.id !== requestId);
   }
 

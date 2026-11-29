@@ -18,9 +18,11 @@ import {
 import { realTreeDeps, type TreeDeps } from '../proctree.js';
 import { startProgram, withoutServiceVars } from '../scoped.js';
 import { EFFORTS, type Effort, type Question } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, ScopeOutcome, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ModelInfo, PermissionAsk, ScopeOutcome, Session, SessionEvents, SessionSpec } from '../types.js';
 import { agentEnv } from './env.js';
 import { MCP_NAME, mcpServer } from './mcp.js';
+import { claudeStanding } from './standing.js';
+import { claudeCommands } from './commands.js';
 
 /** An async queue used as the input stream of a Claude Code session. */
 export class Channel<T> implements AsyncIterable<T> {
@@ -157,6 +159,11 @@ export class ClaudeBackend implements Backend {
   open(spec: SessionSpec, events: SessionEvents): Session {
     return new ClaudeSession(this.opts, spec, events);
   }
+
+  /** Its commands and skills for a folder (./commands.ts); tests that replace `query` get theirs from it. */
+  commands(cwd: string): Promise<BackendCommand[]> {
+    return claudeCommands(this.opts.path, cwd, this.opts.query);
+  }
 }
 
 export class ClaudeSession implements Session {
@@ -174,6 +181,7 @@ export class ClaudeSession implements Session {
   private turnError: string | undefined;
   private turnApiError: string | undefined;
   private context = 0;
+  private streamOutput = 0;
   /** With a scope: settles when the process has exited, with what its scope says when nobody asked it to end. */
   private procEnd: Promise<ScopeOutcome | null> | null = null;
   /**
@@ -296,20 +304,23 @@ export class ClaudeSession implements Session {
     // Masthead's own tools are checked by the conversation, not by the person.
     if (toolName.startsWith(`mcp__${MCP_NAME}__`)) return { behavior: 'allow', updatedInput: input };
     const isQuestion = toolName === 'AskUserQuestion';
+    const standing = isQuestion ? null : claudeStanding(o.suggestions);
     const ask: PermissionAsk = {
       kind: isQuestion ? 'question' : toolName === 'Bash' ? 'command' : toolName === 'Edit' || toolName === 'Write' || toolName === 'NotebookEdit' ? 'file' : 'tool',
       toolName,
       input,
       title: o.title,
       description: o.description ?? o.decisionReason,
-      canAlways: !isQuestion && (o.suggestions?.length ?? 0) > 0,
+      canAlways: !!standing,
+      ...(standing ? { standing: [standing.option] } : {}),
       questions: isQuestion && Array.isArray(input.questions) ? (input.questions as Question[]) : undefined,
       signal: o.signal,
     };
     const a = await this.ev.askPermission(ask);
     if (a.decision === 'deny') return { behavior: 'deny', message: a.message || 'The person declined this.' };
     if (isQuestion && a.answers) return { behavior: 'allow', updatedInput: { ...input, answers: a.answers } };
-    if (a.decision === 'always' && o.suggestions?.length) return { behavior: 'allow', updatedInput: input, updatedPermissions: o.suggestions };
+    // Only the rule shown to the person, for this session (claude/standing.ts), never Claude Code's whole suggestion.
+    if (a.decision === 'always' && standing) return { behavior: 'allow', updatedInput: input, updatedPermissions: standing.updates };
     return { behavior: 'allow', updatedInput: input };
   }
 
@@ -520,6 +531,7 @@ export class ClaudeSession implements Session {
 
   private stream(e: Record<string, any>): void {
     if (e.type === 'message_start') {
+      this.streamOutput = 0;
       const u = e.message?.usage;
       if (u) {
         this.context = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -527,9 +539,11 @@ export class ClaudeSession implements Session {
       }
     } else if (e.type === 'message_delta') {
       const out = e.usage?.output_tokens;
-      if (typeof out === 'number') {
-        this.context += out;
-        this.ev.usage({ context: this.context, output: out });
+      if (typeof out === 'number' && out > this.streamOutput) {
+        const added = out - this.streamOutput;
+        this.streamOutput = out;
+        this.context += added;
+        this.ev.usage({ context: this.context, output: added });
       }
     } else if (e.type === 'content_block_start') {
       const t = e.content_block?.type;
@@ -542,6 +556,8 @@ export class ClaudeSession implements Session {
   }
 
   private result(m: Record<string, any>): void {
+    // /clear returns a new session id, even when it runs in the same CLI process.
+    if (typeof m.session_id === 'string') this.ev.sessionStarted(m.session_id);
     const c = this.compacting;
     const started = [...this.started];
     this.started.clear();
@@ -579,10 +595,13 @@ export class ClaudeSession implements Session {
     }
     const text = typeof m.result === 'string' && m.result ? m.result : this.turnText;
     const apiError = this.turnApiError;
+    // No model request and none of our messages (num_turns 0, sdk.d.ts): seen live as the first result of
+    // a resume whose background command a stop ended. Claude Code does not count it as a turn either.
+    const empty = m.num_turns === 0 && named.length === 0 && !interrupted && !error && !apiError;
     this.turnText = '';
     this.turnError = undefined;
     this.turnApiError = undefined;
     this.interrupted = false;
-    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted });
+    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted, ...(empty ? { empty } : {}) });
   }
 }

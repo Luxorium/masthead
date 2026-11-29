@@ -9,6 +9,8 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | File | Explained on | Also see |
 |---|---|---|
 | `server/core/ask.ts` | [server/core/tools.ts](Source-Core-Tools.md): [ask_person](Source-Core-Tools.md#ask_person-servercoreaskts) | [server/core/conversation.ts](Source-Core-Conversation.md#the-leads-question-ask_person), [Permissions and questions](Permissions-and-Questions.md) |
+| `server/core/approvals.ts` | [Approval answers](Permissions-and-Questions.md#the-answer) | |
+| `server/core/commands.ts` | [Team rules](Team-Rules.md): [Commands typed in the message box](Team-Rules.md#commands-typed-in-the-message-box), [The menu](Team-Rules.md#the-menu-menucommands) | [Safety model](Safety-Model.md#15-commands-typed-in-the-message-box), [checkCommand](Source-App.md#checkcommandbackend-cwd-text) |
 | `server/core/conversation.ts` | [server/core/conversation.ts](Source-Core-Conversation.md): [ConversationHost](Source-Core-Conversation.md#conversationhost), [Clock](Source-Core-Conversation.md#clock), [Creating, restoring, saving](Source-Core-Conversation.md#creating-restoring-saving), [Actions by the person](Source-Core-Conversation.md#actions-by-the-person), [AgentHost implementation](Source-Core-Conversation.md#agenthost-implementation), [The state machine](Source-Core-Conversation.md#the-state-machine), [Clocks and the shared timer](Source-Core-Conversation.md#clocks-and-the-shared-timer), [Waiting for an answer](Source-Core-Conversation.md#waiting-for-an-answer), [The lead's question](Source-Core-Conversation.md#the-leads-question-ask_person), [TeamActions implementation](Source-Core-Conversation.md#teamactions-implementation), [Constants](Source-Core-Conversation.md#constants) | [State machine](State-Machine.md), [Team rules](Team-Rules.md) |
 | `server/core/machine.ts` | [server/core/machine.ts](Source-Core-Machine.md): [Types](Source-Core-Machine.md#types), [Constants](Source-Core-Machine.md#constants), [Helpers](Source-Core-Machine.md#helpers), [step()](Source-Core-Machine.md#stepprev-ev-ctx) | [State machine](State-Machine.md) |
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
@@ -22,15 +24,19 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `server/backends/claude/commands.ts` | [commands.ts](Source-Backend-Claude.md#commandsts) | [BackendCommand](Backend-Interface.md#backendcommand-line-207), [Team rules](Team-Rules.md#commands-typed-in-the-message-box) |
 | `server/backends/claude/env.ts` | [env.ts](Source-Backend-Claude.md#envts) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/claude/mcp.ts` | [mcp.ts](Source-Backend-Claude.md#mcpts) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/claude/session.ts` | [session.ts](Source-Backend-Claude.md#sessionts) | [Backend-Interface](Backend-Interface.md) |
+| `server/backends/claude/standing.ts` | [Standing rules](Permissions-and-Questions.md#standing-rules) | |
 | `server/backends/codex/cli.ts` | [Detection](Source-Backend-Codex.md#detection-detect), [Process-tree stop](Source-Backend-Codex.md#process-tree-stop) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/families.ts` | [The generated Codex team](Source-Backend-Codex.md#the-generated-codex-team) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/generate-protocol.mjs` | [What is experimental](Source-Backend-Codex.md#what-is-experimental) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/index.ts` | [How Codex is driven](Source-Backend-Codex.md#how-codex-is-driven), [Events](Source-Backend-Codex.md#events) | [Backend-Interface](Backend-Interface.md) |
+| `server/backends/codex/standing.ts` | [Standing rules](Permissions-and-Questions.md#standing-rules) | |
 | `server/backends/codex/protocol/**` | [What is experimental](Source-Backend-Codex.md#what-is-experimental) | [Backend-Interface](Backend-Interface.md) |
 | `server/backends/codex/rpc.ts` | [How Codex is driven](Source-Backend-Codex.md#how-codex-is-driven) | [Backend-Interface](Backend-Interface.md) |
+| `server/backends/codex/skills.ts` | [Skills: commands(cwd) and skills.ts](Source-Backend-Codex.md#skills-commandscwd-and-skillsts) | [BackendCommand](Backend-Interface.md#backendcommand-line-207), [Team rules](Team-Rules.md#commands-typed-in-the-message-box) |
 | `server/backends/codex/testing/fake-app-server.ts` | [What was verified and how](Source-Backend-Codex.md#what-was-verified-and-how) | [Source-Tests](Source-Tests.md) |
 | `server/backends/fake/index.ts` | [FakeBackend](Source-Backend-Fake.md#fakebackend-indexts), [FakeSession](Source-Backend-Fake.md#fakesession-indexts) | [Source-Tests](Source-Tests.md) |
 | `server/backends/fake/script.ts` | [The script](Source-Backend-Fake.md#the-script-scriptts-plan), [Selection](Source-Backend-Fake.md#selection) | [Source-Tests](Source-Tests.md) |
@@ -45,9 +51,11 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
-| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
+| `server/app/app.ts` | [Source-App](Source-App.md): [handle](Source-App.md#handleclient-raw-the-gate), [remoteMessage](Source-App.md#remotemessage-remote-access-and-profile-messages), [composerMessage](Source-App.md#composermessage-the-message-boxs-menus), [checkCommand](Source-App.md#checkcommandbackend-cwd-text), [search](Source-App.md#searching-saved-chats-searchts), [dispatch](Source-App.md#dispatch-the-version-1-messages), [Validation helpers](Source-App.md#validation-helpers), [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Security model](Security-Model.md) |
 | `server/app/search.ts` | [Source-App](Source-App.md#searching-saved-chats-searchts) | [Browser/server protocol](Browser-Server-Protocol.md#page--server), [MessageHits](Source-Web-Components.md#messagehitssvelte) |
 | `server/app/clients.ts` | [Source-Clients](Source-Clients.md): [admit](Source-Clients.md#admitclient-msg-the-gate), [Sessions](Source-Clients.md#sessions-version-0-1-and-2), [Rings](Source-Clients.md#rings-seq-byte-cap-and-epoch), [Drafts](Source-Clients.md#drafts-deltas-and-draft_end) | [Browser/server protocol](Browser-Server-Protocol.md) |
+| `server/app/composer.ts` | [Source-App](Source-App.md): [ComposerCommands](Source-App.md#serverappcomposerts-composercommands) | [composerMessage](Source-App.md#composermessage-the-message-boxs-menus), [Team rules](Team-Rules.md#commands-typed-in-the-message-box) |
+| `server/app/files.ts` | [Source-App](Source-App.md): [the @ file search](Source-App.md#serverappfilests-the--file-search) | [Security model](Security-Model.md#the--file-search) |
 | `server/remote/access.ts` | [Source-Remote-Access](Source-Remote-Access.md): [setEnabled](Source-Remote-Access.md#setenabledon), [reconcile](Source-Remote-Access.md#reconcile), [state](Source-Remote-Access.md#state) | [Remote access](Remote-Access.md) |
 | `server/remote/authorise.ts` | [Source-Remote-Access](Source-Remote-Access.md): [authorise](Source-Remote-Access.md#authorisefacts-deps), [allowedMessage](Source-Remote-Access.md#allowedmessagerole-type-and-the-role-table) | [Security model](Security-Model.md) |
 | `server/remote/registry.ts` | [Source-Remote-Registry](Source-Remote-Registry.md): [Asking](Source-Remote-Registry.md#asking-requestid-address), [Checking a token](Source-Remote-Registry.md#checking-a-token-checknodeid-token-address-and-owneroftoken), [Audit log](Source-Remote-Registry.md#audit-log-audite-and-readauditlimit--100) | [Remote access](Remote-Access.md) |
@@ -84,6 +92,8 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `server/service/systemd.ts` | [Service](Source-Service.md): [systemd.ts](Source-Service.md#systemdts) | [Platforms](Platforms.md#background-service) |
 | `server/service/laststop.ts` | [Service](Source-Service.md#laststopts) | |
 | `server/service/scratch.ts` | [Service](Source-Service.md#scratchts) | [Security model](Security-Model.md#in-short-how-masthead-stays-safe) |
+| `server/runtime/meter.ts` | [Usage meter](Source-Runtime.md#usage-meter) | [Storage](Storage-on-Disk.md#format-2) |
+| `server/service/scratch-size.ts` | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) | [Service](Source-Service.md#scratchts) |
 | `server/service/usage.ts` | [Service](Source-Service.md#usagets) | |
 | `server/service/scopes.ts` | [Service](Source-Service.md#scopests) | [Platforms](Platforms.md#agents-programs-in-their-own-groups), [Agent life cycle](Agent-Life-Cycle.md#9-stop-end-dispose), [Doctor](Source-Doctor.md) |
 | `server/service/logfile.ts` | [Service](Source-Service.md#logfilets) | [server/paths.ts](Source-Paths.md), [Platforms](Platforms.md#background-service) |
@@ -94,6 +104,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `shared/composer.ts` | [shared/composer.ts](Source-Shared-Protocol.md#sharedcomposerts) | [Browser/server protocol](Browser-Server-Protocol.md#the-message-boxs-menus-030) |
 | `shared/protocol-v2.ts` | [shared/protocol.ts and shared/protocol-v2.ts](Source-Shared-Protocol.md) | [Browser/server protocol](Browser-Server-Protocol.md), [Source-Clients](Source-Clients.md) |
 | `shared/protocol.ts` | [shared/protocol.ts and shared/protocol-v2.ts](Source-Shared-Protocol.md) | [Team profiles and settings](Team-Profiles-and-Settings.md) |
 | `shared/toolline.ts` | [shared/toolline.ts](Source-Shared-Toolline.md) | |
@@ -115,6 +126,8 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `web/src/lib/FolderPicker.svelte` | [Web Components](Source-Web-Components.md#folderpickersvelte) |  |
 | `web/src/lib/LeanNotice.svelte` | [Web Components](Source-Web-Components.md#leannoticesvelte) | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) |
 | `web/src/lib/PermissionCard.svelte` | [Web Components](Source-Web-Components.md#permissioncardsvelte) |  |
+| `web/src/lib/ApprovalActions.svelte` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
+| `web/src/lib/approval-words.ts` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
 | `web/src/lib/SettingsMenu.svelte` | [Web Components](Source-Web-Components.md#settingsmenusvelte) |  |
 | `web/src/lib/SettingsView.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |  |
 | `web/src/lib/Sidebar.svelte` | [Web Components](Source-Web-Components.md#sidebarsvelte) |  |
@@ -122,6 +135,9 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `web/src/lib/TeamPanel.svelte` | [Web Components](Source-Web-Components.md#teampanelsvelte) |  |
 | `web/src/lib/Transcript.svelte` | [Web Components](Source-Web-Components.md#transcriptsvelte) |  |
 | `web/src/lib/UsageMeter.svelte` | [Web Components](Source-Web-Components.md#usagemetersvelte) |  |
+| `web/src/lib/composer/SuggestMenu.svelte` | [Web Components](Source-Web-Components.md#suggestmenusvelte) | [Composer](Source-Web-Components.md#composersvelte) |
+| `web/src/lib/composer/menus.svelte.ts` | [Web Components](Source-Web-Components.md#composermenussveltets) | [Browser/server protocol](Browser-Server-Protocol.md#the-message-boxs-menus-030) |
+| `web/src/lib/composer/suggest.ts` | [Web Components](Source-Web-Components.md#composersuggestts) |  |
 | `web/src/lib/find/ChatMenu.svelte` | [Web Components](Source-Web-Components.md#chatmenusvelte) | [Web Front End](Source-Web-Front-End.md#signed-in-layout) |
 | `web/src/lib/find/ChatSearch.svelte` | [Web Components](Source-Web-Components.md#chatsearchsvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte) |
 | `web/src/lib/find/CopyAnswer.svelte` | [Web Components](Source-Web-Components.md#copyanswersvelte) | [Transcript items](Source-Web-Components.md#transcript-items) |
@@ -183,6 +199,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `web/src/main.ts` | [Web Front End](Source-Web-Front-End.md#the-entry-script-maints) |  |
 | `web/test/compact-history.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web Components](Source-Web-Components.md#compacthistorysvelte) |
 | `web/test/compact.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/composer-menus.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#composersvelte) |
 | `web/test/agent-groups.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Configuration and settings](Configuration-and-Settings.md) |
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -198,6 +215,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `web/test/guard-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Team rules](Team-Rules.md#message-guard) |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
+| `web/test/approval-actions.test.ts` | [Approval controls](Source-Web-Components.md#approvalactionssvelte-and-approval-wordsts) | |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/progress.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | |
@@ -253,12 +271,14 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 |---|---|---|
 | `test/compact-app.test.ts` | [Tests](Source-Tests.md), [Source-App](Source-App.md): [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Remote access](Remote-Access.md) |
 | `test/compact.live.ts` | [Claude Code: test/compact.live.ts](Live-Tests.md#claude-code-testcompactlivets) | [Source-Runtime](Source-Runtime.md#compaction-compact) |
+| `test/composer.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Team rules](Team-Rules.md#commands-typed-in-the-message-box), [Source-App](Source-App.md#composermessage-the-message-boxs-menus) |
 | `test/tidy.test.ts` | Unit tests of the tidying triggers, a helper's own compaction and the must-nevers on the fake backend: [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/tidy.live.ts` | Live test on real Claude Code (Haiku): a lead in one long turn and a repeatedly woken helper both get tidied, with low thresholds: [Live tests](Live-Tests.md) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
 | `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |
+| `test/approvals.test.ts` | [Approval answers](Permissions-and-Questions.md#the-answer) | |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -266,6 +286,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `test/backpressure.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/characterisation.test.ts` | [Tests](Source-Tests.md) | [Storage on disk](Storage-on-Disk.md) |
 | `test/codex-app.live.ts` | [Codex: `test/codex-app.live.ts`](Live-Tests.md#codex-testcodex-applivets) | [Source-Backend-Codex](Source-Backend-Codex.md#running-the-codex-live-tests) |
+| `test/codex-home-guard.ts` | [Codex live test](Live-Tests.md#codex-testcodex-applivets) | |
 | `test/codex-compact.live.ts` | [Codex: `test/codex-compact.live.ts`](Live-Tests.md#codex-testcodex-compactlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#compaction-compact) |
 | `test/codex-restart.live.ts` | [Codex: `test/codex-restart.live.ts`](Live-Tests.md#codex-testcodex-restartlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
 | `test/codex-restart-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
@@ -305,13 +326,16 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 | `test/service-health.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md) |
 | `test/restart.test.ts` | [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart) | [Tests](Source-Tests.md) |
 | `test/review-restart.test.ts` | [Runtime](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Tests](Source-Tests.md) |
+| `test/costs.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Usage meter](Source-Runtime.md#usage-meter) |
 | `test/scratch-app.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scratchts) |
+| `test/scratch-size.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) |
 | `test/scopes.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scopests) |
 | `test/scopes-runtime.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Service](Source-Service.md#scopests) |
 | `test/codex-scope.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Codex backend](Source-Backend-Codex.md) |
 | `test/scoped.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [server/backends/scoped.ts](Backend-Interface.md#serverbackendsscopedts) |
 | `test/logfile.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#logfilets) |
 | `test/restart.live.ts` | [Live tests](Live-Tests.md#claude-code-testrestartlivets) | [Restarting the app](Walkthrough-Restarting-the-App.md) |
+| `test/costs.live.ts` | [Live tests](Live-Tests.md#claude-code-testcostslivets) | |
 | `test/settings.live.ts` | [Live tests](Live-Tests.md#claude-code-testsettingslivets) | |
 | `test/scopes.live.ts` | [Live tests](Live-Tests.md#claude-code-and-systemd-testscopeslivets) | [Service](Source-Service.md#scopests) |
 

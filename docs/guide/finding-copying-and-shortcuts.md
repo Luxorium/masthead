@@ -28,15 +28,16 @@ and nothing matched a title, the list says **Searching messages…**.
 - It searches your messages, the agents' answers, and the tasks, reports and messages between
   agents, in the main chat and in each helper's chat. It does not search the agents' thinking or tool
   calls.
-- It looks at the newest 400 entries of each chat and of each helper's chat. Tool calls and thinking
-  count among them, so in a busy chat that is fewer messages.
+- It looks at the newest 400 entries of each chat and of each helper's chat, up to 2 MiB per transcript.
+  Tool calls and thinking count among them, so in a busy chat that is fewer messages.
 - It shows at most 20 chats, newest first, with one message each: the most recent that matches,
   looking in the main chat first.
 - **Needs you** and **Working** apply to these chats too.
-- When it stopped early (it found 20 chats, or you have very many), it says **There may be more. Add
+- When it stopped early (it found 20 chats, reached a byte or time limit, or you have very many), it says **There may be more. Add
   a word to narrow the search.**
 - Press a result to open its chat (the helper's chat, if the words were there). If the message is
-  among the newest ones the chat shows when it opens, Masthead scrolls to it and highlights it.
+  among the newest ones the chat shows when it opens, Masthead scrolls to it and highlights it. Otherwise
+  it tells you to use **Show earlier** to find it.
 - **No chats match.** shows only once the message search has found nothing too.
 - It needs a connection to the computer. It only reads your saved chats: nothing is stored or changed,
   and your words are not written to any log.

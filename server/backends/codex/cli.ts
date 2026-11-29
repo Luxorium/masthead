@@ -198,6 +198,19 @@ export function nativeAgentTools(names: string[]): string[] {
   return names.filter((n) => /^collaboration(\.|$)/.test(n) || /(^|\.)(spawn_agent|wait_agent|followup_task|interrupt_agent)$/.test(n));
 }
 
+/**
+ * A Codex command failed. `detail` is the end of its own output, for Masthead's log only: it may hold
+ * terminal codes or any text, so a chat or the page shows Masthead's words instead (see CodexBackend).
+ */
+export class CodexCliError extends Error {
+  constructor(
+    message: string,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
 export interface PreparedCatalog {
   file: string;
   models: CatalogModel[];
@@ -206,7 +219,7 @@ export interface PreparedCatalog {
 /** Writes the catalogue without multi-agent to `dir` (regenerated on every app-server start). */
 export async function prepareCatalog(run: RunCli, path: string, env: Record<string, string | undefined>, dir: string): Promise<PreparedCatalog> {
   const r = await run(path, ['debug', 'models'], env);
-  if (r.code !== 0) throw new Error(`codex debug models failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  if (r.code !== 0) throw new CodexCliError('codex debug models failed.', r.stderr || r.stdout);
   let parsed: unknown;
   try {
     parsed = JSON.parse(r.stdout);
@@ -232,7 +245,7 @@ export function catalogArgs(file: string): string[] {
  */
 export async function nativeToolsFor(run: RunCli, path: string, env: Record<string, string | undefined>, file: string, model: string): Promise<string[]> {
   const r = await run(path, ['debug', 'prompt-input', ...catalogArgs(file), '-c', `model=${JSON.stringify(model)}`, 'hi'], env);
-  if (r.code !== 0) throw new Error(`codex debug prompt-input failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  if (r.code !== 0) throw new CodexCliError('codex debug prompt-input failed.', r.stderr || r.stdout);
   let rendered: unknown;
   try {
     rendered = JSON.parse(r.stdout);

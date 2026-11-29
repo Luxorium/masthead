@@ -75,6 +75,22 @@ test('compact: the state and the archived agents are broadcast on every change',
   app.shutdown();
 });
 
+test('compact: the chat list omits tidying history; opening the chat includes it', () => {
+  const { app, conv, got, local } = setup();
+  const history = [{ at: 100, ms: 12, trigger: 'person', outcome: 'done', archived: ['b'], compacted: ['l'], failed: [] }];
+  const meta = conv as unknown as { meta: { compactHistory: unknown } };
+  meta.meta.compactHistory = history;
+  app.metaChanged(conv as never);
+  const list = got.findLast((m) => m.t === 'conversations')!;
+  const metas = list.conversations as Array<Record<string, unknown>>;
+  assert.equal(Object.hasOwn(metas[0]!, 'compactHistory'), false);
+  got.length = 0;
+  app.handle(local, { t: 'open', convId: 'x' });
+  const opened = got.find((m) => m.t === 'conversation')!;
+  assert.deepEqual((opened.conv as { compactHistory: unknown }).compactHistory, history);
+  app.shutdown();
+});
+
 test('compact: roles: approve may answer and cancel the card, read may only view archived transcripts', () => {
   const { app, calls } = setup();
   const device = (role: 'approve' | 'read') => {

@@ -226,6 +226,13 @@ export const T = {
     finishedGroup: (n: number, names: string) => `${n} finished: ${names}`,
     mainAssistant: 'Main assistant',
     memory: (pct: number) => `Memory used: ${pct}%`,
+    outputEstimate: 'Older output counts may be too high.',
+    cost: (value: string) => `Reported cost ${value}`,
+    costHelp: 'An estimate from the agent program. Subscription usage does not incur this charge.',
+    costUncertain: 'Older cost may be too high.',
+    costPartial: 'An interrupted turn may be missing cost.',
+    noCost: 'No cost reported.',
+    codexCost: 'Codex does not report cost.',
     memoryDetail: (used: string, max: string, out: string) => `${used} of ${max} tokens. All agents have written ${out}.`,
     folder: 'Folder',
     stop: (name: string) => `Stop ${name}`,
@@ -400,10 +407,39 @@ export const T = {
     several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
+    /** From an older server that does not say what "always" covers. */
     always: 'Allow for this session',
     alwaysTitle: 'Allow, and stop asking for this in this session',
     showDetails: 'Show details',
     hideDetails: 'Hide details',
+    cancel: 'Cancel',
+    /** Opens the note field under an approval card. */
+    denyNote: 'Deny with a note…',
+    noteLabel: (name: string) => `Tell ${name} what to do instead (optional)`,
+    noteKeys: 'Enter denies; Shift+Enter starts a new line.',
+    noteCount: (n: number, max: number) => `${n} of ${max} characters`,
+    noteSend: 'Deny and send note',
+    /** Opens what "don't ask again" would cover. */
+    dontAsk: 'Don’t ask again…',
+    dontAskHead: 'Allow, and don’t ask again for:',
+    whereKeep: 'Where to keep it',
+    allowStanding: 'Allow and don’t ask again',
+  },
+
+  /** What a "don't ask again" rule covers and where it is kept (the approval card). */
+  standing: {
+    command: 'This exact command:',
+    prefix: 'Any command starting with:',
+    tool: 'Every use of:',
+    site: 'Fetching pages from:',
+    read: 'Reading files in:',
+    edit: 'Changing files in:',
+    file: 'Changes to:',
+    where: {
+      session: (name: string) => `For ${name} only, until it stops or restarts.`,
+      thread: (name: string) => `For ${name} only, until Codex or Masthead restarts.`,
+      codexRules: (_name: string) => 'Saved in your Codex rules: every Codex session on this computer, from now on, also outside Masthead.',
+    },
   },
 
   device: {
@@ -675,6 +711,7 @@ export const T = {
       removesBreak: 'Removes the line break at the end.',
       nothing: 'No change.',
     },
+    lineEnding: { crlf: 'CRLF', none: 'No line break' },
     spaces: 'Some lines differ only in spaces or tabs. In those lines · is a space and → is a tab.',
     /** A failed or denied change on its closed line: what it would have done (several files). */
     changeFiles: (n: number) => `Change ${n} files`,
@@ -742,14 +779,13 @@ export const T = {
     archivedNote: 'This helper was archived when the team was tidied. You can read its chat; to give it work again, restore it.',
     restore: 'Restore',
     restoreTitle: 'Bring this helper back into the team',
-    slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
     /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
     tokens: 'Tidy an assistant’s memory when it reaches',
     tokensChoice: (amount: string) => `${amount} tokens`,
     tokensDefault: (amount: string) => `${amount} tokens (default)`,
-    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    tokensHelp: 'With automatic tidying on, Masthead checks the main assistant at the end of a reply and helpers between jobs. With it off, this size helps the main assistant decide when to suggest /compact.',
     /** The tidying history in the team panel (store.compactHistory). */
     historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
     historyArchived: (n: number) => `archived ${n}`,
@@ -767,7 +803,7 @@ export const T = {
     },
     /** What set a run off (CompactTrigger). */
     triggers: {
-      person: 'You typed /compact',
+      person: 'Someone sent /compact',
       'turn-end': 'The main assistant finished a reply',
       report: 'A helper’s report reached the main assistant',
       finished: 'A helper finished its work',
@@ -785,6 +821,19 @@ export const T = {
     held: (n: number, time: string) => `${plural(n, 'message', 'messages')} held back, the last at ${time}.`,
     help: 'Allow more lets them carry on and doubles the limit for this chat.',
     allow: 'Allow more',
+  },
+
+  /** The message box's menus: `/` for commands, `@` for files. */
+  menus: {
+    commands: 'Commands',
+    files: 'Files in this chat’s folder',
+    looking: 'Looking…',
+    lookingCommands: 'Looking for more commands…',
+    noFiles: 'No matching files',
+    fileError: (reason: string) => `Could not search files: ${reason}`,
+    announcement: (status: string) => `Suggestions: ${status}`,
+    more: 'More files match: keep typing to narrow it down',
+    found: (n: number) => (n === 1 ? '1 suggestion' : `${n} suggestions`),
   },
 
   errors: {

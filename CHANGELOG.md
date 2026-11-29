@@ -2,7 +2,77 @@
 
 ## 0.3.0-beta.1
 
-A pre-release, in development.
+A pre-release. Install from the GitHub release's `.tgz` and `SHA256SUMS`. The stable release
+remains 0.2.0.
+
+<!-- Maintainers: reconcile these notes with the final merged beta before tagging.
+The release workflow uses this section as the GitHub release notes. -->
+
+### Teams and chats
+
+- Choose Claude Code or Codex for each level of a team. Existing agents keep their program.
+  Only the main assistant's program has to be ready to start a team. Team rows and usage meters
+  distinguish the two programs in a mixed chat.
+- When the main assistant offers choices, answer from the card above the message box or type a
+  reply. The card survives a restart, and waiting for an answer releases the assistant's turn.
+- Search chats by title, folder, or recent messages, including helpers' messages. Filter to
+  **Needs you** or **Working** and see the number of waiting answers in the browser tab title.
+- Copy a full answer or export the open transcript as Markdown. Press **?** to see keyboard
+  shortcuts. Single-key shortcuts can be turned off.
+- Tool details and approval cards show readable file changes and shell commands. Long previews
+  say what they omit and have a details view. Invisible and direction-changing characters are
+  marked explicitly. Whole-file writes show the proposed new text.
+
+### Long runs and recovery
+
+- On Linux with the systemd user service and cgroup v2, Claude Code agents run in separate
+  scopes. An optional per-agent memory limit can stop the affected agent. A separate opt-in
+  keeps browsers and servers the agent started across a Masthead restart. Codex's shared
+  app-server has its own scope and still restarts with Masthead.
+- If the shared Codex app-server exits unexpectedly, Masthead starts it again and gives
+  interrupted turns one chance to carry on. Idle threads reopen when needed. Transcripts
+  receive a short notice instead of app-server diagnostics.
+- Codex helpers can be compacted between turns, and Codex's own compactions appear in the
+  transcript. Masthead also checks for tidying when helpers finish or report and on a timer.
+  Helpers can be tidied between jobs, and the Team panel shows what each tidying run did.
+- Masthead keeps a small rotating log in the data folder. On Linux, `masthead doctor` reports
+  agent process groups and estimates service memory without treating the page cache as agent
+  memory.
+
+<!-- The next sections are pending integration. Confirm each bullet on the final merged commit. -->
+
+- Agents can wait for incoming work without polling. A waiting helper can release its slot
+  and resume when there is work and capacity. The Team panel shows queued helpers, their
+  wait times and controls to change capacity.
+- A message-rate guard replaces the lifetime 1,000-message cap. Review the notice and
+  increase the limit for that chat if needed. Helpers waiting on background commands report
+  that they are still waiting after 10 minutes, and there is an optional timeout.
+- Correct cost totals when Claude Code resumes and avoid double-counting Codex output tokens.
+  Older costs are flagged if they cannot be recovered. The Team panel's advanced details show
+  reported cost. Each agent gets its own shorter scratch folder, and `masthead doctor` reports
+  scratch usage.
+
+### Composer and permissions
+
+- Type **/** to find supported commands and skills for the current agent program. Type **@**
+  to pick a relative file path under the chat's working folder.
+- Deny an approval with a note. Standing approvals show the action they cover and where
+  they are kept. Claude Code rules apply in the current session. Codex offers a session
+  choice and a separate option to save a rule in Codex.
+- Folder checks show relevant configuration before an agent uses a new folder or sees
+  changes to the configuration of a previously accepted folder.
+
+### Updating and known limits
+
+- The release install instructions and `masthead doctor` now point to checksum-verified
+  local tarballs for npm 12. See the [install guide](https://github.com/Luxorium/masthead/blob/main/docs/guide/installing.md).
+- Running work is interrupted by an update. Back up your data before changing release channels.
+  If you update from 0.2.0 and start Masthead at login, run `masthead service install` once to
+  refresh the service. See the [update and downgrade guide](https://github.com/Luxorium/masthead/blob/main/docs/guide/updating-and-your-data.md).
+- Search scans a limited part of each transcript. Jumping to a result depends on the entries
+  already loaded, and an export omits work still being written.
+- Diffs describe individual tool calls. Codex still uses its experimental app-server.
+  The availability of process isolation and memory limits depends on your platform and launch method.
 
 ## 0.2.1-beta.1
 

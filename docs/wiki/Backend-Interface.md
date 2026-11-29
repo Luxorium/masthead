@@ -12,7 +12,7 @@ Backends in 0.2.0:
 
 ## `server/backends/types.ts`
 
-### `Backend` (line 243)
+### `Backend` (line 261)
 
 | Member | Meaning |
 |---|---|
@@ -20,9 +20,23 @@ Backends in 0.2.0:
 | `detect()` | What is installed: a `BackendInfo`. |
 | `models()` | The models this backend offers: `ModelInfo[]`. |
 | `open(spec, events)` | Starts a `Session`. Must not throw for an ordinary failure: it reports `events.exited({ failure })` instead. |
+| `commands?(cwd)` | Optional (0.3.0): what a message starting with `/name` or `$name` runs in a session in `cwd`, as `BackendCommand[]` (below). Sends no message, saves nothing and runs no hooks; rejects when it cannot tell. Used for the message box's `/` menu and for the command check on `send` ([server/core/commands.ts](Team-Rules.md#commands-typed-in-the-message-box)). Claude Code and Codex have it, and the fake. |
 | `dispose?()` | Optional: stops shared processes (for example one app-server per backend) when the app shuts down. |
 
 `BackendId` is `'claude-code' | 'codex' | 'fake'` or any other string.
+
+### `BackendCommand` (line 207)
+
+One command or skill the agent program runs when a message starts with it (0.3.0).
+
+| Field | Meaning |
+|---|---|
+| `name` | Without its leading character. |
+| `description` | One line from the program. |
+| `hint?` | What to type after it, for example `<file>`. |
+| `aliases?` | Other names that run it. |
+| `builtin` | The program's own (built in or bundled), not one the person added. The team rules pass only a few built-ins. |
+| `prefix` | How a message runs it: `'/'` (Claude Code) or `'$'` (a Codex skill). |
 
 ### `BackendInfo` (line 12)
 
@@ -106,8 +120,8 @@ The fake's flags can be overridden per instance (`new FakeBackend({ caps })`), w
 | `canAskPerson` | `false` for every non-lead. Codex answers a non-lead's `request_user_input` empty, and the fake's `[[question]]` replies without asking; Claude Code no longer reads it, since `AskUserQuestion` is disallowed for every agent. The lead asks with the team tool `ask_person` instead. |
 | `permissionMode` | The backend's mode name. |
 | `lean` | Skip the person's own MCP servers. |
-| `dirs?` | Folders outside `cwd` the agent may use without asking: the conversation's scratch folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |
-| `env` | Extra environment variables (the scratch folder as `TMPDIR`, only when `caps.sessionEnv`). The adapter builds the process environment and adds or removes no credentials. |
+| `dirs?` | Folders outside `cwd` the agent may use without asking: the agent's temporary folder, the chat's shared folder and an existing legacy folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |
+| `env` | Extra environment variables (the agent's own scratch folder as `TMPDIR`, only when `caps.sessionEnv`). The adapter builds the process environment and adds or removes no credentials. |
 | `memoryWindow?` | New in 0.3.0. The memory window the program should work with, in tokens: it compacts by itself (also mid-turn) near its end. Set only for the lead while automatic tidying is on, to `programWindow(compactTokens)` from `server/core/tidy.ts` ([Compact team](Compact-Team.md#the-leads-program-window)). Read at launch only; the runtime relaunches the process when it changes. Claude Code passes it as `settings.autoCompactWindow` (at least 100,000; [Claude Code backend](Source-Backend-Claude.md#the-memory-window-autocompactwindow)); Codex and the fake ignore it, and the program keeps its own window. |
 | `scope?` | New in 0.3.0. A `ProcessScope` (below): the group the agent program and everything it starts run in. Only on Linux with Masthead as a systemd user service, and only for a backend with `caps.sessionEnv` (the runtime asks the host for it; see [scopes.ts](Source-Service.md#scopests)). The Claude adapter starts its process through it; the fake ignores it; Codex never gets one per session (its one app-server has its own, from the app). |
 
@@ -168,7 +182,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `turnEnded(r)` | A `TurnResult` (below). |
 | `rateLimit(n)` | A `RateLimitNotice`; `resetsAt` in **seconds** since the epoch, as the backends report it. |
 | `background(activeIds)` | The full set of running background tasks: it **replaces** the previous set. |
-| `usage(u)` | `UsageUpdate`: `context` is the current size (absolute), `output` is tokens added since the last update (an increment), `costUsd` is this session's total so far. |
+| `usage(u)` | `UsageUpdate`: `context` is the current size (absolute), `output` is tokens added since the last update (an increment), `costUsd` (Claude Code) and `outputTotal` (Codex, in place of `output`) are cumulative for the program session and continue across resumes. |
 | `exited({ failure?, sessionMissing?, apiError?, outOfMemory? })` | The process ended without being asked to, or a start failed. **Never sent after `Session.close()`.** `sessionMissing` when a resume found no session; `apiError` as in `TurnResult` when the running turn had one; `outOfMemory` (a `ScopeOutcome`, 0.3.0) when the process ran in a scope and the out-of-memory killer ended it. The runtime then fails the agent with a plain out-of-memory message and does not restart it ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)). |
 | `askPermission(ask)` | Returns a promise of a `PermissionAnswer`. |
 | `compacted?()` | Optional: earlier context was summarized (also after `Session.compact()`). |
@@ -255,7 +269,7 @@ New in 0.3.0. Starting an agent program in its own group when there is one (`Pro
 
 | Name | What |
 |---|---|
-| `startProgram(command, args, options, scope, deps?, startMs?)` | Returns `Started`: `{ child, stop() }`. **Without a scope** it is exactly `spawnTree()`, and `stop()` is `killTree()`. **With a scope** it spawns `scope.wrap(command, args)` through `spawnTree()` with a fourth pipe (file descriptor 3) and returns a stand-in `ChildProcess` (`StandIn`: its own `stdin`/`stdout`/`stderr` pass-throughs, `pid`, `exitCode`, `signalCode`, `kill()`, and the `exit` and `error` events of whichever process ends up running). When `go` arrives on fd 3 the stand-in is attached to that process; whatever it wrote on stderr before is passed on then. If `systemd-run` exits or fails to spawn first, or `go` does not come within `startMs` (`SCOPE_START_MS`, 3 s), it calls `scope.failed(why)`, ends what was starting, and spawns the program the old way (`spawnTree`), attached to the same stand-in; a throw from that spawn is reported as the stand-in's `error` and an exit with code 1, as a direct spawn would have failed. So an agent never fails to start because of scopes. When the scoped process exits, `scope.exited()` is called before the stand-in's `exit` is emitted. `stop()`: `killTree()` of the running process, and `scope.stop()` when that is the scoped one; called before anything runs, it cancels the start, stops the scope and ends the stand-in with `SIGTERM`. |
+| `startProgram(command, args, options, scope, deps?, startMs?)` | Returns `Started`: `{ child, stop() }`. **Without a scope** it is exactly `spawnTree()`, and `stop()` is `killTree()`. **With a scope** it spawns `scope.wrap(command, args)` through `spawnTree()` with a fourth pipe (file descriptor 3) and returns a stand-in `ChildProcess` (`StandIn`: its own `stdin`/`stdout`/`stderr` pass-throughs, `pid`, `exitCode`, `signalCode`, `kill()`, and the `exit` and `error` events of whichever process ends up running). When `go` arrives on fd 3 the stand-in is attached to that process, then Masthead acknowledges it; the wrapper waits for that acknowledgement before executing the program. Whatever it wrote on stderr before is passed on then. If `systemd-run` exits or fails to spawn first, or `go` does not come within `startMs` (`SCOPE_START_MS`, 3 s), it ends what was starting, calls `scope.failed(why)` to clean up the unit, and spawns the program the old way (`spawnTree`), attached to the same stand-in; if that asynchronous fallback spawn throws, the stand-in emits `error` and an exit with code 1. A synchronous throw from spawning `systemd-run` instead falls back immediately and returns the direct process (or propagates a direct spawn error). So an agent never fails to start because of scopes. When the scoped process exits, `scope.exited()` is called before the stand-in's `exit` is emitted. `stop()`: `killTree()` of the running process, and `scope.stop()` when that is the scoped one; called before anything runs, it cancels the start, stops the scope and ends the stand-in with `SIGTERM`. |
 | `SCOPE_START_MS` | 3,000 ms. |
 | `SERVICE_VARS` | `JOURNAL_STREAM`, `INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `MANAGERPID`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`: what systemd sets for the service itself. |
 | `withoutServiceVars(env)` | `env` without `SERVICE_VARS` (the same object when it has none). Both adapters pass agent programs this, scope or not: with `JOURNAL_STREAM` a program believes its output goes to the journal and writes there directly under the service's name, and `INVOCATION_ID` would make a Masthead started by an agent think it is the service. |
@@ -284,7 +298,7 @@ Used by the runtime for an agent's out-of-memory message ([Agent life cycle](Age
 
 ## Tests
 
-`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/scoped.test.ts`: `startProgram()` with and without a scope, its fallbacks, `withoutServiceVars()`, `exitReason()`. `test/backend-conformance.ts`: the shared conformance suite.
+`test/composer.test.ts` (0.3.0): `commands()` of Claude Code (no message, hooks, saved session or MCP servers) and of Codex (`skills/list`), and the cache in `server/app/composer.ts`. `test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/backend-conformance.ts`: the shared conformance suite. `test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; `test/mixed-team.test.ts` (0.3.0): fakes given ids through `extra`, a fake of its own taking the place of the main fake for its id, `MASTHEAD_FAKE_SECOND` (`1` and `missing`), and `label()`; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/scoped.test.ts`: `startProgram()` with and without a scope, its fallbacks, `withoutServiceVars()`, `exitReason()`. `test/backend-conformance.ts`: the shared conformance suite.
 
 ## Related pages
 

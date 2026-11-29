@@ -1,8 +1,8 @@
 # Masthead
 
 Masthead is an app on your own computer that runs a team of AI helpers for you, in your web browser.
-You talk to one main assistant; when the work calls for it, it brings in helpers, using the Claude
-Code (or Codex) you have already installed and signed in to.
+You talk to one main assistant. When the work calls for it, the assistant brings in helpers using
+the Claude Code or Codex you have already installed and signed in to.
 
 > Masthead is an independent open-source project, not affiliated with, endorsed by or sponsored by
 > Anthropic or OpenAI. It runs your own Claude Code or Codex under your own account; their terms and
@@ -22,17 +22,14 @@ and reports of what does not are welcome.
 
 ## Install
 
-Once Node.js and Claude Code are in place, Masthead installs from its
-[release page](https://github.com/Luxorium/masthead/releases/tag/v0.2.0) with one command, called
-"the install command" below:
+For a stable install, use [Masthead 0.2.0](https://github.com/Luxorium/masthead/releases/latest).
+To try a beta, choose a release marked **Pre-release** on the
+[GitHub releases page](https://github.com/Luxorium/masthead/releases).
 
-<!-- The file name is the package name @luxorium/masthead plus the version. For a new version change
-the address here, in README.md and in docs/guide/installing.md. -->
-```
-npm install -g --os=none --cpu=none https://github.com/Luxorium/masthead/releases/download/v0.2.0/luxorium-masthead-0.2.0.tgz
-```
-
-Full steps with more detail: [docs/guide/installing.md](docs/guide/installing.md).
+Download the release's `.tgz` and `SHA256SUMS`, verify the checksum, then install the local
+file with npm. npm 12 blocks direct installs from GitHub download URLs by default. The
+[install guide](docs/guide/installing.md) has the commands for each system and explains how to
+select the version you want.
 
 ### Windows
 
@@ -40,7 +37,7 @@ Full steps with more detail: [docs/guide/installing.md](docs/guide/installing.md
 2. Install Claude Code: open PowerShell and run `irm https://claude.ai/install.ps1 | iex`
    (or `winget install Anthropic.ClaudeCode`).
 3. Sign in: run `claude` once and follow the steps, then close it.
-4. Paste the install command into PowerShell and press Enter.
+4. Follow the [PowerShell install steps](docs/guide/installing.md#download-and-install-on-windows).
 5. Run `masthead.cmd`. Your browser opens on Masthead. (In PowerShell use `masthead.cmd`: stock
    PowerShell refuses `masthead.ps1` because running scripts is disabled. Command Prompt takes plain
    `masthead`.)
@@ -52,7 +49,7 @@ Full steps with more detail: [docs/guide/installing.md](docs/guide/installing.md
 2. Install Claude Code, for example `brew install --cask claude-code`
    (other ways: [Claude Code setup](https://code.claude.com/docs/en/setup)).
 3. Sign in: run `claude` once in Terminal and follow the steps, then close it.
-4. Paste the install command into Terminal and press Enter.
+4. Follow the [macOS install steps](docs/guide/installing.md#download-and-install-on-macos).
 5. Run `masthead`. Your browser opens on Masthead.
 6. Optional: run `masthead service install` so Masthead starts when you log in.
 
@@ -61,7 +58,7 @@ Full steps with more detail: [docs/guide/installing.md](docs/guide/installing.md
 1. Install Node.js 22 or newer from your distribution.
 2. Install Claude Code ([setup](https://code.claude.com/docs/en/setup)).
 3. Sign in: run `claude` once in a terminal and follow the steps, then close it.
-4. Paste the install command into a terminal and press Enter.
+4. Follow the [Linux install steps](docs/guide/installing.md#download-and-install-on-linux).
 5. Run `masthead`. Your browser opens on Masthead.
 6. Optional: run `masthead service install` so Masthead starts when you log in.
 
@@ -78,11 +75,21 @@ If the browser opens but asks you to "Open Masthead with the `masthead` command"
 2. Under the message box, choose the **Folder** to work in. Agents can read and change files in this folder.
 3. Type what you want in your own words in the box that says "Ask for anything", and press **Send** (or Enter).
 4. Watch the reply. When helpers join, **Team** at the top shows how many are working.
-5. If a card asks for permission, choose **Allow** or **Deny**.
+5. If a card asks for permission, choose **Allow** or **Deny**. In 0.3.0-beta.1, a question
+   with choices can be answered above the message box.
 6. To stop, press **Stop**.
 
 Closing the browser tab stops nothing: the helpers carry on, and the page catches up when you come
 back. Step by step: [Your first chat](docs/guide/first-chat.md).
+
+## What’s new in 0.3.0-beta.1
+
+Choose Claude Code or Codex for each level of a team, answer the main assistant from choices above
+the message box, and see file changes in tool details and approval cards. Search chat titles,
+folders and recent messages, copy replies, or export a chat as Markdown. On Linux with the systemd
+user service, you can keep Claude Code agents’ browsers and servers running across a Masthead restart.
+See the [changelog](CHANGELOG.md#030-beta1) for changes and the
+[0.3.0 plan](docs/plans/0.3.0/README.md) for integration status.
 
 ## Help
 

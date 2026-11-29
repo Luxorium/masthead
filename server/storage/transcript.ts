@@ -1,6 +1,8 @@
 // Reads a transcript file (`items/<agent>.jsonl`, one item per line, the last line for an id wins) a page
 // at a time, newest first, reading backwards in chunks so a long transcript is never read whole.
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import type { Item } from '../../shared/protocol.js';
 
 const CHUNK = 64 * 1024;
 
@@ -110,4 +112,44 @@ export function readPage<T extends { id: string }>(file: string, opts: { before?
 function finish<T>(found: Map<string, { item: T; pos: number }>, cursor: number, more: boolean): Page<T> {
   const items = [...found.values()].sort((a, b) => a.pos - b.pos).map((f) => f.item);
   return { items, cursor: more ? cursor : null, more };
+}
+
+/** Search-specific reader: bounded bytes and no tool-input recovery. An oversized transcript is partial. */
+export async function readSearchItems(file: string, limit: number, deadline: number): Promise<{ items: Item[]; partial: boolean }> {
+  const maxBytes = 2 * 1024 * 1024;
+  const chunkSize = 64 * 1024;
+  let fd;
+  try { fd = await open(file, 'r'); } catch (err) { return { items: [], partial: (err as NodeJS.ErrnoException).code !== 'ENOENT' }; }
+  try {
+    const size = (await fd.stat()).size;
+    let end = size;
+    let carry = Buffer.alloc(0);
+    const found = new Map<string, Item>();
+    let partial = false;
+    while (end > 0 && found.size < limit) {
+      if (Date.now() >= deadline || size - end >= maxBytes) { partial = true; break; }
+      const start = Math.max(0, end - Math.min(chunkSize, maxBytes - (size - end)));
+      const buf = Buffer.alloc(end - start);
+      const { bytesRead } = await fd.read(buf, 0, buf.length, start);
+      if (bytesRead !== buf.length) { partial = true; break; }
+      const data = Buffer.concat([buf, carry]);
+      let lineEnd = data.length;
+      for (let i = data.length - 1; i >= -1; i--) {
+        if (i >= 0 && data[i] !== 10) continue;
+        if (i < 0 && start > 0) break;
+        const line = data.subarray(i + 1, lineEnd);
+        lineEnd = i;
+        if (!line.length) continue;
+        try {
+          const item = JSON.parse(line.toString('utf8')) as Item;
+          if (item && typeof item.id === 'string' && !found.has(item.id)) found.set(item.id, item);
+        } catch { /* A torn or damaged line is skipped. */ }
+        if (found.size >= limit) break;
+      }
+      carry = Buffer.from(data.subarray(0, Math.max(0, lineEnd)));
+      end = start;
+      // The next read yields to the event loop. The deadline is best effort for slow OS I/O.
+    }
+    return { items: [...found.values()].reverse(), partial };
+  } finally { await fd.close(); }
 }

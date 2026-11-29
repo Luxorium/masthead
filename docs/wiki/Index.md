@@ -51,6 +51,7 @@ Every page in this wiki for Masthead 0.2.0, grouped. Start at [Home](Home.md). T
 - [server/core/scheduler.ts](Source-Core-Scheduler.md): slots per tier across all conversations, and who goes next.
 - [server/core/prompts.ts](Source-Core-Prompts.md): the system-prompt text Masthead adds and the envelopes for reports and messages.
 - [server/core/tools.ts](Source-Core-Tools.md): the backend-neutral team tools (`spawn_agent`, `send_message`, …) and `TeamActions`.
+- [server/core/commands.ts](Team-Rules.md#commands-typed-in-the-message-box): which agent-program commands typed in the message box are passed on (0.3.0).
 
 ### runtime and backends
 
@@ -61,7 +62,7 @@ Every page in this wiki for Masthead 0.2.0, grouped. Start at [Home](Home.md). T
 
 ### app, transport and remote
 
-- [server/app/app.ts](Source-App.md): `App`, the composition root: settings, conversations, scheduler, backends, approvals, remote access.
+- [server/app/app.ts](Source-App.md): `App`, the composition root: settings, conversations, scheduler, backends, approvals, remote access; with `composer.ts` and `files.ts`, the message box's `/` and `@` menus (0.3.0).
 - [server/app/clients.ts](Source-Clients.md): the `Hub`: browser tabs, their protocol version, subscriptions and what each is sent.
 - [server/transport/http.ts](Source-Http.md): the local listener on `127.0.0.1`: static page, `/api/*`, `/blob`, `/ws`, the local security checks.
 - [server/transport/auth.ts](Source-Transport-Auth.md): the local secret, the proof built from it, and making files private per platform.
@@ -90,7 +91,7 @@ Every page in this wiki for Masthead 0.2.0, grouped. Start at [Home](Home.md). T
 
 ## Shared source
 
-- [shared/protocol.ts](Source-Shared-Protocol.md): types and helpers shared by server and page (`protocol.ts`, `protocol-v2.ts`).
+- [shared/protocol.ts](Source-Shared-Protocol.md): types and helpers shared by server and page (`protocol.ts`, `protocol-v2.ts`, and `composer.ts` for the message box's menus).
 - [shared/toolline.ts](Source-Shared-Toolline.md): one readable line for a tool call.
 
 ## Web source

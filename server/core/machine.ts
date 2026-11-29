@@ -57,7 +57,7 @@ export type Event =
   | { type: 'Input'; from: 'agent' | 'person' | 'masthead' }
   | { type: 'TurnStarted' }
   | { type: 'TurnEnded'; text: string; error?: string; interrupted: boolean; usageLimit?: UsageLimit }
-  /** `brief`: what the parent's report says instead of `error` (which may carry the person's steps). */
+  /** `brief`: what reports and archives say instead of `error` (which may carry the person's steps). */
   | { type: 'ProcessLost'; error: string; usageLimit?: UsageLimit; brief?: string }
   | { type: 'Asked'; from: string }
   | { type: 'AnswerArrived' }
@@ -96,7 +96,7 @@ export type Effect =
   | { type: 'dropHeld' }
   /** Stop its live children; `why` defaults to '"<name>" ended before this agent finished.' */
   | { type: 'stopChildren'; why?: string }
-  | { type: 'notice'; text: string; level?: 'info' | 'error' }
+  | { type: 'notice'; text: string; level?: 'info' | 'error'; brief?: string }
   /** Ask the agent it waits on to answer (the shell batches reminders per recipient). */
   | { type: 'remind'; recipient: string }
   | { type: 'noAnswer'; from: string }
@@ -302,7 +302,7 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
     }
     case 'ProcessLost':
       delete s.holds.waits;
-      fx.push({ type: 'notice', text: ev.error, level: 'error' }, { type: 'releaseSlot' });
+      fx.push({ type: 'notice', text: ev.error, level: 'error', ...(ev.brief ? { brief: ev.brief } : {}) }, { type: 'releaseSlot' });
       if (ev.usageLimit && pause(ev.usageLimit)) break;
       if (!ev.usageLimit) {
         s.limitStreak = 0;

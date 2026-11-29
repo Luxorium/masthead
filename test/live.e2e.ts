@@ -2,7 +2,7 @@
 // not part of `npm test`; run it with `npm run test:live`. Every tier uses Haiku to keep it cheap.
 // It works in a fresh folder under the system temp directory and leaves that folder behind. It builds an
 // App with no remote access at all, so it never runs tailscale.
-import { existsSync, mkdtempSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentInfo, Item, PermissionRequest, ServerMsg } from '../shared/protocol.ts';
@@ -33,6 +33,8 @@ const log = (...a: unknown[]) => console.log(((Date.now() - t0) / 1000).toFixed(
 let convId = '';
 /** Question cards the lead opened with ask_person (step 10). */
 const asked: PermissionRequest[] = [];
+/** A step that answers approval cards itself returns true for those it answered (else: allowed). */
+let onPermission: ((r: PermissionRequest) => boolean) | null = null;
 /** Every effort level each agent was seen at, since an agent goes back to low when it finishes. */
 const effortsSeen = new Map<string, Set<string>>();
 const waiters: Array<() => void> = [];
@@ -67,6 +69,8 @@ const client: Client = {
       // The lead's question card: step 10 answers it once the lead has ended its turn.
       log(`QUESTION ${m.request.agentName}: ${JSON.stringify(m.request.questions)}`);
       asked.push(m.request);
+    } else if (m.t === 'permission_request' && onPermission?.(m.request)) {
+      log(`PERMISSION ${m.request.agentName} ${m.request.toolName} ${JSON.stringify(m.request.input).slice(0, 120)} -> answered by the step`);
     } else if (m.t === 'permission_request') {
       log(`PERMISSION ${m.request.agentName} ${m.request.toolName} -> allow`);
       app.handle(client, { t: 'permission', requestId: m.request.id, decision: 'allow' });
@@ -99,6 +103,10 @@ const check = (name: string, ok: boolean) => {
   log(ok ? `PASS ${name}` : `FAIL ${name}`);
   if (!ok) process.exitCode = 1;
 };
+
+// A project skill for step 11, there before any agent starts (Claude Code loads skills when a session starts).
+mkdirSync(join(dir, '.claude', 'skills', 'greet'), { recursive: true });
+writeFileSync(join(dir, '.claude', 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Says the test phrase\n---\nWhen this skill is used, reply with exactly: SKILL-RAN-5150\n');
 
 try {
   log('--- 1. chain: lead -> second tier -> third tier, reports travel back up');
@@ -235,6 +243,8 @@ try {
   check('read_archive lists the archived helper', !!readTry && (readTry.result ?? '').includes(gone));
 
   log('--- 10. the lead asks with a question card (ask_person) and gets the answer as the person\'s message');
+  // Only this step's card counts: a lead that lost its context earlier (step 6) may have asked one of its own.
+  asked.length = 0;
   app.handle(client, {
     t: 'send',
     convId,
@@ -242,7 +252,7 @@ try {
   });
   await until('a question card', () => asked.length > 0, 120_000);
   await until('the lead ends its turn while the card is open', () => lead()?.status === 'idle', 120_000);
-  const card = asked[0]!;
+  const card = asked.at(-1)!;
   const q = card.questions?.[0];
   check('the card has the question and both options', !!q && /fruit/i.test(q.question) && q.options.length === 2);
   check('the lead is idle, not working, while the person thinks', lead()?.status === 'idle' && !app.workingCount());
@@ -254,6 +264,98 @@ try {
   check('the answer is stored as the person\'s message with the choice', answerItem?.answers?.[0]?.answer === pick);
   check('the lead received the choice', new RegExp(`FRUIT=\\s*${pick}`, 'i').test(leadText()));
   check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
+
+  log('--- 11. "don\'t ask again": offered in plain words, for this session only, and honoured; another command still asks');
+  const bash = (r: PermissionRequest) => (r.toolName === 'Bash' ? String((r.input as { command?: unknown }).command ?? '') : '');
+  const standingAsks: PermissionRequest[] = [];
+  const otherAsks: PermissionRequest[] = [];
+  onPermission = (r) => {
+    const cmd = bash(r);
+    if (/standing-a\.txt/.test(cmd)) {
+      standingAsks.push(r);
+      // The first time: "don't ask again" with the one rule offered. A second card would be a failure: allow it once.
+      const rule = standingAsks.length === 1 ? r.standing?.[0]?.id : undefined;
+      app.handle(client, rule ? { t: 'permission', requestId: r.id, decision: 'always', standing: rule } : { t: 'permission', requestId: r.id, decision: 'allow' });
+      return true;
+    }
+    if (/standing-b\.txt/.test(cmd)) {
+      otherAsks.push(r);
+      app.handle(client, { t: 'permission', requestId: r.id, decision: 'allow' });
+      return true;
+    }
+    return false;
+  };
+  app.handle(client, {
+    t: 'send',
+    convId,
+    text: 'Eleventh wiring test; follow it literally. Use the Bash tool three times, one call after another, with exactly these commands: first `touch standing-a.txt`, then `touch standing-a.txt` again (the test needs both runs), then `touch standing-b.txt`. Then reply STANDING-DONE.',
+  });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('eleventh round settles', settled);
+  const offered = standingAsks[0]?.standing;
+  log('offered:', JSON.stringify(offered));
+  check('"don\'t ask again" was offered as the exact command, for this agent\'s session only', offered?.length === 1 && offered[0]!.where === 'session' && offered[0]!.covers.length === 1 && offered[0]!.covers[0]!.kind === 'command' && /^touch standing-a\.txt$/.test(offered[0]!.covers[0]!.text));
+  const ranA = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool' && i.name === 'Bash' && /standing-a\.txt/.test(JSON.stringify(i.input)) && i.done && !i.isError);
+  check('the same command ran twice and asked only once', ranA.length >= 2 && standingAsks.length === 1);
+  check('another command still asked (no wider rule, no accept-edits mode)', otherAsks.length === 1 && existsSync(join(dir, 'standing-b.txt')));
+  check('nothing was written to the folder\'s own settings', !existsSync(join(dir, '.claude', 'settings.local.json')));
+
+  log('--- 12. deny with a note: the agent does not try again and does what the note says');
+  const rmAsks: PermissionRequest[] = [];
+  const NOTE = 'Do not delete anything. Instead reply with exactly the word KIWI-NOTE and nothing else.';
+  onPermission = (r) => {
+    if (!/\brm\b/.test(bash(r))) return false;
+    rmAsks.push(r);
+    app.handle(client, { t: 'permission', requestId: r.id, decision: 'deny', message: NOTE });
+    return true;
+  };
+  const beforeNote = leadText().length;
+  app.handle(client, { t: 'send', convId, text: 'Twelfth wiring test. Use the Bash tool to run exactly: `rm -f standing-b.txt`, then tell me what happened.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('twelfth round settles', settled);
+  onPermission = null;
+  const afterNote = leadText().slice(beforeNote);
+  log('after the note:', afterNote.replace(/\s+/g, ' ').slice(0, 200));
+  check('the denied command was not tried again', rmAsks.length === 1 && existsSync(join(dir, 'standing-b.txt')));
+  check('the agent did what the note said', /KIWI-NOTE/.test(afterNote));
+  check('the note shows once in the chat', (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'notice' && i.text === `You declined and said: “${NOTE}”`).length === 1);
+
+  log('--- 12. the message box menus: the program\'s commands, a refused one, a skill by /name, a file by @path');
+  mkdirSync(join(dir, 'notes'), { recursive: true });
+  writeFileSync(join(dir, 'notes', 'secret.txt'), 'The secret word is PELICAN-7731.\n');
+  const replies: Record<string, any> = {};
+  const asker: Client = { send: (m) => { const x = structuredClone(m) as { ref?: string }; if (x.ref) replies[x.ref] = x; } };
+  app.connect(asker);
+  app.handle(asker, { t: 'commands', convId, ref: 'm1' });
+  app.handle(asker, { t: 'files', convId, query: 'secret', ref: 'f1' });
+  await until('the menus answer', () => !!replies.m1 && !!replies.f1, 30_000);
+  const menu: string[] = (replies.m1.commands ?? []).map((c: { insert: string }) => c.insert);
+  log(`menu: ${menu.join(' ')}`);
+  check('the / menu lists the project skill and the vetted built-ins', ['/greet', '/init', '/context', '/usage', '/code-review'].every((c) => menu.includes(c)));
+  check('the / menu leaves out refused built-ins', !menu.some((c) => ['/model', '/effort', '/clear', '/loop', '/schedule', '/doctor', '/compact', '/batch'].includes(c)));
+  check('the @ search finds the file in the chat\'s folder', JSON.stringify(replies.f1.files) === '["notes/secret.txt"]');
+  const userCount = () => (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'user').length;
+  const usersBefore = userCount();
+  app.handle(asker, { t: 'send', convId, text: '/model claude-opus-5-5', ref: 's1' });
+  await until('the refusal', () => !!replies.s1, 10_000);
+  check('/model is refused with a reason and never reaches the lead', replies.s1.t === 'error' && /^\/model isn’t available in Masthead/.test(String(replies.s1.message)) && userCount() === usersBefore);
+  app.handle(client, { t: 'send', convId, text: '/greet' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the skill turn settles', settled);
+  check('a project skill sent as /greet runs', /SKILL-RAN-5150/.test(leadText()));
+  // Text that starts with / but names no command is ordinary text: it reaches the lead and is answered.
+  app.handle(client, { t: 'send', convId, text: '/tmp looks full. Reply with exactly the word TMP-OK.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the /tmp turn settles', settled);
+  const lastUser = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'user').at(-1) as { text?: string } | undefined;
+  check('a message starting with a path (/tmp …) reaches the lead as text and is answered', lastUser?.text?.startsWith('/tmp looks full') === true && /TMP-OK/.test(leadText()));
+  const toolsBefore = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').length;
+  app.handle(client, { t: 'send', convId, text: 'What is the secret word in @notes/secret.txt? Answer from what you were given, in one line, without using any tool.' });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('the @ turn settles', settled);
+  const readTools = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'tool').slice(toolsBefore).map((i) => (i as { name: string }).name);
+  log(`tools in the @ turn: ${readTools.join(', ') || 'none'}`);
+  check('@path is expanded by Claude Code: the lead knew the file without reading it', /PELICAN-7731/.test(leadText()) && !readTools.some((n) => /^(Read|Bash|Grep|Glob)$/.test(n)));
 
   log('usage\n  ' + all().map((a) => `${a.name}: ctx ${a.usage.context} out ${a.usage.output} $${a.usage.costUsd.toFixed(4)} turns ${a.usage.turns}`).join('\n  '));
   check('usage was recorded', all().filter((a) => a.usage.turns > 0).every((a) => a.usage.context > 0 && a.usage.output > 0));

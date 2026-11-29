@@ -119,7 +119,7 @@ describe('CompactHistory', () => {
     expect(newest).toContain('Compacted: Alpha');
     expect(newest).toContain('Bravo could not be compacted: still working');
     expect(newest).toContain('took 1 min 10 s');
-    expect(oldest).toContain('You typed /compact');
+    expect(oldest).toContain('Someone sent /compact');
     expect(oldest).toContain('cancelled');
     expect(oldest).toContain('took 5 s');
   });
@@ -152,10 +152,10 @@ describe('the memory size setting', () => {
     expect(control().value).toBe('250000');
   });
 
-  it('is greyed out while automatic tidying is off, and absent on a server without it', () => {
+  it('can be changed for /compact suggestions, and is absent on older servers', () => {
     store.settings = withTidying({ autoCompact: false });
     const { unmount } = render(SettingsView);
-    expect(control().disabled).toBe(true);
+    expect(control().disabled).toBe(false);
     unmount();
     store.settings = settings();
     render(SettingsView);

@@ -38,8 +38,8 @@ code works.
 - Text added to an agent's system prompt costs tokens on every request. Keep prompts and tool
   descriptions short.
 - Never guess a CLI's or SDK's API. Read its types or documentation, or try it in a throwaway folder.
-- The 0.2.0 plan and what is left before its tag: `docs/plans/0.2.0/PLAN.md` and
-  `release-checklist.md`. Release notes go in `CHANGELOG.md`.
+- The current release plan and what remains before its tag are in `docs/plans/0.3.0/README.md`.
+  Release notes go in `CHANGELOG.md`.
 
 ## Before you say a change is done
 

@@ -101,8 +101,8 @@ export class Recorder implements SessionEvents {
     this.add('askPermission', ask);
     return this.answer(ask);
   }
-  compacted(): void {
-    this.add('compacted');
+  compacted(r?: { turn?: boolean }): void {
+    this.add('compacted', r);
   }
   activity(text: string | undefined): void {
     this.add('activity', text);

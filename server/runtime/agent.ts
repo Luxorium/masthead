@@ -1,4 +1,5 @@
-import { scratchEnv } from '../service/scratch.js';
+import { scratchEnv, type AgentScratch } from '../service/scratch.js';
+import { markLegacyUsage, UsageMeter, type Meter } from './meter.js';
 import { randomUUID } from 'node:crypto';
 import { exitReason } from '../backends/exitreason.js';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
@@ -28,6 +29,8 @@ export type { Content } from '../backends/types.js';
 /** What an agent needs from the conversation that owns it. */
 export interface AgentHost {
   readonly cwd: string;
+  /** Whether `text` starts with a command this agent's program runs; nothing is put in front of such a message. */
+  isCommand?(agent: Agent, text: string): boolean;
   readonly scheduler: Scheduler;
   settings(): Settings;
   claudePath(): string | null;
@@ -43,7 +46,7 @@ export interface AgentHost {
   turnEnded(agent: Agent, outcome: TurnOutcome): void;
   /**
    * The backend process went away without being asked to. `outOfMemory`: the out-of-memory killer ended it.
-   * `brief`: what the parent's report says instead of `message` (which may carry the person's steps).
+   * `brief`: what reports and archives say instead of `message` (which may carry the person's steps).
    */
   processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean, brief?: string): void;
   /**
@@ -62,7 +65,7 @@ export interface AgentHost {
   /** Stores an image from a tool result; optional until the blob store is wired. */
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
-  scratchDir?(agent: Agent): string | undefined;
+  scratchDir?(agent: Agent): AgentScratch | string | undefined;
   /** Linux service: the group the agent's next process runs in (service/scopes.ts); undefined elsewhere. */
   processScope?(agent: Agent): ProcessScope | undefined;
   /** The agent ended: what its programs left running goes too. */
@@ -94,6 +97,13 @@ export interface TurnOutcome {
    * kept by the agent and sent again, first, with the next deliver().
    */
   usageLimit?: UsageLimit;
+}
+
+interface CompactResult {
+  ok: boolean;
+  error?: string;
+  /** What agents reading the tidy history see in place of a person-facing error. */
+  brief?: string;
 }
 
 /** A message the runtime sent or will send: its id comes back in a turn's consumed ids. */
@@ -156,7 +166,8 @@ export class Agent {
   private closing = false;
   /** Settles when the current process has fully exited; a resume waits for it. */
   private exited: Promise<void> | null = null;
-  private costBefore = 0;
+  /** The running totals its program last reported, so a resumed session's are counted once (meter.ts). */
+  private meter: UsageMeter;
   private openTools = new Map<string, Item & { kind: 'tool' }>();
   private draft: Draft | null = null;
   private draftTimer: NodeJS.Timeout | null = null;
@@ -198,6 +209,7 @@ export class Agent {
   static unansweredGraceMs = 60_000;
   /** A shell call older than this is moved to the background when the person writes (Session.yieldTool). A property so tests can shorten it. */
   static yieldShellAfterMs = 10_000;
+  static compactionTimeoutMs = 5 * 60_000;
   /** Between the first sign of a turn (init, stream, assistant) and its result. */
   private inTurn = false;
   /** The autoEffort setting the current process's tools were built with. */
@@ -231,12 +243,19 @@ export class Agent {
   constructor(
     readonly info: AgentInfo,
     private host: AgentHost,
-    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null } = {},
+    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null; meter?: Meter | null } = {},
   ) {
     this.sessionId = opts.sessionId ?? null;
     this.owesReport = opts.owesReport ?? false;
     this.seed = opts.seed ?? null;
-    this.costBefore = info.usage.costUsd;
+    // meter: undefined for a new agent; null for one saved before 0.3.0 (its figures were summed per process).
+    this.meter = new UsageMeter(opts.meter === undefined ? {} : opts.meter, this.sessionId);
+    if (opts.meter === null) markLegacyUsage(info.usage, info.backend);
+  }
+
+  /** The program's running totals to store with the agent (meter.ts); undefined while it holds a pre-0.3.0 figure. */
+  get meterStored(): Meter | undefined {
+    return this.meter.stored;
   }
 
   get id(): string {
@@ -306,7 +325,7 @@ export class Agent {
   }
 
   /** Sends a message into the session, starting or resuming it if needed. */
-  deliver(content: Content): void {
+  deliver(content: Content): void | Promise<void> {
     if (this.compactRun) {
       // Compacting: the message waits until it has finished (compact() sends it then). A finished agent
       // given work meanwhile shows it is about to work, not done.
@@ -344,12 +363,14 @@ export class Agent {
     if (this.session && !this.closing) {
       // Every message goes the same way, so none can sit in the backlog of a live process. A backend that
       // cannot take a message during a turn gets it when the turn ends (still unanswered meanwhile).
+      let delivery: void | Promise<void> = undefined;
       for (const m of msgs) {
         this.sent.push(m);
         if (this.inTurn && !this.midTurnDelivery) this.afterTurn.push(m);
-        else this.session.send(m.id, m.content);
+        else delivery = this.session.send(m.id, m.content);
       }
       if (this.info.status !== 'running') this.setStatus('running');
+      return delivery;
     } else {
       this.backlog.push(...msgs);
       this.ensureProcess();
@@ -367,14 +388,17 @@ export class Agent {
   }
 
   private userMessage(content: Content): Msg {
+    // The program recognizes a command only as the message's first word.
+    const first = typeof content === 'string' ? content : content.find((p) => p.type === 'text')?.text ?? '';
+    const command = this.host.isCommand?.(this, first);
     // After a compaction, once: who it is and what it owes (the summary may have dropped it).
-    if (this.compactNote) {
+    if (this.compactNote && !command) {
       const note = this.compactNote;
       this.compactNote = null;
       content = typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: `${note}\n\n` }, ...content];
     }
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
-    if (this.toldEffort !== null && this.toldEffort !== this.info.effort) {
+    if (!command && this.toldEffort !== null && this.toldEffort !== this.info.effort) {
       this.toldEffort = this.info.effort;
       const head = effortHeader(this.info.effort);
       content = typeof content === 'string' ? head + content : [{ type: 'text', text: head }, ...content];
@@ -467,7 +491,8 @@ export class Agent {
       this.unanswered.clear();
       this.backlog = [];
       this.host.scheduler.release(this.tier, this.id);
-      this.host.processLost(this, `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable} Edit the team in settings.`);
+      const reason = `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}`;
+      this.host.processLost(this, `${reason} Edit the team in settings.`, undefined, false, reason);
       return;
     }
     const backend = this.backendFor();
@@ -507,7 +532,9 @@ export class Agent {
     this.closing = false;
     this.unparkLocal();
 
-    const tmpDir = this.host.scratchDir?.(this);
+    const scratch = this.host.scratchDir?.(this);
+    const tmpDir = typeof scratch === 'string' ? scratch : scratch?.tmp;
+    const sharing = typeof scratch === 'object' ? scratch : undefined;
     // A backend with a process per session (Claude Code) runs it in a group of its own where there is one.
     const scope = backend.caps.sessionEnv ? this.host.processScope?.(this) : undefined;
     const memoryWindow = this.host.memoryWindow?.(this);
@@ -521,8 +548,8 @@ export class Agent {
           effort: this.info.effort,
           cwd: this.host.cwd,
           env: tmpDir && backend.caps.sessionEnv ? scratchEnv(tmpDir) : {},
-          ...(tmpDir ? { dirs: [tmpDir] } : {}),
-          instructions: systemAppend({ tier: this.tier, name: this.name, parentName: this.host.parentName(this), settings, effort: this.info.effort, tmpDir, tmpIsEnv: backend.caps.sessionEnv, caps: { efforts: backend.caps.efforts, background: backend.caps.background, midTurnDelivery: backend.caps.midTurnDelivery } }),
+          ...(tmpDir ? { dirs: [tmpDir, ...(sharing ? [sharing.shared, ...(sharing.legacy ? [sharing.legacy] : [])] : [])] } : {}),
+          instructions: systemAppend({ tier: this.tier, name: this.name, parentName: this.host.parentName(this), settings, effort: this.info.effort, tmpDir, sharedDir: sharing?.shared, legacyDir: sharing?.legacy, tmpIsEnv: backend.caps.sessionEnv, caps: { efforts: backend.caps.efforts, background: backend.caps.background, midTurnDelivery: backend.caps.midTurnDelivery } }),
           tools: this.toolsForSession(),
           canAskPerson: this.isLead,
           permissionMode: settings.permissionMode,
@@ -628,6 +655,7 @@ export class Agent {
 
   private onSessionStarted(id: string): void {
     this.freshRetried = false;
+    this.meter.sessionStarted(id);
     if (this.sessionId !== id) {
       this.sessionId = id;
       this.seed = null;
@@ -660,8 +688,9 @@ export class Agent {
 
   private onUsage(u: UsageUpdate): void {
     if (typeof u.output === 'number') this.info.usage.output += u.output;
+    if (typeof u.outputTotal === 'number') this.meter.apply(this.info.usage, 'output', u.outputTotal);
     if (typeof u.context === 'number') this.info.usage.context = u.context;
-    if (typeof u.costUsd === 'number') this.info.usage.costUsd = this.costBefore + u.costUsd;
+    if (typeof u.costUsd === 'number') this.meter.apply(this.info.usage, 'cost', u.costUsd);
     this.host.agentChanged(this);
   }
 
@@ -680,7 +709,6 @@ export class Agent {
       this.host.scheduler.cancel(this.tier, this.id);
     }
     this.unparkLocal();
-    this.costBefore = this.info.usage.costUsd;
     this.setDraft(null, true);
     this.closeOpenTools();
     this.inTurn = false;
@@ -732,6 +760,7 @@ export class Agent {
   }
 
   private handleResult(r: TurnResult): void {
+    if (r.empty) return; // a backend notice answered no message and did no model work
     // Messages kept back during the turn (a backend without mid-turn delivery) go out now; they are still
     // unanswered, so the run goes on into the turn they start.
     const later = this.afterTurn.splice(0);
@@ -997,8 +1026,17 @@ export class Agent {
     this.setStatus(status, error);
   }
 
-  /** A line sent before the agent's next message (Conversation.restore: what a restart did to its programs). */
-  restartLine: string | null = null;
+  /** Resolve a restored agent's scope status when it is messaged, not when the chat was loaded. */
+  private restartLineValue: string | (() => string | null) | null = null;
+  get restartLine(): string | null {
+    return typeof this.restartLineValue === 'function' ? this.restartLineValue() : this.restartLineValue;
+  }
+  set restartLine(line: string | null) {
+    this.restartLineValue = line;
+  }
+  deferRestartLine(line: () => string | null): void {
+    this.restartLineValue = line;
+  }
 
   /** Ends the process, if there is one, without changing what the agent's status says. */
   dispose(): void {
@@ -1176,7 +1214,7 @@ export class Agent {
   }
 
   /** Set while compact() runs; messages delivered meanwhile wait in the backlog. */
-  private compactRun: Promise<{ ok: boolean; error?: string }> | null = null;
+  private compactRun: Promise<CompactResult> | null = null;
   /** The memory window the current process was launched with (AgentHost.memoryWindow). */
   private launchedWindow: number | undefined;
   /** Said once, before the next message, after a compaction that succeeded (compact's `note`). */
@@ -1189,12 +1227,13 @@ export class Agent {
 
   /**
    * Compacts the agent's memory between pieces of work (the team's "compact" step). It is not a turn:
-   * no turnEnded, no turn counted, the run text and the report debt untouched, and the status the
+   * no turnEnded, no turn counted here (a backend that runs it as a turn of its own, as Codex does,
+   * counts it with turnCounted), the run text and the report debt untouched, and the status the
    * conversation shows is not changed. An agent without a process has its session resumed quietly
    * (holding a slot meanwhile) and closed again afterwards. Messages delivered meanwhile go out after,
    * led by `note` if the compaction succeeded (who the agent is and what it owes).
    */
-  compact(opts: { note?: string } = {}): Promise<{ ok: boolean; error?: string }> {
+  compact(opts: { note?: string } = {}): Promise<CompactResult> {
     if (this.compactRun) return this.compactRun;
     if (this.inTurn || this.unanswered.size > 0 || this.starting) return Promise.resolve({ ok: false, error: 'It is working; it can be compacted once it is idle.' });
     if (!this.sessionId) return Promise.resolve({ ok: true }); // nothing in its memory yet
@@ -1209,7 +1248,7 @@ export class Agent {
     return run;
   }
 
-  private async runCompaction(): Promise<{ ok: boolean; error?: string }> {
+  private async runCompaction(): Promise<CompactResult> {
     // Compacting is work: a parked agent takes its slot back first (quietly: the status stays as it is).
     if (this.parkedNow && !(await this.reclaimPlace({ quiet: true }))) return { ok: false, error: 'It was stopped while waiting for a free place.' };
     const hadProcess = !!this.session && !this.closing;
@@ -1217,7 +1256,10 @@ export class Agent {
       // Fail at once when no session can be started, instead of reporting a lost process later.
       const marked = this.markedUnusable();
       if (marked) return { ok: false, error: `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}` };
-      if (!this.backendFor()) return { ok: false, error: this.noBackend().person };
+      if (!this.backendFor()) {
+        const why = this.noBackend();
+        return { ok: false, error: why.person, brief: why.agents };
+      }
       this.ensureProcess();
       const end = Date.now() + 60_000;
       while (this.starting && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
@@ -1235,15 +1277,27 @@ export class Agent {
       if (!hadProcess) this.closeQuietly();
       return { ok: false, error: 'This agent program cannot compact its memory.' };
     }
+    let timer: NodeJS.Timeout | undefined;
     try {
-      await session.compact();
-      await this.refreshContext();
+      const compact = async () => {
+        await session.compact!();
+        await this.refreshContext();
+      };
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          if (this.session === session && !this.closing) this.closeQuietly('now');
+          reject(new Error('Compaction took more than five minutes.'));
+        }, Agent.compactionTimeoutMs);
+        timer.unref();
+      });
+      await Promise.race([compact(), timeout]);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error)?.message || String(e) };
     } finally {
+      clearTimeout(timer);
       // Opened only for this, and nobody sent it anything meanwhile: close it again.
-      if (!hadProcess && this.backlog.length === 0 && this.session === session) this.closeQuietly();
+      if (!hadProcess && this.backlog.length === 0 && this.session === session && !this.closing) this.closeQuietly();
     }
   }
 
@@ -1256,10 +1310,10 @@ export class Agent {
   }
 
   /** Ends a process opened only to compact, without touching the agent's status or what it holds. */
-  private closeQuietly(): void {
+  private closeQuietly(how: 'graceful' | 'now' = 'graceful'): void {
     if (!this.session) return;
     this.closing = true;
-    this.session.close('graceful');
+    this.session.close(how);
     this.host.scheduler.release(this.tier, this.id);
   }
 

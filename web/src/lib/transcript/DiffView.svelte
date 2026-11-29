@@ -110,7 +110,7 @@
                 <span class="sign" aria-hidden="true">{flat ? ' ' : SIGN[l.kind]}</span>
                 {#if !flat && SAID[l.kind]}<span class="sr-only">{SAID[l.kind]}</span>{/if}
                 <span class="txt"
-                  >{#if l.cut?.[0]}<span class="cut">{T.diff.leftOut(l.cut[0])}</span>{/if}{#each pieces(l) as p, pi (pi)}{#if p.c}<span class={p.c}>{p.t}</span>{:else}{p.t}{/if}{/each}{#if l.cut?.[1]}<span class="cut">{T.diff.leftOut(l.cut[1])}</span>{/if}{#if !l.text && !l.cut}{'\u00a0'}{/if}</span
+                  >{#if l.cut?.[0]}<span class="cut">{T.diff.leftOut(l.cut[0])}</span>{/if}{#each pieces(l) as p, pi (pi)}{#if p.c}<span class={p.c}>{p.t}</span>{:else}{p.t}{/if}{/each}{#if l.cut?.[1]}<span class="cut">{T.diff.leftOut(l.cut[1])}</span>{/if}{#if l.ending}<span class="ending">{T.diff.lineEnding[l.ending]}</span>{:else if !l.text && !l.cut}{'\u00a0'}{/if}</span
                 >
               </div>
             {/if}
@@ -207,6 +207,7 @@
   }
   /* What was left out of a long line, and a hidden character's mark: set apart from the line's own text. */
   .cut,
+  .ending,
   .hid {
     margin: 0 2px;
     padding: 0 3px;
@@ -215,7 +216,8 @@
     font-size: 11.5px;
     white-space: nowrap;
   }
-  .cut {
+  .cut,
+  .ending {
     font-family: var(--font);
     color: var(--muted);
   }

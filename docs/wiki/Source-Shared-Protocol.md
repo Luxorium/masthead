@@ -5,6 +5,8 @@
 - `shared/protocol.ts`: the base types (tiers, team profiles, settings, agents, items, conversations, approvals) and the **version 1** messages `ClientMsg` / `ServerMsg`.
 - `shared/protocol-v2.ts`: the messages that are new or changed in **protocol version 2**. Its header says it was kept separate while `protocol.ts` was being reworked and that the two were to merge into one file before 0.2.0; at 0.2.0 they are still two files.
 
+- `shared/composer.ts` (0.3.0): the two additive messages of the message box's menus, kept out of the unions above ([below](#sharedcomposerts)).
+
 How the messages are used, step by step, is on [Browser/server protocol](Browser-Server-Protocol.md). This page lists what each file defines.
 
 ## shared/protocol.ts
@@ -62,7 +64,7 @@ See [Team rules](Team-Rules.md).
 
 ### Transcripts
 
-- `Item`: `user` (`text`, `images?`, which is a **count** in 0.1.x files and a `BlobRef[]` from 0.2.0, and `answers?: QuestionAnswer[]` (0.3.0) when the message answered the lead's `ask_person` card; `text` says the same in words), `text`, `thinking`, `tool` (`name`, `input`, `result?`, `isError?`, `done`, `images?: BlobRef[]`), `inbound` (`via: 'task' | 'report' | 'message'`, `from`, `text`, `status?`), `notice` (`level: 'info' | 'error'`, `text`). Each item has an `id` and a `ts`.
+- `Item`: `user` (`text`, `images?`, which is a **count** in 0.1.x files and a `BlobRef[]` from 0.2.0, and `answers?: QuestionAnswer[]` (0.3.0) when the message answered the lead's `ask_person` card; `text` says the same in words), `text`, `thinking`, `tool` (`name`, `input`, `result?`, `isError?`, `done`, `images?: BlobRef[]`), `inbound` (`via: 'task' | 'report' | 'message'`, `from`, `text`, `status?`), `notice` (`level: 'info' | 'error'`, `text`, `brief?` for the version shown to agents by `read_archive`). Each item has an `id` and a `ts`.
 - `NewItem`: an `Item` without `id`/`ts` (`id` optional). It is built with a conditional type so that each variant loses those fields separately; a plain `Omit` on the union would merge the variants.
 - `Draft`: `{ kind: 'text' | 'thinking', text }`, the block being streamed now.
 
@@ -84,9 +86,10 @@ See [Team rules](Team-Rules.md).
 
   And `busy?` (filled in when the list is sent, never stored).
 - `CompactKeep`: `{ name, why, forced? }`, one helper the compaction keeps. `forced` marks helpers kept whatever the lead said: one still working (`why` "still working"), or one above a kept helper ("started bravo, which stays").
-- `CompactState`: `id`, `phase` (`'asked' | 'proposed' | 'archiving' | 'compacting' | 'done' | 'cancelled'`), `auto` (automatic tidying was on when it started: no card), `reason?` ("the team has 16 finished helpers"), `askedAnswered?` (the lead has had a turn since being asked; if it ends another without choosing, the flow is cancelled), `keep: CompactKeep[]`, `archive: string[]` (names to archive, or archived), `note`, `pending: string[]` (agents still to compact, the lead last), `failed: Array<{ name, why }>`, `startedAt`, `trigger?` (0.3.0; missing in older files). The phases are explained on [Compact team](Compact-Team.md).
+- `CompactState`: `id`, `phase` (`'asked' | 'proposed' | 'archiving' | 'compacting' | 'done' | 'cancelled'`), `auto` (automatic tidying was on when it started: no card), `reason?` ("the team has 16 finished helpers"), `keep: CompactKeep[]`, `archive: string[]` (names to archive, or archived), `note`, `pending: string[]` (agents still to compact, the lead last), `compacted?: string[]` (agents already compacted), `failed: CompactFailure[]`, `startedAt`, `trigger?` (0.3.0; missing in older files). The phases are explained on [Compact team](Compact-Team.md).
 - `CompactTrigger` (0.3.0): what set a run off: `'person' | 'turn-end' | 'report' | 'finished' | 'timer' | 'helper-memory'`.
-- `CompactRun` (0.3.0): one finished tidying run: `at`, `ms`, `trigger`, `reason?`, `outcome` (`'done' | 'cancelled'`), `archived: string[]`, `compacted: string[]` (long lists end with "+N more"), `failed: Array<{ name, why }>`.
+- `CompactRun` (0.3.0): one finished tidying run: `at`, `ms`, `trigger`, `reason?`, `outcome` (`'done' | 'cancelled'`), `archived: string[]`, `compacted: string[]` (long lists end with "+N more"), `failed: CompactFailure[]`.
+- `CompactFailure`: `{ name, why, brief? }`. The Team panel shows `why`. Agents reading the tidying history see `brief` when present, or `why` otherwise.
 - `QuestionOption`, `Question`, `PermissionRequest` (`kind: 'permission' | 'question'`, `canAlways`, `questions?`, …). See [Permissions and questions](Permissions-and-Questions.md).
 - `QuestionAnswer` (0.3.0): `{ question, answer }`, one answer to the lead's `ask_person` question, as stored on the person's `user` item.
 - `ASK_TOOL` (0.3.0): `'ask_person'`, the name of Masthead's own question tool (`server/core/ask.ts`). `isAskTool(name)` is true for `ask_person` and for `mcp__masthead__ask_person`, the name Claude Code gives it. The app uses `ASK_TOOL` as the card's `toolName`; the page uses `isAskTool()` to draw the call as a question and for the card's "Don't answer" title.
@@ -177,6 +180,22 @@ Every version 1 `ServerMsg` is also part of the union.
 `server/app/app.ts`, `server/app/clients.ts` (the hub that turns `App`'s version 1 events into what each tab asked for: unchanged for version 1 tabs, with subscriptions, `seq` and draft deltas for version 2 tabs), `web/src/lib/store.svelte.ts` and `test/protocol-v2.test.ts`.
 
 Not verified by running: this page was written from the code.
+
+## shared/composer.ts
+
+The message box's two menus: the agent program's commands (`/`) and files in the chat's folder (`@`). Additive page messages in protocol 2, with no version change: a page asks and the server answers that tab only, so a page that never asks never sees them ([Browser/server protocol](Browser-Server-Protocol.md#the-message-boxs-menus-030)). No Node or DOM imports. They are not part of `ClientMsgV2` / `ServerMsgV2`: the server reads them in `App.composerMessage()` and the page sends them with `store.request()` and reads them with `store.listen()`.
+
+| Name | What it is |
+|---|---|
+| `AgentCommand` | One menu row: `name` (without its leading character), `insert` (what choosing it puts in the box before a space: `/name` for Claude Code, `$name` for a Codex skill), `description` (one line), `hint?` (what to type after it, e.g. `<file>`). |
+| `CommandsRequest` | Page → server: `{t:'commands', convId: string \| null, agentId?, cwd?, profile?, ref?}`. `agentId` defaults to the lead; a new chat sends `cwd` and `profile` instead of a `convId`. |
+| `CommandsReply` | Server → page: `{t:'commands', convId, agentId: string \| null, commands: AgentCommand[], ref?}`, already filtered by the team rules. |
+| `FilesRequest` | Page → server: `{t:'files', convId, cwd?, query, ref?}`; a new chat sends `cwd`. |
+| `FilesReply` | Server → page: `{t:'files', convId, query, files, more?, error?, ref?}`. `files` are relative to the chat's folder, `/`-separated, best first; `more` means more matched (or the folder was too large to list whole); `error` says why nothing could be listed. |
+| `MAX_FILE_RESULTS` | 50: at most this many files in one reply. |
+| `MAX_FILE_QUERY` | 200: a longer query matches nothing. |
+
+Imported by `server/app/app.ts`, `server/app/composer.ts`, `server/app/files.ts`, `server/core/commands.ts` and `web/src/lib/composer/menus.svelte.ts`. Tested through them in `test/composer.test.ts` and `web/test/composer-menus.test.ts`.
 
 ## Related pages
 
