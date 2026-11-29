@@ -218,6 +218,59 @@ test('settings v2: keepAwake is a boolean, on by default and for older files', (
   assert.equal(sanitizeSettings({}, old as Settings).keepAwake, true);
 });
 
+test('settings v2: keepAgentProcesses and agentMemoryLimitMb are off by default and for a 0.2.1 file', () => {
+  const s = defaultSettings();
+  assert.equal(s.keepAgentProcesses, false);
+  assert.equal(s.agentMemoryLimitMb, 0);
+  // A settings file 0.2.1 wrote: format 2, without the two fields, with the person's own choices.
+  const dir = mkdtempSync(join(tmpdir(), 'masthead-settings-'));
+  const file = join(dir, 'settings.json');
+  const old = { ...sanitizeSettings({ keepAwake: false, maxRunMinutes: 30 }) } as Partial<Settings>;
+  delete old.keepAgentProcesses;
+  delete old.agentMemoryLimitMb;
+  assert.equal(old.version, 2);
+  writeFileSync(file, JSON.stringify(old));
+  const loaded = loadSettings(file);
+  assert.equal(loaded.keepAgentProcesses, false);
+  assert.equal(loaded.agentMemoryLimitMb, 0);
+  assert.equal(loaded.keepAwake, false, 'the rest is kept');
+  assert.equal(loaded.maxRunMinutes, 30);
+  assert.equal(existsSync(`${file}.v1.bak`), false, 'not a migration');
+  // An old object as the base of an update, as the app does with what it has in memory.
+  assert.equal(sanitizeSettings({}, old as Settings).keepAgentProcesses, false);
+  assert.equal(sanitizeSettings({}, old as Settings).agentMemoryLimitMb, 0);
+  // The settings file Masthead 0.2.1 itself wrote (test/fixtures/v0.2.1), copied so nothing writes into the fixture.
+  const real = readFileSync(join(import.meta.dirname, 'fixtures', 'v0.2.1', 'settings.json'), 'utf8');
+  assert.ok(!/keepAgentProcesses|agentMemoryLimitMb/.test(real), 'the fixture predates the fields');
+  writeFileSync(file, real);
+  const fromReal = loadSettings(file);
+  assert.deepEqual([fromReal.version, fromReal.keepAgentProcesses, fromReal.agentMemoryLimitMb], [2, false, 0]);
+  assert.equal(fromReal.defaultProfile, (JSON.parse(real) as Settings).defaultProfile, 'the rest of it is kept');
+  // Saved values read back.
+  writeFileSync(file, JSON.stringify(sanitizeSettings({ keepAgentProcesses: true, agentMemoryLimitMb: 4096 })));
+  assert.deepEqual([loadSettings(file).keepAgentProcesses, loadSettings(file).agentMemoryLimitMb], [true, 4096]);
+});
+
+test('settings v2: the memory limit per agent is clamped; a small one becomes the smallest allowed', async () => {
+  const { MAX_AGENT_MEMORY_MB, MIN_AGENT_MEMORY_MB } = await import('../server/settings/settings.ts');
+  const mb = (v: unknown, base?: Settings) => sanitizeSettings({ agentMemoryLimitMb: v }, base).agentMemoryLimitMb;
+  assert.equal(MIN_AGENT_MEMORY_MB, 256);
+  assert.equal(mb(0), 0, 'off');
+  assert.equal(mb(-5), 0);
+  assert.equal(mb(1), 256);
+  assert.equal(mb(255), 256);
+  assert.equal(mb(256), 256);
+  assert.equal(mb(4096.9), 4096, 'whole megabytes');
+  assert.equal(mb(MAX_AGENT_MEMORY_MB), MAX_AGENT_MEMORY_MB);
+  assert.equal(mb(MAX_AGENT_MEMORY_MB + 1), MAX_AGENT_MEMORY_MB);
+  assert.equal(mb(Number.MAX_SAFE_INTEGER), MAX_AGENT_MEMORY_MB);
+  const base = sanitizeSettings({ agentMemoryLimitMb: 2048 });
+  for (const bad of ['4096', null, undefined, NaN, Infinity, true, {}]) assert.equal(mb(bad, base), 2048, `${String(bad)} keeps the base`);
+  assert.equal(sanitizeSettings({ keepAgentProcesses: true }).keepAgentProcesses, true);
+  assert.equal(sanitizeSettings({ keepAgentProcesses: 'yes' }, sanitizeSettings({ keepAgentProcesses: true })).keepAgentProcesses, true, 'a non-boolean keeps the base');
+  assert.equal(sanitizeSettings({ keepAgentProcesses: 1 }).keepAgentProcesses, false);
+});
+
 test('settings v2: a built-in profile can be reset to its defaults', async () => {
   const { resetProfile } = await import('../server/settings/settings.ts');
   const edited = sanitizeSettings({ tiers: { opus: { max: 1, model: 'x-model' } } });
@@ -338,8 +391,8 @@ test('data safety: a 0.2.1 settings file loads with the 0.3.0 settings filled in
   assert.equal(s.backgroundWaitMinutes, 0, 'no limit');
   assert.equal(s.parkWhileWaiting, true);
   // Everything the file held is kept as it was.
-  const { messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting, ...rest } = s;
-  void [messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting];
+  const { messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting, keepAgentProcesses, agentMemoryLimitMb, compactTokens, ...rest } = s;
+  void [messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting, keepAgentProcesses, agentMemoryLimitMb, compactTokens];
   assert.deepEqual(rest, SETTINGS_0_2_1);
   assert.deepEqual(sanitizeSettings(JSON.parse(JSON.stringify(s))), s, 'saved and read back, it stays the same');
   // A base from before the fields (settings held in memory by older code) gets them too.

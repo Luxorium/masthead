@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentInfo, Item, ServerMsg } from '../shared/protocol.ts';
+import type { AgentInfo, Item, PermissionRequest, ServerMsg } from '../shared/protocol.ts';
 import { App, type Client } from '../server/app/app.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { findClaude } from '../server/backends/claude/env.ts';
@@ -31,6 +31,8 @@ const items = new Map<string, Item[]>();
 const t0 = Date.now();
 const log = (...a: unknown[]) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a);
 let convId = '';
+/** Question cards the lead opened with ask_person (step 10). */
+const asked: PermissionRequest[] = [];
 /** Every effort level each agent was seen at, since an agent goes back to low when it finishes. */
 const effortsSeen = new Map<string, Set<string>>();
 const waiters: Array<() => void> = [];
@@ -61,6 +63,10 @@ const client: Client = {
       else if (it.kind === 'tool' && it.done && it.name.startsWith('mcp__masthead__')) log(`[${name}]   -> ${(it.result ?? '').replace(/\s+/g, ' ').slice(0, 160)}`);
       else if (it.kind === 'inbound') log(`[${name}] <${it.via} from ${it.from}> ${it.text.replace(/\s+/g, ' ').slice(0, 140)}`);
       else if (it.kind === 'notice') log(`[${name}] notice(${it.level}): ${it.text.slice(0, 200)}`);
+    } else if (m.t === 'permission_request' && m.request.toolName === 'ask_person') {
+      // The lead's question card: step 10 answers it once the lead has ended its turn.
+      log(`QUESTION ${m.request.agentName}: ${JSON.stringify(m.request.questions)}`);
+      asked.push(m.request);
     } else if (m.t === 'permission_request') {
       log(`PERMISSION ${m.request.agentName} ${m.request.toolName} -> allow`);
       app.handle(client, { t: 'permission', requestId: m.request.id, decision: 'allow' });
@@ -227,6 +233,27 @@ try {
   const readTry = leadTools.filter((t) => t.name.endsWith('read_archive')).at(-1);
   check('send_message to an archived helper is refused', !!sendTry && /^Error/.test(sendTry.result ?? ''));
   check('read_archive lists the archived helper', !!readTry && (readTry.result ?? '').includes(gone));
+
+  log('--- 10. the lead asks with a question card (ask_person) and gets the answer as the person\'s message');
+  app.handle(client, {
+    t: 'send',
+    convId,
+    text: 'Tenth wiring test; follow it literally. Use the ask_person tool to ask me one question, "Which fruit?", with the two options Apple and Banana. Then end your turn. When my answer arrives, reply with exactly FRUIT= followed by the fruit I chose.',
+  });
+  await until('a question card', () => asked.length > 0, 120_000);
+  await until('the lead ends its turn while the card is open', () => lead()?.status === 'idle', 120_000);
+  const card = asked[0]!;
+  const q = card.questions?.[0];
+  check('the card has the question and both options', !!q && /fruit/i.test(q.question) && q.options.length === 2);
+  check('the lead is idle, not working, while the person thinks', lead()?.status === 'idle' && !app.workingCount());
+  const pick = q?.options.find((o) => /banana/i.test(o.label))?.label ?? q?.options[1]?.label ?? 'Banana';
+  app.handle(client, { t: 'permission', requestId: card.id, decision: 'allow', answers: { [q?.question ?? '']: pick } });
+  await until('lead starts', () => lead()?.status !== 'idle', 30_000);
+  await until('tenth round settles', settled);
+  const answerItem = (items.get(lead()!.id) ?? []).filter((i) => i.kind === 'user').at(-1) as { answers?: Array<{ answer: string }> } | undefined;
+  check('the answer is stored as the person\'s message with the choice', answerItem?.answers?.[0]?.answer === pick);
+  check('the lead received the choice', new RegExp(`FRUIT=\\s*${pick}`, 'i').test(leadText()));
+  check('Claude Code\'s own question tool was not used', !(items.get(lead()!.id) ?? []).some((i) => i.kind === 'tool' && i.name === 'AskUserQuestion'));
 
   log('usage\n  ' + all().map((a) => `${a.name}: ctx ${a.usage.context} out ${a.usage.output} $${a.usage.costUsd.toFixed(4)} turns ${a.usage.turns}`).join('\n  '));
   check('usage was recorded', all().filter((a) => a.usage.turns > 0).every((a) => a.usage.context > 0 && a.usage.output > 0));

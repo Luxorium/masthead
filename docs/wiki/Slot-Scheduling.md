@@ -72,21 +72,21 @@ Since 0.3.0 an agent that only waits gives its slot back, so the next queued age
 - Never: the lead (its tier is unlimited); an agent with background work (Claude Code starts a turn by itself when a command ends, which Masthead cannot hold back); a paused agent (its pause already gave the slot back); an agent with an approval card open (short, and the person is there).
 - Only while the setting `parkWhileWaiting` is on (the default; Settings, Advanced: "Waiting helpers give their place to others"). Off, nobody parks: fewer programs open, more agents queued.
 
-`Agent.park()` calls `Scheduler.park(tier, id)`, which moves the agent from the active slots to the parked set with the `seq` it was first granted with, and runs `pump()`. It refuses (returns false) for an unlimited tier, for an agent without a slot, and when `limit` agents of the tier are parked already: **the parked cap**. Past the cap an agent waits holding its slot. So a tier never has more than twice its limit of processes. The agent shows `info.parked: true`; `running(tier)` counts only agents holding a slot.
+`Agent.park()` calls `Scheduler.park(tier, id)`, which moves the agent from the active slots to the parked set with the `seq` it was first granted with, and runs `pump()`. It refuses for an unlimited tier, for an agent without a slot, and when `limit` agents of the tier are parked already. Past that cap an agent waits holding its slot. At a stable limit the tier has at most twice that many sessions open. The agent shows `info.parked: true` and `running(tier)` counts agents holding a slot.
 
 **Taking the slot back.** An agent needs its slot before it does anything:
 
 - `Agent.deliver()` to a parked agent puts the message in its backlog and calls `reclaimPlace()`, which calls `acquire()` for the parked id. The status shows `queued` meanwhile. When the slot is granted, the status goes back and `flushBacklog()` sends the message the usual way.
-- `wait_for_news` awaits `reclaimPlace()` before it returns, so the model never goes on without a slot.
+- `wait_for_news` waits for `reclaimPlace()` after its timer or wake, so a busy level can queue a helper beyond the wait's deadline. Stop still cancels the request and ends the wait.
 - A turn the backend starts by itself while parked (Claude Code after a background command ends): `turnStarted()` calls `reclaimPlace({ quiet: true })`. That turn runs before the slot is back.
-- Compaction: `runCompaction()` takes the slot back quietly (the status does not change), compacts, and `compactOne()` calls `maybePark()` so it parks again.
+- Compaction: `runCompaction()` takes the slot back quietly. When compaction finishes, `compactAgent()` checks whether the helper can park again.
 - `acquire()` for a parked id queues it with `resume: true`. `pump()` serves resumers first, in the order they first got a slot, ahead of agents that never started; otherwise a parent with a fresh report could wait behind the very helpers it asked for.
 
 An agent is held only where it has stopped already: between turns, or inside a blocking tool call; never mid-thought.
 
 **Ending.** A stop while it asks for its slot back cancels the request and drops the backlog, as for any queued agent. `release()` also forgets a parked agent, so a stopped or failed one leaves nothing behind. Parking is memory only: `Conversation.restore()` clears `info.parked`, and nothing runs after a restart anyway.
 
-**No starvation, no deadlock.** Nothing waits on a slot held by an agent that is waiting: working agents always end their turn (finish, park, or reach the run-time limit). Agents that never started can wait behind agents asking for their slot back; these are at most the tier's limit, and each works one turn before it parks again or ends. A waiting agent past the parked cap keeps its slot, as all did before 0.3.0.
+Active turns and background work keep their slots, as do helpers that wait after reaching the parked cap. As places become available, queued resumers take priority. Parking frees slots while parents wait for work from lower levels and leaves the scheduler's fairness rule in place for new requests.
 
 **Run clock.** It never runs for a parked agent, which is between turns or inside `wait_for_news`; see [the run clock](State-Machine.md#the-run-clock).
 

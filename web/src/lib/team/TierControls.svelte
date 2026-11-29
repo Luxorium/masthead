@@ -1,9 +1,12 @@
 <script lang="ts">
   // Advanced only: the levels of this chat's team (its profile), each with how many helpers may work at
-  // a time and how long they may think. Levels come from the profile in the settings, 1 to 5 of them.
+  // once and how long they may think. Levels come from the profile in the settings, 1 to 5 of them. On a
+  // team whose levels run on different programs, each level says which.
   import { EFFORTS, MAX_PER_TIER, PALETTE, type AgentInfo, type Effort, type Settings, type TierSpec } from '../../../../shared/protocol.ts';
+  import { backendOf, mixed, modelOf } from '../settings/logic.ts';
+  import { readBackends } from '../settings/types.ts';
   import { store } from '../store.svelte.ts';
-  import { T } from '../text.ts';
+  import { programName, T } from '../text.ts';
   import { chatTeam, editTier, stepMax, tierClass, tierLabel as label } from '../tiers.ts';
   import { holdsPlace } from '../words.ts';
 
@@ -23,6 +26,12 @@
   /** Working means holding one of the level's places: a waiting agent that gave its place back (parked) does not count. */
   const running = (tier: string) => count(tier, holdsPlace);
   const queued = (tier: string) => count(tier, (a) => a.status === 'queued');
+  const backends = $derived(readBackends(store.backends));
+  /** The thinking times the level's model has, when its program reported them; else all four. The level's own stays listed. */
+  const efforts = (t: TierSpec): readonly Effort[] => {
+    const m = modelOf(backends, t.backend, t.model);
+    return m && m.efforts.length > 0 ? EFFORTS.filter((e) => m.efforts.includes(e) || e === t.effort) : EFFORTS;
+  };
   /** The level's colour class; a removed team's levels are no longer in the settings, so their own colour. */
   const cls = (s: Settings, t: TierSpec) => (gone && PALETTE.includes(t.colour) ? `pal-${t.colour}` : tierClass(s, t.id));
 </script>
@@ -30,6 +39,7 @@
 {#if store.settings && profile}
   {@const s = store.settings}
   {@const thinking = s.autoEffort ? T.team.thinkingUpTo : T.team.thinking}
+  {@const mix = mixed(profile)}
   <section class="levels" aria-labelledby="levels-h">
     <h2 id="levels-h">{T.team.levels}</h2>
     <p class="help">{gone ? T.team.levelsGone : T.team.levelsHelp}</p>
@@ -39,6 +49,7 @@
           <span class="tier-badge {cls(s, t)}">{label(t)}</span>
           <span class="under">{i === 0 ? T.team.theOne : T.team.startedBy(label(profile.tiers[i - 1]!))}</span>
         </div>
+        {#if mix}<div class="under runs">{T.team.runsOn(programName(t.backend, backendOf(backends, t.backend)?.label))}</div>{/if}
         {#if i > 0}
           <div class="line">
             <span>
@@ -56,7 +67,7 @@
         <label class="line">
           <span>{thinking}</span>
           <select value={t.effort} disabled={gone} onchange={(e) => change(t.id, (x) => (x.effort = e.currentTarget.value as Effort))}>
-            {#each EFFORTS as e (e)}<option value={e}>{T.effort[e]}</option>{/each}
+            {#each efforts(t) as e (e)}<option value={e}>{T.effort[e]}</option>{/each}
           </select>
         </label>
       </div>
@@ -105,6 +116,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .runs {
+    margin: -2px 0 2px;
   }
   .line {
     display: flex;

@@ -64,10 +64,6 @@ export class Waits {
     return l && l.at > since ? l.wake : undefined;
   }
 
-  waiting(id: string): boolean {
-    return this.pending.has(id);
-  }
-
   /** Waits up to `ms`; settles with what ended it. Only one wait per agent: a second one is the caller's error. */
   start(id: string, ms: number): Promise<WaitEnd> {
     return new Promise<WaitEnd>((resolve) => {

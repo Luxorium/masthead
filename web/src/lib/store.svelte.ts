@@ -2,6 +2,7 @@ import type {
   AgentInfo,
   AppState,
   BlobRef,
+  CompactRun,
   CompactState,
   ClientMsg,
   ConversationMeta,
@@ -16,7 +17,7 @@ import type {
 import type { ApprovalSummary, Capability, ClientMsgV2, QueuedAgentV2, ServerMsgV2, SlotTierV2 } from '../../../shared/protocol-v2.ts';
 import { deviceToken, forgetDevice, forgetDeviceToken, isRemoteDevice, saveDeviceToken, whoami, type DeviceRole } from './signin.ts';
 import { dropCandidate, idFromHash, keepCandidate, serverUp, storedKey, takeKey } from './signin.ts';
-import { limitKey, settingsPatch, worstLimit } from './state/pure.ts';
+import { limitKey, settingsPatch, usageKey, worstLimit } from './state/pure.ts';
 import { T } from './text.ts';
 
 /** What the composer holds for one conversation and agent: text and attached images. */
@@ -86,7 +87,7 @@ export class Store {
   });
   /** True between sending the first message of a new conversation and the server creating it. */
   creating = $state(false);
-  /** The latest notice per usage-limit type. */
+  /** The latest notice per program and usage-limit window (usageKey). */
   usage = $state<Record<string, RateLimitNotice>>({});
   /** Why the page cannot connect at all: no key in this browser, or the server keeps refusing it. */
   /**
@@ -149,6 +150,9 @@ export class Store {
    * the page never shows stale numbers; the Team panel's queue then counts this chat's own agents.
    */
   slots = $state<{ tiers: SlotTierV2[]; queue: QueuedAgentV2[] } | null>(null);
+  /** `state.agentGroups`: each agent's programs run in a group of their own (Linux service), so the
+   *  settings `keepAgentProcesses` and `agentMemoryLimitMb` apply. False elsewhere and on older servers. */
+  agentGroups = $state(false);
   private listeners = new Map<string, Set<(msg: Record<string, unknown>) => void>>();
 
   /**
@@ -181,6 +185,8 @@ export class Store {
   archivedAgents = $derived(Object.values(this.agents).filter((a) => !!a.archived).sort((a, b) => (b.archived ?? 0) - (a.archived ?? 0)));
   /** A team tidy-up (compaction) under way or just ended in the open chat; null when none. */
   compact = $state<CompactState | null>(null);
+  /** The open chat's last tidying runs, oldest first (from the snapshot, then each `compact` message). */
+  compactHistory = $state<CompactRun[]>([]);
   /** The one the person talks to: the agent nobody started. Its tier id is 'lead' only in Claude's built-in team (other teams use '<profile>:0'). */
   lead = $derived(this.agentList.find((a) => !a.parentId) ?? null);
   viewAgent = $derived((this.viewAgentId ? this.agents[this.viewAgentId] : null) ?? this.lead);
@@ -463,10 +469,11 @@ export class Store {
     const extra = state as AppState & { remote?: Record<string, unknown>; backends?: Record<string, unknown>[] };
     this.remote = extra.remote ?? null;
     this.backends = extra.backends ?? [];
+    this.agentGroups = state.agentGroups === true;
     this.settings = state.settings;
     this.conversations = state.conversations;
     this.pending = state.pending ?? [];
-    this.usage = Object.fromEntries((state.usage ?? []).map((n) => [n.type ?? '', n]));
+    this.usage = Object.fromEntries((state.usage ?? []).map((n) => [usageKey(n), n]));
     this.creating = false;
     this.pendingRef = null;
     if (!this.newCwd) this.newCwd = state.settings.defaultCwd;
@@ -512,6 +519,7 @@ export class Store {
         for (const a of m.agents) agents[a.id] = a;
         this.agents = agents;
         this.compact = m.conv.compact ?? null;
+        this.compactHistory = m.conv.compactHistory ?? [];
         this.pending = [...this.pending.filter((p) => p.convId !== m.conv.id), ...m.pending];
         const snap = m as typeof m & { seq?: number; drafts?: Record<string, Draft & { dseq: number }> };
         if (typeof snap.seq === 'number') {
@@ -587,7 +595,7 @@ export class Store {
         return;
       case 'rate_limit':
         // The banner (rateLimit) is derived from usage, so it follows the worst window known.
-        if (m.notice) this.usage[m.notice.type ?? ''] = m.notice;
+        if (m.notice) this.usage[usageKey(m.notice)] = m.notice;
         return;
       case 'dirs':
         this.dirs = { path: m.path, parent: m.parent, entries: m.entries, error: m.error };
@@ -613,6 +621,7 @@ export class Store {
     this.convId = convId;
     this.viewAgentId = agentId;
     this.agents = {};
+    this.compactHistory = [];
     this.items = {};
     this.drafts = {};
     this.pages = {};
@@ -684,7 +693,10 @@ export class Store {
         return this.v2; // a version 2 tab ignores a state without `protocol`
       }
       case 'compact':
-        if (m.convId === this.convId) this.compact = (m.compact as CompactState | null) ?? null;
+        if (m.convId === this.convId) {
+          this.compact = (m.compact as CompactState | null) ?? null;
+          if (Array.isArray(m.history)) this.compactHistory = m.history as CompactRun[];
+        }
         return true;
       case 'slots':
         this.slots = { tiers: Array.isArray(m.tiers) ? (m.tiers as SlotTierV2[]) : [], queue: Array.isArray(m.queue) ? (m.queue as QueuedAgentV2[]) : [] };
@@ -788,6 +800,7 @@ export class Store {
     this.convId = null;
     this.viewAgentId = null;
     this.agents = {};
+    this.compactHistory = [];
     this.items = {};
     this.drafts = {};
     this.wanted.clear();

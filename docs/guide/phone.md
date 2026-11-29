@@ -68,8 +68,18 @@ access.":
   Requests still show, greyed, with "This device can only read, so it cannot answer. Answer on the
   computer." (the tidy-up card says "… so it cannot choose. Choose on the computer.").
 
+The main assistant's questions ([When the main assistant asks you](first-chat.md#when-the-main-assistant-asks-you))
+work the same on a phone: tap your choice. A long question card scrolls inside itself, so the message
+box stays in view. A device that may answer approvals may answer these too, including a typed answer.
+
 **Forget this device** signs this browser out and removes it from the computer's list. Use it on a
 phone or computer that is not yours.
+
+**Copy** under each answer is always shown on a phone (on a computer it shows when you point at the
+answer). A phone has no **?** key, so the keyboard shortcut list is in **Settings → Keyboard
+shortcuts**. **Export as Markdown**, in the **⋯** menu next to the chat's title, works on every allowed
+device, also one that may only read, and so does **Search chats**, words inside messages included. See
+[Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md).
 
 ## Turn it off
 

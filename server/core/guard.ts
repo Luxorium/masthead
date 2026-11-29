@@ -13,8 +13,10 @@ export const RATE_WINDOW_MS = 60_000;
 export const LOOP_WINDOW_MS = 10 * 60_000;
 /** Allow more doubles a limit for the chat, up to this many times the setting. */
 export const MAX_FACTOR = 64;
-/** Looping pairs kept by name with the conversation; more are only counted (see MessageGuardState.more). */
+/** Looping pairs shown individually on the guard card. */
 export const MAX_LOOPS = 10;
+/** More than the number of distinct pairs in a 200-agent conversation. */
+const MAX_STOPPED_PAIRS = 20_000;
 
 export type GuardResult = { ok: true } | { ok: false; kind: 'loop' | 'rate'; text: string; tripped: boolean; notice?: string };
 
@@ -67,7 +69,17 @@ export function sanitizeGuardState(raw: unknown): MessageGuardState | undefined 
   if (r.more && typeof r.more === 'object') {
     const m = r.more as Record<string, unknown>;
     const pairs = int(m.pairs, 0, Number.MAX_SAFE_INTEGER) ?? 0;
-    if (pairs > 0) out.more = { pairs, held: int(m.held, 0, Number.MAX_SAFE_INTEGER) ?? 0 };
+    if (pairs > 0) {
+      const stopped = new Set<string>();
+      if (Array.isArray(m.stopped)) {
+        for (const key of m.stopped.slice(0, MAX_STOPPED_PAIRS)) {
+          if (typeof key !== 'string' || key.length > NAME_MAX * 2 + 1) continue;
+          const [a, b, extra] = key.split('\u0000');
+          if (a && b && a < b && extra === undefined) stopped.add(key);
+        }
+      }
+      out.more = { pairs, held: int(m.held, 0, Number.MAX_SAFE_INTEGER) ?? 0, ...(stopped.size ? { stopped: [...stopped] } : {}) };
+    }
   }
   const rf = cleanFactor(r.rateFactor);
   const lf = cleanFactor(r.loopFactor);
@@ -119,7 +131,7 @@ export class MessageGuard {
   private loaded = false;
   private rate = new Window(RATE_WINDOW_MS);
   private pairs = new Map<string, Window>();
-  /** Looping pairs past MAX_LOOPS, stopped like the others until Allow more or a restart. */
+  /** Looping pairs past MAX_LOOPS, stopped like the others until Allow more. */
   private extra = new Set<string>();
   private lastSweep = 0;
 
@@ -172,7 +184,7 @@ export class MessageGuard {
       }
       if (this.extra.has(key)) {
         this.edit((d) => {
-          d.more = { pairs: d.more?.pairs ?? this.extra.size, held: (d.more?.held ?? 0) + 1 };
+          if (d.more) d.more.held++;
         });
         this.flush();
         return { ok: false, kind: 'loop', text: loopText(from, to, this.effective(loop, s?.loopFactor)), tripped: false };
@@ -208,7 +220,10 @@ export class MessageGuard {
           if (loops.length < MAX_LOOPS) loops.push({ a: from, b: to, at: now, last: now, held: 1, limit });
           else {
             this.extra.add(key);
-            d.more = { pairs: (d.more?.pairs ?? 0) + 1, held: (d.more?.held ?? 0) + 1 };
+            const more = (d.more ??= { pairs: 0, held: 0 });
+            more.pairs++;
+            more.held++;
+            (more.stopped ??= []).push(key);
           }
         });
         this.flush();
@@ -245,6 +260,7 @@ export class MessageGuard {
     if (!this.loaded) {
       this.loaded = true;
       this.state = sanitizeGuardState(this.opts.load());
+      this.extra = new Set(this.state?.more?.stopped);
     }
     return this.state;
   }

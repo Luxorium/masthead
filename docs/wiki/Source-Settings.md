@@ -17,6 +17,7 @@
 | `SETTINGS_FILE` | `<CONFIG_DIR>/settings.json` |
 | `CONVERSATIONS_DIR` | `<DATA_DIR>/conversations` |
 | `SECRET_FILE` | `<DATA_DIR>/secret`, the local server's secret (see [Security model](Security-Model.md)) |
+| `LOG_FILE` | `<DATA_DIR>/masthead.log`, Masthead's own capped log (0.3.0, [logfile.ts](Source-Service.md#logfilets)) |
 
 ### `appDirs(platform, env, home)`
 
@@ -65,7 +66,9 @@ The default message numbers come from real use of 0.2.1: at most 40 messages per
 
 ### `defaultSettings()`
 
-The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`, `messageRateLimit: 200` (`MESSAGE_RATE_LIMIT`), `messageLoopLimit: 100` (`MESSAGE_LOOP_LIMIT`), `backgroundWaitMinutes: 0` (`BACKGROUND_WAIT_MINUTES`), `parkWhileWaiting: true`. The function passes the result through `withCompat()`, which fills in `tiers`.
+The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAgentProcesses: false`, `agentMemoryLimitMb: 0`, `keepAwake: true`, `autoCompact: true`, `compactTokens: DEFAULT_COMPACT_TOKENS` (200,000, from `server/core/tidy.ts`; 0.3.0), `defaultCwd: HOME`, `messageRateLimit: 200`, `messageLoopLimit: 100`, `backgroundWaitMinutes: 0`, `parkWhileWaiting: true`. The function passes the result through `withCompat()`, which fills in `tiers`.
+
+`MAX_AGENT_MEMORY_MB` = 1,048,576 (1 TB) and `MIN_AGENT_MEMORY_MB` = 256 bound `agentMemoryLimitMb` (0.3.0).
 
 ### `clampInt(v, lo, hi, fallback)` (internal)
 
@@ -95,7 +98,7 @@ One tier from untrusted input, laid over a copy of `base`. The caller fixes the 
 
 - `model` must match `MODEL_ID`. If the label was the default one made from the old model, the label follows the new model.
 - `label`: a non-empty string after trimming, cut to 40 characters.
-- `backend`: a string that matches `BACKEND_ID` is taken and clears any `unusable` mark. This checks the form only. Whether the backend exists is decided at run time ([Backend interface](Backend-Interface.md)). A string that does not match is still kept (cut to 80 characters), never swapped for `claude-code`, and the tier gets `unusable: '"<backend>" is not a valid agent program name.'`, so it cannot start.
+- `backend`: each tier keeps its own, so the tiers of one profile may name different programs (a mixed team; the page offers this from 0.3.0). A string that matches `BACKEND_ID` is taken and clears any `unusable` mark. This checks the form only. Whether the backend exists is decided at run time ([Backend interface](Backend-Interface.md)). A string that does not match is still kept (cut to 80 characters), never swapped for `claude-code`, and the tier gets `unusable: '"<backend>" is not a valid agent program name.'`, so it cannot start.
 - `effort`: one of `low`, `medium`, `high`, `xhigh`.
 - `max`: `clampInt` to 0–12 (`MAX_PER_TIER`). This is **never** taken for the first tier.
 - `lean`: a boolean.
@@ -127,7 +130,8 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 3. If `raw` is not an object, return `withCompat(d)`.
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
-6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
+6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `leanNoticeDone` (0.3.0, optional) is taken only when it is `true`, so once the person has answered the connected-services notice no patch can make it show again; a missing field means not answered yet. `maxRunMinutes` is clamped to 0–1440. `keepAgentProcesses` must be a boolean; one still missing becomes `false`. `agentMemoryLimitMb` is a whole number (`clampInt`, so fractions are cut) clamped to 0–`MAX_AGENT_MEMORY_MB`, and then 1–255 is raised to `MIN_AGENT_MEMORY_MB` (`memoryLimit()`: an agent program alone needs about that); a non-number keeps the base value, and a base without one gives 0. `compactTokens` is `clampInt` to `MIN_COMPACT_TOKENS`..`MAX_COMPACT_TOKENS` (20,000–2,000,000, from `server/core/tidy.ts`); a missing or malformed one keeps `base`'s, or becomes `DEFAULT_COMPACT_TOKENS` (200,000) when `base` has none. All three were added in 0.3.0 within format 2, so a 0.2.x file loads with keeping off, no memory limit and the default `compactTokens`, and needs no migration (`test/settings.test.ts` for the first two, `test/tidy.test.ts` for `compactTokens`). `defaultCwd` must pass `absoluteFolder`.
+
 7. The 0.3.0 fields. `messageRateLimit` and `messageLoopLimit` are clamped to 0–10,000, and `backgroundWaitMinutes` to 0–1440. `parkWhileWaiting` must be a boolean. A field that is missing or malformed keeps its value from `base`; one that `base` lacks too (a `base` made before the fields existed) gets its default. Loading a file uses the defaults as `base`, so a 0.2.x file gets `200`, `100`, `0` and `true`. A page patch keeps the current value. On the Settings page the four sit under Advanced ("Show team controls").
 8. Return `withCompat(d)`.
 
@@ -193,7 +197,7 @@ Puts built-in profile `id` back to its defaults: `claude` from `claudeProfile()`
 - `server/core/conversation.ts`: `rememberTeam` on create and restore.
 - Tests: `test/settings.test.ts`.
 
-Not verified by running: this page was written from the code. The tests were not run for it.
+Not verified by running: this page was written from the code. The tests were not run for it. The 0.3.0 fields (`keepAgentProcesses`, `agentMemoryLimitMb`, `LOG_FILE`) were added on branch `work/agent-scopes` for 0.3.0-beta.1 (2026-11-28), read from the code; `test/settings.test.ts` passed then (20 tests).
 
 ## Related pages
 

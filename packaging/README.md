@@ -6,6 +6,13 @@ Every outline installs the package tarball attached to the GitHub release
 (`https://github.com/Luxorium/masthead/releases/download/v<version>/luxorium-masthead-<version>.tgz`,
 made by `.github/workflows/release.yml`; Masthead is not published to the npm registry) with `--os=none --cpu=none` (npm ignores `--omit=optional` for a global install (seen with npm 11.19.1 on Windows and 12.2.3 on Linux)), which skips the Agent SDK's private
 Claude Code binary: Masthead always runs the person's own `claude`.
+The package manager downloads the tarball and checks it against the sum from the release's `SHA256SUMS`
+(the outlines hold placeholders until then); npm then installs the local file. Never hand npm the address: npm 12 refuses to install from a URL
+(`EALLOWREMOTE`; its `allow-remote` setting defaults to `none`), while a local tarball still installs
+(`allow-file` defaults to `all`). The guide's manual install does the same by hand: `curl -fLO` (or
+`Invoke-WebRequest -OutFile`) the `.tgz` and `SHA256SUMS`, check the sum, then
+`npm install -g --os=none --cpu=none ./luxorium-masthead-<version>.tgz`
+(see `docs/guide/installing.md`).
 
 | File | For | Status |
 |---|---|---|

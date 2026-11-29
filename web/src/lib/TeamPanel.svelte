@@ -1,11 +1,11 @@
 <script lang="ts">
   // The team: one outline of every agent (team/TeamOutline.svelte), which scrolls only up and down.
-  // Shown once the main assistant has started a helper. Above it, while helpers wait for a place, the
-  // queue (team/QueueSection.svelte); below it the memory line, and in Advanced the levels (helpers at a
-  // time, thinking time).
+  // Shown once the main assistant has started a helper. The queue is above the outline. Tidying, memory,
+  // and the Advanced level controls are below it.
   import QueueSection from './team/QueueSection.svelte';
   import TeamOutline from './team/TeamOutline.svelte';
   import CompactProgress from './team/CompactProgress.svelte';
+  import CompactHistory from './team/CompactHistory.svelte';
   import TierControls from './team/TierControls.svelte';
   import { fmtTokens, store } from './store.svelte.ts';
   import { T } from './text.ts';
@@ -78,6 +78,8 @@
           <span>{T.compact.chatSetting}</span>
         </label>
       {/if}
+      <!-- When this chat's team was last tidied; opens the list of runs. Read-only, so every device sees it. -->
+      <CompactHistory />
       <p class="small muted memory" title={T.team.memoryDetail(fmtTokens(lead.usage.context), fmtTokens(lead.usage.contextMax), fmtTokens(totalOut))}>
         {T.team.memory(pct)}{#if ui.advanced} · {T.team.memoryDetail(fmtTokens(lead.usage.context), fmtTokens(lead.usage.contextMax), fmtTokens(totalOut))}{/if}
       </p>

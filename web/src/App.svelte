@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Composer from './lib/Composer.svelte';
   import FirstRun from './lib/FirstRun.svelte';
+  import LeanNotice from './lib/LeanNotice.svelte';
   import PermissionCard from './lib/PermissionCard.svelte';
   import SettingsView from './lib/SettingsView.svelte';
   import CompactCard from './lib/team/CompactCard.svelte';
@@ -13,9 +14,13 @@
   import Sidebar from './lib/Sidebar.svelte';
   import TeamPanel from './lib/TeamPanel.svelte';
   import Transcript from './lib/Transcript.svelte';
+  import ChatMenu from './lib/find/ChatMenu.svelte';
+  import FindLayer from './lib/find/FindLayer.svelte';
+  import { find } from './lib/find/find.svelte.ts';
+  import { tabTitle } from './lib/find/filter.ts';
   import { displayName } from '../../shared/protocol.ts';
   import { store } from './lib/store.svelte.ts';
-  import { T, friendlyError } from './lib/text.ts';
+  import { T, friendlyError, planName } from './lib/text.ts';
   import { ui } from './lib/ui.svelte.ts';
 
   let renaming = $state(false);
@@ -34,7 +39,8 @@
   });
 
   $effect(() => {
-    document.title = store.conv ? `${store.conv.title} · Masthead` : 'Masthead';
+    // "(2) Title · Masthead" while answers wait in any chat: only the title, never a sound or a notification.
+    document.title = tabTitle(store.conv?.title, find.waitingTotal, T.app.name);
   });
 
   function startRename() {
@@ -79,7 +85,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && drawerOpen && !document.querySelector('[role="dialog"]')) closeDrawers();
+    if (e.key === 'Escape' && !e.defaultPrevented && drawerOpen && !document.querySelector('[role="dialog"]')) closeDrawers();
   }
 
   // A polite announcement for screen readers: a finished reply, or a card that needs an answer.
@@ -95,7 +101,8 @@
     const n = store.convPending.length;
     if (n > lastPending) {
       const p = store.convPending[n - 1]!;
-      announce = p.kind === 'question' ? T.card.question(displayName(p.agentName)) : T.card.permission(displayName(p.agentName));
+      // A question is read out with its text, so it is heard even when focus stays where the person is typing.
+      announce = p.kind === 'question' ? T.card.asksAnnounce(displayName(p.agentName), (p.questions ?? []).map((q) => q.question).join(' ')) : T.card.permission(displayName(p.agentName));
     }
     lastPending = n;
   });
@@ -127,6 +134,7 @@
 {:else}
 <a class="skip" href="#message">{T.shell.skip}</a>
 <div class="sr-only" aria-live="polite">{announce}</div>
+<FindLayer />
 <div class="shell" class:narrow={ui.narrow} class:phone={ui.phone} class:team-col={showPanel && ui.wide} style:grid-template-columns={columns}>
   {#if ui.sidebarOpen}
     <Sidebar onhide={() => (ui.sidebarOpen = false)} onpick={() => {
@@ -165,6 +173,9 @@
           <span class="title-text">{T.shell.newChatTitle}</span>
         {/if}
       </div>
+      {#if store.conv}
+        <ChatMenu onrename={startRename} />
+      {/if}
       {#if store.conv && hasTeam}
         <button class="team-btn" class:on={showPanel} onclick={() => ui.toggleTeam()} aria-expanded={showPanel} title={T.shell.teamTitle}>
           {ui.phone ? T.shell.teamShort(store.liveCount) : T.shell.team(store.liveCount)}
@@ -181,11 +192,12 @@
     {/if}
     {#if store.rateLimit}
       <div class="banner" class:bad={store.rateLimit.status === 'rejected'}>
-        {store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear}
+        {(store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear)(planName(store.rateLimit, (id) => store.backends.find((b) => b.id === id)?.label as string | undefined))}
         {#if store.rateLimit.resetsAt}{T.banner.resets(new Date(store.rateLimit.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}{/if}
         <button class="btn ghost" onclick={() => store.dismissLimit()}>{T.banner.dismiss}</button>
       </div>
     {/if}
+    <LeanNotice />
 
     {#if ui.settingsOpen}
       <SettingsView />

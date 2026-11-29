@@ -261,6 +261,19 @@ test('wait: stop_agent during a wait settles the wait, clears waitUntil and stop
   r.conv.shutdown();
 });
 
+test('wait: interrupting the lead ends its wait without waiting for the backend turn to end', async () => {
+  const r = rig();
+  r.conv.userSend(WAIT30, undefined);
+  await until('the lead waits', () => r.conv.lead.info.waitUntil !== undefined);
+  await r.conv.interruptLead();
+  assert.equal(r.conv.lead.info.waitUntil, undefined);
+  assert.equal(r.clock.pending().length, 0, 'its timer is gone');
+  await until('the tool returns', () => r.result('alpha') !== undefined);
+  assert.equal(r.result('alpha'), 'The wait was cancelled.');
+  await until('the lead is idle', () => r.conv.lead.status === 'idle');
+  r.conv.shutdown();
+});
+
 test('wait: a process lost at the usage limit during a wait pauses the agent and never leaves it showing the wait', async () => {
   const r = rig();
   r.conv.spawn(r.conv.lead, 'Waiter', WAIT30, undefined);
@@ -333,12 +346,31 @@ test('wait: a parked helper whose wait ends while its level is full returns only
   await until('bravo asks for its place', () => bravo.status === 'queued');
   await sleep(20);
   assert.equal(r.result('bravo'), undefined, 'the tool has not returned: bravo has no place');
+  assert.match(await r.conv.wait(bravo, 30), /already waiting/);
   assert.equal(r.scheduler.queued('opus'), 1);
   r.conv.stop(r.conv.lead, 'charlie'); // frees the place
   await until('bravo\'s wait returns', () => r.result('bravo') !== undefined);
   assert.equal(r.result('bravo'), 'Waited 30 s; nothing arrived.');
   assert.equal(bravo.parked, false);
   await until('bravo finishes', () => bravo.status === 'done');
+  r.empty('opus');
+  r.conv.shutdown();
+});
+
+test('wait: a helper losing its process while queued to reclaim a place drops the request', async () => {
+  const r = rig({ limits: { opus: 1 } });
+  r.conv.spawn(r.conv.lead, 'First', WAIT30, undefined);
+  const bravo = r.byName('bravo');
+  await until('bravo waits, parked', () => bravo.info.waitUntil !== undefined && bravo.parked);
+  r.conv.spawn(r.conv.lead, 'Second', WAIT30, undefined);
+  await until('charlie waits holding his place', () => r.byName('charlie').info.waitUntil !== undefined);
+  r.clock.fireNext(); // bravo's timer
+  await until('bravo queues to reclaim its place', () => bravo.status === 'queued');
+  dieAtLimit(r, bravo);
+  await until('the wait cancels', () => r.result('bravo') !== undefined);
+  assert.equal(r.result('bravo'), 'The wait was cancelled.');
+  assert.equal(r.scheduler.queued('opus'), 0);
+  r.conv.stop(r.conv.lead, 'charlie');
   r.empty('opus');
   r.conv.shutdown();
 });

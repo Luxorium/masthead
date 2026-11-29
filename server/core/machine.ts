@@ -57,7 +57,8 @@ export type Event =
   | { type: 'Input'; from: 'agent' | 'person' | 'masthead' }
   | { type: 'TurnStarted' }
   | { type: 'TurnEnded'; text: string; error?: string; interrupted: boolean; usageLimit?: UsageLimit }
-  | { type: 'ProcessLost'; error: string; usageLimit?: UsageLimit }
+  /** `brief`: what the parent's report says instead of `error` (which may carry the person's steps). */
+  | { type: 'ProcessLost'; error: string; usageLimit?: UsageLimit; brief?: string }
   | { type: 'Asked'; from: string }
   | { type: 'AnswerArrived' }
   | { type: 'RecipientTurnEnded'; recipientIsLead: boolean; interrupted: boolean }
@@ -202,12 +203,12 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
   const fx: Effect[] = [];
   const wasLive = live(prev);
 
-  const finish = (kind: 'done' | 'failed', text: string, error?: string) => {
+  const finish = (kind: 'done' | 'failed', text: string, error?: string, said = error) => {
     if (s.holds.children > 0) fx.push({ type: 'stopChildren' });
     endAs(kind, error);
     if (ctx.autoEffort) fx.push({ type: 'setEffortLow' });
     if (prev.owesReport) {
-      fx.push({ type: 'report', status: kind, text: kind === 'failed' ? `The agent failed: ${error ?? 'unknown error'}${text ? `\n\nIts last message:\n${text}` : ''}` : text });
+      fx.push({ type: 'report', status: kind, text: kind === 'failed' ? `The agent failed: ${said ?? 'unknown error'}${text ? `\n\nIts last message:\n${text}` : ''}` : text });
     } else fx.push({ type: 'childEndedQuietly' });
   };
   const endAs = (kind: EndKind, error?: string, by?: StopBy) => {
@@ -311,7 +312,7 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
         }
       }
       if (s.lead) s.phase = holding(s) ? 'waiting' : 'idle';
-      else if (live(s)) finish('failed', '', ev.error);
+      else if (live(s)) finish('failed', '', ev.error, ev.brief);
       break;
     case 'Asked':
       if (!s.lead) s.holds.answer = { from: ev.from, reminded: false };

@@ -179,16 +179,21 @@ test('guard: save is called only when the saved part changes', () => {
   assert.equal(r.saves.length, 2);
 });
 
-test('guard: past 10 looping pairs the rest are stopped too, only counted', () => {
+test('guard: past 10 looping pairs the card counts the rest, and they stay stopped after a restart', () => {
   const r = rig({ rate: 0, loop: 1 });
   for (let i = 0; i < MAX_LOOPS + 3; i++) {
     assert.equal(r.send(`x${i}`, `y${i}`, 2), 1);
   }
   const s = r.stored()!;
   assert.equal(s.loops!.length, MAX_LOOPS);
-  assert.deepEqual(s.more, { pairs: 3, held: 3 });
+  assert.equal(s.more?.pairs, 3);
+  assert.equal(s.more?.held, 3);
+  assert.equal(s.more?.stopped?.length, 3);
   assert.equal(r.send(`x${MAX_LOOPS + 1}`, `y${MAX_LOOPS + 1}`), 0);
-  assert.deepEqual(r.stored()!.more, { pairs: 3, held: 4 });
+  assert.equal(r.stored()!.more?.held, 4);
+  const back = rig({ rate: 0, loop: 1 }, JSON.parse(JSON.stringify(r.stored())));
+  assert.equal(back.send(`y${MAX_LOOPS + 1}`, `x${MAX_LOOPS + 1}`), 0);
+  assert.equal(back.stored()!.more?.held, 5);
   r.guard.allowMore();
   assert.equal(r.stored()!.more, undefined);
   assert.equal(r.stored()!.loopFactor, 2);

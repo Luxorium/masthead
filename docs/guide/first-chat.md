@@ -23,16 +23,51 @@
 
 - **You can add to it.** Type in the box ("Add to what … is doing") and send: the main assistant
   reads it at its next step.
-- **It may ask you something.** A card such as **Question from …** or **Permission request from …**
-  appears above the message box. Choose an answer, or **Allow**, **Allow for this session** or
-  **Deny**. Chats waiting for you are marked **Needs your answer** in the chat list.
+- **It may ask for permission.** A **Permission request from …** card appears above the message
+  box. Choose **Allow**, **Allow for this session** or **Deny**.
+- **It may ask you to choose.** See [When the main assistant asks you](#when-the-main-assistant-asks-you)
+  below. Chats waiting for you are marked **Needs your answer** in the chat list.
+- **You can see what it changed.** When an agent edits or writes a file, its line in the chat says
+  so, for example **Edited src/app.ts (+14 −1)** or **Wrote notes.md (38 lines)**. Click the line to
+  see the change: removed lines are marked **−** and added lines **+** (and coloured). A card asking
+  to change a file shows the same view, so you can read the change before you press **Allow**. A
+  long change shows its first lines and a **Show all … lines** button. A very long line is
+  shortened around the part that changes, marked **…N characters left out…**, and a very long file
+  shows its first 2000 lines. When anything is shortened or left out, the card says so; press
+  **Show details** to read all of it. Writing a whole file shows the file's new text, and the card
+  says it replaces the file if it already exists. A command shows as the command itself, with the
+  folder it runs in when the agent program says.
+- **Hidden characters are shown.** Some characters are invisible, or change the direction text
+  reads in, and could make a file name or a line look like something else. Masthead shows each one
+  as a mark such as **⟨U+202E⟩**, and the card says the change or command contains them.
 - **It may bring in helpers.** See [Helpers and the team](helpers-and-team.md).
-- **When the main assistant asks you something**, a **Waiting for your answer** button takes you
-  to its question.
 - **To stop**, press the **■ Stop** button, which takes the place of **↑** while the main
   assistant is working and the box is empty. **Stop all** also stops every helper.
 - **Closing the browser tab stops nothing.** The work carries on and the page catches up when you
   come back. Stopping Masthead itself (`masthead stop`) stops the work.
+
+## When the main assistant asks you
+
+When the main assistant needs you to decide, it shows a **Question from …** card above the message
+box, with its choices as buttons. The card stays there, above the box, until you answer, however
+much the chat moves on; the question also stays in the chat.
+
+- **One question:** click your choice. That is the answer.
+- **Several questions, or "choose any":** pick for each, then press **Answer**.
+- **None of the choices fits:** type in **Something else…** and press Enter (or **Answer**).
+- **On a keyboard:** the number keys pick the choices (1 for the first, and so on).
+- **You would rather write:** just type in the message box. Your message is the answer and the
+  card goes.
+- **Don't answer** closes the card. The main assistant is not woken for it; it is told the next time
+  it hears from a helper or from you.
+
+Your answer appears in the chat as your message, under **Your answer**, and the main assistant
+carries on from it. While it waits for you it is not working: nothing keeps running, and the card is
+still there tomorrow, even after Masthead or the computer restarts.
+
+When the main assistant writes a question in plain text instead, a **Waiting for your answer**
+button above the message box takes you to it once other messages have pushed it up the chat;
+answer by typing.
 
 ## When to ask you
 
@@ -41,7 +76,7 @@ before they act:
 
 | Choice | Meaning |
 |---|---|
-| **As set in Claude Code** | Follows your own Claude Code settings (the default) |
+| **As set in Claude Code** | Follows your own Claude Code settings (the default). It reads **As set in Codex** when your teams use only Codex, and **As set in each program** when they use both |
 | **Always ask** | Asks before anything that needs permission |
 | **Ask, except for file edits** | Edits files in the folder without asking |
 | **Decide automatically** | Lets the program decide what is safe |
@@ -50,5 +85,9 @@ before they act:
 ## Managing chats
 
 - Your chats are listed on the left. **Hide chats** and **Show chats** fold the list away.
-- To rename a chat, click its title at the top of the page (**Rename**).
+- To find one, type in **Search chats** at the top of the list, or press **Needs you** or **Working**.
+- To rename a chat, click its title at the top of the page (**Rename**), or choose **Rename** in the
+  **⋯** menu beside it.
 - **Delete chat** asks **Delete?** once more before it removes it.
+- To copy an answer, save a chat as a file (**⋯** → **Export as Markdown**) or move around with the
+  keyboard, see [Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md).

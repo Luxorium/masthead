@@ -45,6 +45,9 @@ const backend: Backend = kind === 'claude' ? new ClaudeBackend({ path: findClaud
 const scheduler = new Scheduler((tier) => tierLimit(settings, tier));
 const items = new Map<string, Item[]>();
 const statusSeen = new Map<string, string>();
+let rejected: string | undefined;
+let cancelled: NodeJS.Signals | undefined;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => (cancelled = signal));
 /** ROUNDS=1,3 runs only those rounds. */
 const only = new Set((process.env.ROUNDS ?? '').split(',').filter(Boolean).map(Number));
 const run = (n: number) => only.size === 0 || only.has(n);
@@ -81,7 +84,10 @@ const host: ConversationHost = {
   draftChanged() {},
   metaChanged() {},
   rateLimit(info) {
-    if (info.status === 'rejected') log('usage limit rejected the request', info);
+    if (info.status === 'rejected') {
+      rejected = `${info.type ?? 'account'} limit${info.resetsAt ? ` resets at ${new Date(info.resetsAt * 1000).toISOString()}` : ''}`;
+      log('usage limit rejected the request', info);
+    }
   },
   askPermission: async () => ({ decision: 'allow' }),
   cancelPermissions() {},
@@ -97,6 +103,8 @@ const check = (name: string, ok: boolean, detail = '') => {
 async function until(what: string, cond: () => boolean, ms = 240_000): Promise<boolean> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
+    if (cancelled) throw new Error(`Interrupted by ${cancelled}`);
+    if (rejected) throw new Error(`Blocked by provider quota: ${rejected}`);
     if (cond()) return true;
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -126,7 +134,7 @@ async function roundReport(): Promise<void> {
   check('round 1: the wait returned because of the report', /A report from "bravo" arrived/.test(done?.result ?? ''), done?.result ?? 'no result');
   check('round 1: well before its 600 s', took >= 0 && took < 240_000, `${Math.round(took / 1000)} s after it began`);
   await until('round 1 settles', () => settled(conv) && /KIWI/.test(texts(lead)));
-  check('round 1: the lead read the report in the same turn', /KIWI/.test(texts(lead)));
+  check('round 1: the lead read the report in the same turn', /KIWI/.test(texts(lead)) && lead.info.usage.turns === 1);
 }
 
 async function roundMessage(): Promise<void> {
@@ -139,6 +147,7 @@ async function roundMessage(): Promise<void> {
   );
   await until('bravo waits', () => toolItems(agent(conv, 'bravo'), 'wait_for_news').length > 0);
   const bravo = agent(conv, 'bravo')!;
+  const turnsBefore = bravo.info.usage.turns;
   const started = Date.now();
   log(conv.message(conv.lead, 'bravo', 'Add the word PAPAYA to your reply.'));
   await until('the wait returns', () => !!toolItems(bravo, 'wait_for_news')[0]?.result, 120_000);
@@ -147,7 +156,7 @@ async function roundMessage(): Promise<void> {
   check('round 2: waitUntil cleared', bravo.info.waitUntil === undefined);
   await until('bravo reports', () => !bravo.live, 180_000);
   check('round 2: it read the message in the same turn', /PAPAYA/.test(texts(bravo)), texts(bravo).slice(-200));
-  check('round 2: one turn for the task and the message', bravo.info.usage.turns <= 2, `${bravo.info.usage.turns} turns`);
+  check('round 2: one turn for the task and the message', bravo.info.usage.turns === turnsBefore + 1, `${bravo.info.usage.turns - turnsBefore} turns`);
 }
 
 async function roundParking(): Promise<void> {
@@ -187,9 +196,10 @@ async function roundShell(): Promise<void> {
   conv.userSend('Also reply with the word PINEAPPLE.', undefined);
   const moved = await until('the notice', () => (items.get(lead.id) ?? []).some((i) => i.kind === 'notice' && /Moved the running command to the background so Alpha could read your message/.test(i.text)), 20_000);
   check('round 4: the command was moved to the background, with a notice', moved);
-  await until('the reply', () => /PINEAPPLE/.test(texts(lead)), 120_000);
+  await until('the reply and command output', () => /PINEAPPLE/.test(texts(lead)) && /4242/.test(texts(lead)), 120_000);
   const answered = (Date.now() - sent) / 1000;
   check('round 4: the person was answered', /PINEAPPLE/.test(texts(lead)), `${answered.toFixed(1)} s after writing`);
+  check('round 4: the background command kept running', /4242/.test(texts(lead)));
   await until('round 4 settles', () => !lead.busy && !lead.live, 120_000);
 }
 
@@ -243,6 +253,7 @@ try {
     }
     log(`deleted ${n} Codex thread(s)`);
   }
+  if (kind === 'claude') await new Promise((r) => setTimeout(r, 3_500));
   log(failures.length ? `FAILED: ${failures.join('; ')}` : 'ALL PASSED');
   finishWorkFolder(dir, failures.length > 0, log);
   process.exit(failures.length ? 1 : 0);

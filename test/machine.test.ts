@@ -62,6 +62,14 @@ test('row 3: launch failed (TierOff, no Claude Code) → failed with a report', 
   assert.ok(has(fx, 'end') && !has(fx, 'releaseSlot'), 'the runtime\'s end() frees the slot, once');
 });
 
+test('row 3, program gone at launch: the person sees the full reason, the parent\'s report the brief one', () => {
+  const full = 'Codex is not signed in. Run `codex login`.';
+  const { s, fx } = run(sub(), [{ type: 'Spawned' }, { type: 'ProcessLost', error: full, brief: 'Codex is not available on this computer.' }]);
+  assert.deepEqual([statusOf(s), s.end?.error], ['failed', full]);
+  assert.equal(of(fx, 'notice')[0]!.text, full);
+  assert.equal(of(fx, 'report')[0]!.text, 'The agent failed: Codex is not available on this computer.');
+});
+
 test('row 4: input from an agent to a running agent is sent', () => {
   const { fx } = run(running(), [{ type: 'Input', from: 'agent' }]);
   assert.deepEqual(of(fx, 'send'), [{ type: 'send', urgent: false }]);

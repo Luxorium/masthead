@@ -15,9 +15,10 @@ import {
   type SpawnOptions as SdkSpawnOptions,
   type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
-import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
+import { realTreeDeps, type TreeDeps } from '../proctree.js';
+import { startProgram, withoutServiceVars } from '../scoped.js';
 import { EFFORTS, type Effort, type Question } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, ScopeOutcome, Session, SessionEvents, SessionSpec } from '../types.js';
 import { agentEnv } from './env.js';
 import { MCP_NAME, mcpServer } from './mcp.js';
 
@@ -53,7 +54,18 @@ export const DISALLOWED = [
   'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'ExitWorktree', 'ScheduleWakeup',
   // Ways to start work later or elsewhere, outside the team: scheduling, remote runs, other projects, phone pushes.
   'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'SendToProject', 'SendToProjectContext', 'PushNotification',
+  // The lead asks the person with Masthead's own ask_person, the same on every program, which does not
+  // block its turn and survives a restart (docs/plans/0.3.0/answer-choices.md); nobody else may ask.
+  'AskUserQuestion',
 ];
+/**
+ * A result's `user_message_uuids` lists at most this many messages (sdk.d.ts): Claude Code 2.1.332 kept
+ * the first 64 of 71 folded into one turn. Past it the turn's `command_lifecycle` 'started' frames say
+ * which messages it took up.
+ */
+export const CONSUMED_LIST_CAP = 64;
+/** The smallest auto-compact window Claude Code takes (sdk.d.ts: modelSettings.autoCompactWindow, "at least 100000"). */
+const MIN_AUTO_COMPACT_WINDOW = 100_000;
 /** What Claude Code writes when the session to resume no longer exists (seen in Claude Code 2.1.331). */
 export const MISSING_SESSION = /No conversation found with session ID/;
 const STDERR_KEEP = 4_000;
@@ -162,6 +174,14 @@ export class ClaudeSession implements Session {
   private turnError: string | undefined;
   private turnApiError: string | undefined;
   private context = 0;
+  /** With a scope: settles when the process has exited, with what its scope says when nobody asked it to end. */
+  private procEnd: Promise<ScopeOutcome | null> | null = null;
+  /**
+   * Ids of our messages Claude Code reported taken up (`command_lifecycle` state 'started', with the
+   * msg_lifecycle_v1 capability; not in the SDK's types, read defensively) since the last result: the
+   * ones the current turn consumed, also those past CONSUMED_LIST_CAP.
+   */
+  private started = new Set<string>();
   /** A compaction asked for with compact(): the id of its `/compact` message, and how to settle it. */
   private compacting: { id: string; resolve: () => void; reject: (e: Error) => void } | null = null;
 
@@ -196,8 +216,13 @@ export class ClaudeSession implements Session {
       // not warn about the deprecated default (sdk.d.ts, mcpServersDelivery).
       mcpServersDelivery: 'argv',
       allowedTools: [`mcp__${MCP_NAME}`],
-      disallowedTools: s.canAskPerson ? DISALLOWED : [...DISALLOWED, 'AskUserQuestion'],
+      disallowedTools: DISALLOWED,
       includePartialMessages: true,
+      // The lead's window while automatic tidying is on (SessionSpec.memoryWindow): Claude Code then
+      // compacts it by itself mid-turn near the window's end. Only at launch: a change through
+      // applyFlagSettings did not move the threshold (getContextUsage, Claude Code 2.1.332). A window
+      // larger than the model's own is cut to it by Claude Code (seen with a 200k model).
+      ...(s.memoryWindow ? { settings: { autoCompactWindow: Math.max(MIN_AUTO_COMPACT_WINDOW, Math.round(s.memoryWindow)) } } : {}),
       thinking: { type: 'adaptive', display: 'summarized' },
       // Lean agents load only Masthead's own tools, not the person's connectors.
       strictMcpConfig: s.lean,
@@ -220,15 +245,31 @@ export class ClaudeSession implements Session {
     this.stderrTail = (this.stderrTail + data).slice(-STDERR_KEEP);
   }
 
-  /** Starts Claude Code in its own process tree; the SDK's kill ends the whole tree. */
+  /**
+   * Starts Claude Code in its own process tree, and in its own scope when the spec has one
+   * (service/scopes.ts); the SDK's kill ends the whole tree and the scope.
+   */
   private spawnProcess(o: SdkSpawnOptions): SpawnedProcess {
     const deps = this.opts.treeDeps ?? realTreeDeps;
-    const child = spawnTree(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] }, deps);
+    const scope = this.spec.scope;
+    // The service's own systemd variables stay with the service (scoped.ts SERVICE_VARS).
+    const env = withoutServiceVars(o.env as NodeJS.ProcessEnv);
+    const started = startProgram(o.command, o.args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }, scope, deps);
+    const child = started.child;
+    if (scope) {
+      this.procEnd = new Promise((resolve) => {
+        child.once('exit', () => {
+          // An end nobody asked for: ask the scope whether the out-of-memory killer did it.
+          if (this.closeRequested) resolve(null);
+          else void scope.outcome().then(resolve, () => resolve(null));
+        });
+      });
+    }
     // A custom spawner gets no stderr handling from the SDK: read it here (the missing-session check needs it).
     child.stderr?.setEncoding('utf8');
     child.stderr?.on('data', (d: string) => this.onStderr(d));
     // The SDK aborts this after its graceful-close window (stdin EOF, ~2 s): then end the tree.
-    o.signal?.addEventListener('abort', () => killTree(child, deps), { once: true });
+    o.signal?.addEventListener('abort', () => started.stop(), { once: true });
     return {
       stdin: child.stdin!,
       stdout: child.stdout!,
@@ -242,7 +283,7 @@ export class ClaudeSession implements Session {
         return child.signalCode;
       },
       kill: () => {
-        killTree(child, deps);
+        started.stop();
         return true;
       },
       on: ((event: 'exit' | 'error', listener: (...a: any[]) => void) => void child.on(event, listener)) as SpawnedProcess['on'],
@@ -355,11 +396,15 @@ export class ClaudeSession implements Session {
     this.compacting?.reject(new Error(failure ?? 'Claude Code ended during compaction.'));
     this.compacting = null;
     if (this.closeRequested) return; // we asked it to end
+    // In a scope: why it ended (the out-of-memory killer?), once the process has gone. At most 5 s.
+    const scoped = this.procEnd ? await Promise.race([this.procEnd, new Promise<null>((r) => setTimeout(() => r(null), 5_000).unref?.())]) : null;
+    if (this.closeRequested) return;
+    const outOfMemory = scoped?.outOfMemory ? scoped : undefined;
     // A resume whose session no longer exists: Claude Code reports it only as text, so the rule is
     // narrow: a resume that ended before the session started, whose output names the missing session.
     const sessionMissing =
       !!this.spec.resume && !this.sawInit && (this.missingSaid || MISSING_SESSION.test(failure ?? '') || MISSING_SESSION.test(this.stderrTail));
-    this.ev.exited({ failure: failure ?? undefined, ...(sessionMissing ? { sessionMissing } : {}), ...(this.turnApiError ? { apiError: this.turnApiError } : {}) });
+    this.ev.exited({ failure: failure ?? undefined, ...(sessionMissing ? { sessionMissing } : {}), ...(this.turnApiError ? { apiError: this.turnApiError } : {}), ...(outOfMemory ? { outOfMemory } : {}) });
   }
 
   private handle(m: SDKMessage): void {
@@ -464,8 +509,12 @@ export class ClaudeSession implements Session {
         this.result(r);
         return;
       }
-      default:
+      default: {
+        // Per message: queued, started (taken up by a turn, also folded into a running one), completed.
+        const l = m as unknown as { type?: string; command_uuid?: unknown; state?: unknown };
+        if (l.type === 'command_lifecycle' && l.state === 'started' && typeof l.command_uuid === 'string') this.started.add(l.command_uuid);
         return;
+      }
     }
   }
 
@@ -494,6 +543,8 @@ export class ClaudeSession implements Session {
 
   private result(m: Record<string, any>): void {
     const c = this.compacting;
+    const started = [...this.started];
+    this.started.clear();
     if (c && (m.local_command === 'compact' || (Array.isArray(m.user_message_uuids) && m.user_message_uuids.includes(c.id)) || m.user_message_uuid === c.id)) {
       this.compacting = null;
       if (typeof m.total_cost_usd === 'number') this.ev.usage({ costUsd: m.total_cost_usd });
@@ -513,7 +564,10 @@ export class ClaudeSession implements Session {
         ? [m.user_message_uuid]
         : [];
     if (named.length > 0) this.namesConsumed = true;
-    const consumed = named.length > 0 || this.namesConsumed ? named : null;
+    // A full list may have left messages out: those the turn took up count too (or the agent would stay
+    // busy for ever and Masthead never see its turn end: a lead that folded 105 reports into one turn).
+    const all = named.length >= CONSUMED_LIST_CAP ? [...new Set([...named, ...started])] : named;
+    const consumed = all.length > 0 || this.namesConsumed ? all : null;
     if (typeof m.total_cost_usd === 'number') this.ev.usage({ costUsd: m.total_cost_usd });
     let error = this.turnError;
     const interrupted = this.interrupted;

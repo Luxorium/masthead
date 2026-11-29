@@ -47,12 +47,13 @@ Terms used in the code and this wiki for Masthead 0.3.0, in alphabetical order. 
 | **JSONL** | JSON Lines: one JSON value per line. Transcripts are `items/<agentId>.jsonl`. |
 | **Keep awake** (`keepAwake`) | Setting, on by default: while any conversation is busy, Masthead holds off **idle** sleep with a helper process (`systemd-inhibit`, `caffeinate`, or PowerShell `SetThreadExecutionState`; `server/service/awake.ts`). Closing the lid or choosing Suspend still works. |
 | **Lead** | The first tier's agent of a conversation, the one the person talks to, always named `alpha`. It never ends; `lead` also works as a name in `send_message`. |
-| **Lean** | `TierSpec.lean`: agents of that tier skip the person's own MCP servers (Claude Code: `strictMcpConfig`; Codex: the person's servers switched off). `leanSubagents` / `leanOpus` are the 0.1.x compatibility view of this for the Claude profile. |
+| **Lean** | `TierSpec.lean`: agents of that tier skip the person's own MCP servers (Claude Code: `strictMcpConfig`; Codex: the person's servers switched off). `leanSubagents` / `leanOpus` are the 0.1.x compatibility view of this for the Claude profile. The page calls it "Leave out connected services" ("Keep light" before 0.3.0). |
 | **Limit streak** | Usage-limit pauses in a row (`AgentState.limitStreak`). After 3 (`MAX_PAUSES`), a sub-agent fails and the lead carries on. |
 | **Live** | Phase `queued`, `running` or `waiting` (`live()`). |
 | **Local secret** | Random secret in the data folder; the local socket, `/api/shutdown` and image uploads require it. See [Security model](Security-Model.md). |
 | **MCP / MCP server** | Model Context Protocol: a standard way to give an agent tools. The Claude backend exposes Masthead's team tools as an in-process MCP server named `masthead`; Codex gets them as dynamic tools. |
 | **Message guard** | The check on messages between agents (0.3.0; `MessageGuard` in `server/core/guard.ts`). A pair of agents that send each other more than `messageLoopLimit` messages in 10 minutes is stopped until the person presses **Allow more**. A chat that sends more than `messageRateLimit` messages in a minute has the excess held back for the rest of that minute. It replaces the fixed cap of 1,000 messages per chat of 0.2.x. See [Team rules](Team-Rules.md#message-guard). |
+| **Mixed team** | A team profile whose tiers run on different backends, for example a Claude Code lead with Codex helpers (0.3.0). Each agent keeps the backend it was created on (`AgentInfo.backend`). See [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams). |
 | **`modelLabel()`** | Turns a model id into a name people use: `claude-opus-5-5` → "Opus 5.5". A tier's `label` defaults to it. |
 | **Owes a report** (`owesReport`) | The agent must report to its parent when it next finishes. |
 | **Owner** | In the scheduler, the parent id (or conversation id) a slot request is made for; used for fair queueing. |
@@ -83,7 +84,7 @@ Terms used in the code and this wiki for Masthead 0.3.0, in alphabetical order. 
 | **Team** | All agents in one conversation. |
 | **Team map** | The page view that draws the team as a tree of cards. |
 | **`TeamActions`** | What the team tools can do (`server/core/tools.ts`); implemented by `Conversation`. |
-| **Team tools** | `send_message`, `list_agents`, `wait_for_news`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`, defined once as backend-neutral `ToolDef`s by `teamToolDefs()`. |
+| **Team tools** | `send_message`, `list_agents`, `read_archive`, `compact_team`, `ask_person` (the lead's questions to the person), `wait_for_news`, `spawn_agent`, `stop_agent`, `set_effort`, `set_agent_effort`, defined once as backend-neutral `ToolDef`s by `teamToolDefs()`. |
 | **Tick** | The machine event fed every 30 s (`TICK_MS`) while something needs watching: pause ends, run-time limit, background cap. |
 | **Tier** | A level in a team profile (`TierSpec`): backend, model, effort, `max`, `lean`, colour. Tier *i* may start only tier *i*+1; the last starts nothing. |
 | **Tier id** | A tier's unique id across all profiles (`TierId`). The `claude` profile keeps `lead`, `opus`, `sonnet`, `haiku` so 0.1.x conversations load unchanged; other profiles use `<profile>:<index>` from 0 (e.g. `codex:0`). |

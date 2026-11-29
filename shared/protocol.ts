@@ -180,8 +180,21 @@ export interface Settings {
    * who stays compacts its memory; the person is told afterwards. Off: the person confirms on a card.
    */
   autoCompact: boolean;
+  /**
+   * An agent's memory counts as full at this many tokens (or at 70 % of its window, whichever comes
+   * first): the lead's sets off tidying, a helper's makes it compact between two pieces of work.
+   * Optional (0.3.0); filled in on load with DEFAULT_COMPACT_TOKENS (server/core/tidy.ts).
+   */
+  compactTokens?: number;
   /** The longest a sub-agent may stay live on one piece of work, in minutes. 0 means no limit. */
   maxRunMinutes: number;
+  /**
+   * Linux, Masthead as a systemd user service: programs an agent left running (a browser, a server)
+   * are kept when Masthead restarts, until that agent ends. Off: a restart stops them, as before.
+   */
+  keepAgentProcesses: boolean;
+  /** Linux service: the most memory one agent's programs may use, in MB, without swap; 0 means no limit. */
+  agentMemoryLimitMb: number;
   /** Folder a new conversation starts in. */
   defaultCwd: string;
   /**
@@ -195,6 +208,11 @@ export interface Settings {
   backgroundWaitMinutes?: number;
   /** 0.3.0, optional. A helper waiting with nothing to do gives its working place to another until it needs it again. On by default. */
   parkWhileWaiting?: boolean;
+  /**
+   * The person answered the one-time notice about teams whose second level leaves out connected
+   * services (the default before 0.2.1, kept in saved teams). Missing: not answered yet (0.3.0).
+   */
+  leanNoticeDone?: boolean;
 }
 
 export const MAX_PER_TIER = 12;
@@ -235,6 +253,11 @@ export interface AgentInfo {
   task: string;
   status: AgentStatus;
   model: string;
+  /**
+   * The agent program it runs on (a backend id such as `claude-code` or `codex`), fixed when it is
+   * created, as `model` is. Missing in data from before 0.3.0: filled in when the conversation loads.
+   */
+  backend?: string;
   effort: Effort;
   createdAt: number;
   endedAt?: number;
@@ -268,7 +291,14 @@ interface ItemBase {
 
 /** One entry in an agent's transcript as the app shows it. */
 export type Item =
-  | (ItemBase & { kind: 'user'; text: string; /** 0.1.x: a count; 0.2.0: the stored images. */ images?: number | BlobRef[] })
+  | (ItemBase & {
+      kind: 'user';
+      text: string;
+      /** 0.1.x: a count; 0.2.0: the stored images. */
+      images?: number | BlobRef[];
+      /** 0.3.0: the person answered the lead's ask_person card; `text` says the same in words. */
+      answers?: QuestionAnswer[];
+    })
   | (ItemBase & { kind: 'text'; text: string })
   | (ItemBase & { kind: 'thinking'; text: string })
   | (ItemBase & {
@@ -326,6 +356,8 @@ export interface ConversationMeta {
   compact?: CompactState;
   /** The message guard's trips and this chat's allowances (0.3.0, server/core/guard.ts); absent while there are none. */
   messageGuard?: MessageGuardState;
+  /** The last tidying runs, oldest first (at most COMPACT_HISTORY_MAX): team tidies and helpers' own compactions. 0.3.0. */
+  compactHistory?: CompactRun[];
   /** True while any agent in it is working. Filled in when the list is sent; not stored. */
   busy?: boolean;
 }
@@ -350,8 +382,8 @@ export interface MessageGuardState {
   rate?: GuardTrip;
   /** Pairs of agents (names) that sent each other more than `limit` in 10 minutes: stopped until Allow more. At most 10, oldest first. */
   loops?: Array<GuardTrip & { a: string; b: string }>;
-  /** Looping pairs past those 10: how many and how much was held back. Stopped too, but only until a restart. */
-  more?: { pairs: number; held: number };
+  /** Looping pairs past those 10: counts for the card and keys so they also stay stopped after a restart. */
+  more?: { pairs: number; held: number; stopped?: string[] };
   /** Allow more doubled the limit for this chat: 2, 4 … 64; absent is 1. */
   rateFactor?: number;
   loopFactor?: number;
@@ -387,6 +419,30 @@ export interface CompactState {
   /** Agents whose compaction failed or was skipped, with why. */
   failed: Array<{ name: string; why: string }>;
   startedAt: number;
+  /** What set it off (0.3.0; missing in older files). */
+  trigger?: CompactTrigger;
+}
+
+/**
+ * What set a tidying run off: the person's /compact, the lead's turn end, a report reaching the lead, a
+ * helper finishing, the slow timer while agents work, or a helper's own memory passing compactTokens.
+ */
+export type CompactTrigger = 'person' | 'turn-end' | 'report' | 'finished' | 'timer' | 'helper-memory';
+
+/** One finished tidying run, kept in ConversationMeta.compactHistory. Name lists are capped. */
+export interface CompactRun {
+  /** When it started (ms since 1970) and how long it took. */
+  at: number;
+  ms: number;
+  trigger: CompactTrigger;
+  /** Why it started ("the lead's memory is at 230k tokens"); missing for the person's /compact. */
+  reason?: string;
+  outcome: 'done' | 'cancelled';
+  /** Helpers archived, and agents whose memory was compacted. */
+  archived: string[];
+  compacted: string[];
+  /** Agents that could not be compacted, with why. */
+  failed: Array<{ name: string; why: string }>;
 }
 
 export interface QuestionOption {
@@ -398,6 +454,26 @@ export interface Question {
   header?: string;
   options: QuestionOption[];
   multiSelect?: boolean;
+}
+
+/** One answer to a question the lead asked with ask_person, as stored on the person's message. */
+export interface QuestionAnswer {
+  question: string;
+  answer: string;
+}
+
+/** Masthead's own question tool (server/core/tools.ts), as Claude Code (MCP) and Codex (dynamic tool) name it. */
+export const ASK_TOOL = 'ask_person';
+export function isAskTool(name: string): boolean {
+  return name === ASK_TOOL || name === `mcp__masthead__${ASK_TOOL}`;
+}
+
+/** A question the lead asked with ask_person that is still open (saved with the conversation). */
+export interface OpenAsk {
+  id: string;
+  agentId: string;
+  questions: Question[];
+  ts: number;
 }
 
 export interface PermissionRequest {
@@ -434,8 +510,21 @@ export interface ImageAttachment {
 export interface RateLimitNotice {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   type?: string;
+  /** The agent program that reported it (a backend id); missing in notices from before 0.3.0. */
+  backend?: string;
   utilization?: number;
   resetsAt?: number;
+}
+
+/** A Codex usage window id: `<limit>:<minutes>m`, or `<limit>:<name>` when Codex gave no length. */
+export const CODEX_WINDOW = /^([^:]+):(?:(\d+)m|[a-z]+)$/;
+
+/**
+ * The program a usage notice came from: its `backend`, else (a notice from before 0.3.0) told apart by
+ * its window id. The one rule for the server (`loadUsage`), the usage meter and the banner.
+ */
+export function noticeProgram(n: Pick<RateLimitNotice, 'backend' | 'type'>): string {
+  return typeof n.backend === 'string' && n.backend ? n.backend : CODEX_WINDOW.test(n.type ?? '') ? 'codex' : 'claude-code';
 }
 
 /** A change to the settings: only the fields that changed. The server merges it over the current ones. */
@@ -449,10 +538,15 @@ export interface AppState {
   home: string;
   /** Every approval request and question still open, in any conversation. */
   pending: PermissionRequest[];
-  /** The latest usage notice of each limit type Claude Code has reported since Masthead started. */
+  /** The latest usage notice per program and limit window (`usageKey`) still in force. */
   usage: RateLimitNotice[];
   /** Per socket: images load from `/blob/<convId>/<hash>?t=<blobToken>`. */
   blobToken?: string;
+  /**
+   * True when each agent's programs run in a group of their own (Linux, Masthead as a systemd user
+   * service): the settings `keepAgentProcesses` and `agentMemoryLimitMb` then apply. Absent elsewhere.
+   */
+  agentGroups?: boolean;
 }
 
 // ---- browser -> server ----

@@ -102,6 +102,11 @@ class Ui {
 
   /** The settings view is shown in place of the chat. */
   settingsOpen = $state(false);
+  /**
+   * How many team editors are open (TeamEditor counts itself). The connected-services notice waits
+   * while one is: the editor saves its own copy of the team and would undo the notice's change.
+   */
+  teamEditors = $state(0);
 
   openSettings(): void {
     this.settingsOpen = true;
