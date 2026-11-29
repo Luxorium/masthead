@@ -625,10 +625,34 @@ export const T = {
     fromLine: (n: number) => `Line ${n}`,
     skipped: 'Lines skipped',
     showAll: (n: number) => `Show all ${n} lines`,
-    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown.`,
-    binary: 'This looks like binary content, so it is not shown.',
+    /** Some lines are past what the page keeps: the button says how many it can show of how many. */
+    showFirst: (shown: number, total: number) => `Show the first ${shown} of ${total} lines`,
+    notShown: (n: number) => `${plural(n, 'more line is', 'more lines are')} not shown here.`,
+    binary: 'This file is not text, so it is not shown here.',
     empty: 'Empty file.',
     everyMatch: 'Applies to every match in the file.',
+    /** On the closed tool line, after the counts. */
+    everyMatchShort: 'every match',
+    /** On the closed tool line: files left out of the counts. */
+    notCounted: (n: number) => `${plural(n, 'non-text file', 'non-text files')} not counted`,
+    /** Marks the part of a long line that is not drawn, before or after what is. */
+    leftOut: (n: number) => `…${n.toLocaleString('en-US')} ${n === 1 ? 'character' : 'characters'} left out…`,
+    movedOnly: 'Moved, with no other change.',
+    /** An edit none of whose lines change. */
+    only: {
+      endings: 'Only line endings change.',
+      addsBreak: 'Adds a line break at the end.',
+      removesBreak: 'Removes the line break at the end.',
+      nothing: 'No change.',
+    },
+    spaces: 'Some lines differ only in spaces or tabs. In those lines · is a space and → is a tab.',
+    /** A failed or denied change on its closed line: what it would have done (several files). */
+    changeFiles: (n: number) => `Change ${n} files`,
+    hiddenChange: 'This change contains hidden characters, shown as ⟨U+…⟩.',
+    hiddenCommand: 'This command contains hidden characters, shown as ⟨U+…⟩.',
+    /** Above the card's buttons (and in the opened tool line) when a line is shortened or lines are left out. */
+    partial: 'Not all of this change is shown here. Show details has all of it.',
+    replacesWhole: 'Replaces the whole file if it already exists.',
     cell: {
       replace: (id?: string) => (id ? `New text for cell ${id}` : 'New text for a cell'),
       insert: (id?: string) => (id ? `New cell after cell ${id}` : 'New cell at the top'),

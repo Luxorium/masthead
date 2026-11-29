@@ -12,6 +12,7 @@
   import { toolLine } from './tools.ts';
   import DiffView from './transcript/DiffView.svelte';
   import { fileChanges } from './diff.ts';
+  import { hasHidden, showHidden } from './visible.ts';
 
   let { request }: { request: PermissionRequest } = $props();
 
@@ -59,6 +60,14 @@
     }
   });
   const isCommand = $derived(typeof (request.input as Record<string, unknown> | null)?.command === 'string');
+  /**
+   * What the person must know before allowing a change or command: hidden characters in it (drawn as
+   * marks, visible.ts), a shortened line or lines left out (all of it is under Show details), and a Write
+   * replacing the whole file.
+   */
+  const strange = $derived(isCommand ? hasHidden(detail) || hasHidden(cwd) : !!files && (files.some((f) => f.strange) || hasHidden(grantRoot)));
+  const partial = $derived(!!files?.some((f) => f.cut || f.hidden > 0 || f.binary));
+  const writes = $derived(!!files?.some((f) => f.action === 'write'));
 
   const questions = $derived(request.questions ?? []);
   const optionsOf = (qi: number) => (Array.isArray(questions[qi]?.options) ? questions[qi]!.options : []);
@@ -180,22 +189,28 @@
   {:else}
     <div class="head">
       <span class="who">{displayName(request.agentName)}</span>
-      <span class="what">{request.title ?? wants}</span>
+      <span class="what">{showHidden(request.title ?? wants)}</span>
     </div>
     {#if isCommand}
-      <pre class="detail">{detail}</pre>
-      {#if cwd}<div class="cwd mono">{T.diff.inFolder(cwd)}</div>{/if}
+      <pre class="detail">{showHidden(detail)}</pre>
+      {#if cwd}<div class="cwd mono">{T.diff.inFolder(showHidden(cwd))}</div>{/if}
+      {#if strange}<p class="warn">{T.diff.hiddenCommand}</p>{/if}
     {:else if files}
       <!-- Scrolls inside the card, so Allow and Deny stay in view; focusable so the keyboard can scroll it. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling region must take focus to be scrolled by keyboard) -->
       <div class="changes" role="region" aria-label={T.diff.region} tabindex="0"><DiffView {files} tense="asked" limit={24} /></div>
-      {#if grantRoot}<p class="desc">{T.diff.grantRoot(grantRoot)}</p>{/if}
+      {#if grantRoot}<p class="desc">{T.diff.grantRoot(showHidden(grantRoot))}</p>{/if}
+      {#if writes}<p class="desc">{T.diff.replacesWhole}</p>{/if}
+      {#if strange}<p class="warn">{T.diff.hiddenChange}</p>{/if}
+      {#if partial}<p class="warn">{T.diff.partial}</p>{/if}
+      <button class="more" aria-expanded={showDetail} onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
+      {#if showDetail}<pre class="detail">{showHidden(detail)}</pre>{/if}
     {:else}
       {#if line.target && !request.title}<div class="target mono">{line.target}</div>{/if}
       <button class="more" onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
       {#if showDetail}<pre class="detail">{detail}</pre>{/if}
     {/if}
-    {#if request.description}<p class="desc">{request.description}</p>{/if}
+    {#if request.description}<p class="desc">{showHidden(request.description)}</p>{/if}
     {#if store.mayAnswer}
       <div class="actions">
         <button class="btn danger" onclick={() => store.answer(request.id, 'deny')}>{T.card.deny}</button>
@@ -271,6 +286,19 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--bg);
+  }
+  .warn {
+    margin: 8px 0 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .changes ~ .more {
+    margin-top: 8px;
+  }
+  @media (pointer: coarse), (max-width: 599px) {
+    .changes ~ .more {
+      min-height: 44px;
+    }
   }
   .more {
     margin-top: 4px;
