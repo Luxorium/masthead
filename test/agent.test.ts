@@ -239,6 +239,41 @@ test('agent: a turn that names no messages does not clear ones still queued', as
   assert.match(turns[1]!.text, /All green\./);
 });
 
+test('agent: a turn that folded in more messages than a result lists still ends (command_lifecycle fills the gap)', async () => {
+  // Claude Code 2.1.332 lists at most 64 consumed messages per result (the first 64). A lead that folded
+  // 105 reports into one long turn stayed busy for ever, so Masthead never saw its turn end again.
+  const sched = new Scheduler(() => 1);
+  const { host, processes, turns } = fakeHost(sched);
+  const a = new Agent(info('alpha', 'lead'), host);
+  a.deliver('work for a long time');
+  await ticks();
+  const p = processes[0]!;
+  p.init();
+  for (let i = 0; i < 70; i++) a.deliver(`report ${i}`);
+  await ticks();
+  const ids = p.uuids;
+  assert.equal(ids.length, 71);
+  for (const id of ids) p.say({ type: 'command_lifecycle', command_uuid: id, state: 'started', uuid: randomUUID() });
+  p.result('Long turn over.', ids.slice(0, 64));
+  await ticks();
+  assert.equal(a.busy, false, 'every message the turn took up counts as answered');
+  assert.equal(turns.length, 1);
+
+  // Under the cap the result's own list decides: a message only reported started is not taken as answered.
+  a.deliver('one');
+  a.deliver('two');
+  await ticks();
+  const [one, two] = p.uuids.slice(71);
+  p.say({ type: 'command_lifecycle', command_uuid: one!, state: 'started', uuid: randomUUID() });
+  p.say({ type: 'command_lifecycle', command_uuid: two!, state: 'started', uuid: randomUUID() });
+  p.result('Answered one.', [one!]);
+  await ticks();
+  assert.equal(a.busy, true, 'two is still unanswered');
+  p.result('Answered two.', [two!]);
+  await ticks();
+  assert.equal(turns.length, 2);
+});
+
 test('agent: with a Claude Code that never names messages, a result still ends the turn', async () => {
   const sched = new Scheduler(() => 1);
   const { host, processes, turns } = fakeHost(sched);
