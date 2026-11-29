@@ -27,7 +27,7 @@ test('launcher: the port comes from --port, then MASTHEAD_PORT, then the default
 
 test('launcher: without --port, commands follow the installed service port', async () => {
   const svc = (port: number | null, installed = true) => async () => ({ installed, port });
-  for (const cmd of ['stop', 'status', 'open', 'doctor', 'service']) assert.equal(await commandPort(cmd, [cmd], {}, svc(7727)), 7727, cmd);
+  for (const cmd of ['stop', 'status', 'chat', 'open', 'doctor', 'service']) assert.equal(await commandPort(cmd, [cmd], {}, svc(7727)), 7727, cmd);
   assert.equal(await commandPort('stop', ['stop', '--port', '7720'], {}, svc(7727)), 7720, '--port wins');
   assert.equal(await commandPort('stop', ['stop'], { MASTHEAD_PORT: '7722' }, svc(7727)), 7722, 'MASTHEAD_PORT wins');
   assert.equal(await commandPort('stop', ['stop'], {}, svc(7727, false)), DEFAULT_PORT, 'not installed');
@@ -49,13 +49,16 @@ test('launcher: a missing or bad port is an error, never a silent fallback', () 
 });
 
 test('launcher: the command is the first word that is not an option or the port', () => {
-  assert.equal(parseCommand([]), 'open');
-  assert.equal(parseCommand(['--no-browser']), 'open');
-  assert.equal(parseCommand(['--port', '7720']), 'open');
-  assert.equal(parseCommand(['--port', '7720', 'stop']), 'stop');
-  assert.equal(parseCommand(['stop', '--port', '7720']), 'stop');
-  assert.equal(parseCommand(['--port=7720', 'status']), 'status');
-  assert.equal(parseCommand(['serve']), 'serve');
+  assert.equal(parseCommand([], false), 'open', 'legacy desktop shortcuts');
+  assert.equal(parseCommand(['open'], true), 'open');
+  assert.equal(parseCommand(['chat'], false), 'chat', 'explicit chat gets the interactive terminal check');
+  assert.equal(parseCommand([], true), 'chat');
+  assert.equal(parseCommand(['--no-browser'], true), 'open');
+  assert.equal(parseCommand(['--port', '7720'], true), 'chat');
+  assert.equal(parseCommand(['--port', '7720', 'stop'], true), 'stop');
+  assert.equal(parseCommand(['stop', '--port', '7720'], true), 'stop');
+  assert.equal(parseCommand(['--port=7720', 'status'], true), 'status');
+  assert.equal(parseCommand(['serve'], true), 'serve');
 });
 
 test("launcher: only the unit's own port is handled through systemd", () => {

@@ -327,7 +327,7 @@ async function runServer(): Promise<void> {
     // Straight to the terminal, not through console.log: the sign-in address must not reach the log file.
     process.stdout.write(`Development page (Vite, MASTHEAD_PORT=${p} MASTHEAD_DEV_WEB_PORT=${devWeb} npm run dev:web):\n  ${signInUrl(`http://localhost:${devWeb}`, secret)}\n`);
   } else {
-    console.log(`Open it with \`${mastheadCommand()}${p === DEFAULT_PORT ? '' : ` --port ${p}`}\` to sign the browser in.`);
+    console.log(`Open it with \`${mastheadCommand()} open${p === DEFAULT_PORT ? '' : ` --port ${p}`}\` to sign the browser in.`);
   }
 }
 
@@ -351,14 +351,21 @@ async function start(p: number): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
-  const cmd = parseCommand(process.argv.slice(2));
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const cmd = parseCommand(process.argv.slice(2), interactive);
   const p = await portFor(cmd);
   switch (cmd) {
     case 'serve':
       await runServer();
       return;
+    case 'chat':
     case 'open': {
-      if (!existsSync(join(webDir, 'index.html'))) {
+      if (cmd === 'chat' && !interactive) {
+        console.error('Masthead chat needs an interactive terminal. Use masthead open to open the browser.');
+        process.exitCode = 2;
+        return;
+      }
+      if (cmd === 'open' && !existsSync(join(webDir, 'index.html'))) {
         console.error('The web page has not been built. Run: npm run build');
         process.exit(1);
       }
@@ -371,6 +378,22 @@ async function main(): Promise<void> {
       if (!(await serverProves(url(p), p, secret))) {
         console.error(notOurs(p));
         process.exit(1);
+      }
+      if (cmd === 'chat') {
+        try {
+          const { connectTerminal } = await import('./terminal/connection.js');
+          const { runTerminal } = await import('./terminal/client.js');
+          const connection = await connectTerminal(p, secret);
+          try {
+            process.exitCode = await runTerminal(connection);
+          } finally {
+            connection.close();
+          }
+        } catch (e) {
+          console.error((e as Error).message);
+          process.exitCode = 1;
+        }
+        return;
       }
       console.log(`Masthead is at ${url(p)}`);
       // The key signs the browser in: the page keeps it for this address and removes it from the address bar.
@@ -440,7 +463,9 @@ async function main(): Promise<void> {
     default:
       console.log(`Masthead ${VERSION}
 
-  masthead            start Masthead if needed and open it in the browser
+  masthead            chat with your team in this terminal, in the current folder
+  masthead chat       explicitly start the keyboard-operated terminal client
+  masthead open       open the same Masthead in your web browser
   masthead serve      run the server in this terminal
   masthead status     say whether it is running
   masthead stop       stop it (agents that are working are stopped too)
@@ -450,7 +475,7 @@ async function main(): Promise<void> {
   masthead remote off turn off Masthead's Tailscale entry (remote access)
 
   --port N            use a port other than the installed service's or ${DEFAULT_PORT} (or set MASTHEAD_PORT)
-  --no-browser        with the default command: do not open the browser; print the
+  --no-browser        by itself or with open: print the
                       sign-in address instead (when run in a terminal)`);
       process.exit(cmd === 'help' || cmd === '--help' ? 0 : 2);
   }

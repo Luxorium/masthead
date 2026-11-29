@@ -36,10 +36,10 @@ export function requestedPort(args: readonly string[], env: Record<string, strin
 }
 
 /** The commands that talk to a running Masthead or its service, and so follow the installed service's port. */
-const PORT_COMMANDS = new Set(['open', 'status', 'stop', 'service', 'doctor']);
+const PORT_COMMANDS = new Set(['chat', 'open', 'status', 'stop', 'service', 'doctor']);
 
 /**
- * The port a command works on. An explicit --port or MASTHEAD_PORT wins; otherwise open, status, stop,
+ * The port a command works on. An explicit --port or MASTHEAD_PORT wins; otherwise chat, open, status, stop,
  * service and doctor use the installed background service's port when there is one (so `masthead stop` finds a
  * service installed with --port 7727), else the default. `installed` failing counts as no service.
  */
@@ -61,9 +61,9 @@ export async function commandPort(
   return DEFAULT_PORT;
 }
 
-/** The command is the first word that is neither an option nor the value of --port; `open` when there is none. */
-export function parseCommand(args: readonly string[]): string {
-  return args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '--port') ?? 'open';
+/** With no command, a terminal gets interactive chat and a graphical launcher opens the browser. */
+export function parseCommand(args: readonly string[], interactive: boolean): string {
+  return args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '--port') ?? (interactive && !args.includes('--no-browser') ? 'chat' : 'open');
 }
 
 /**

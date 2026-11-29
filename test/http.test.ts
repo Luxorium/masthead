@@ -240,3 +240,28 @@ test('http: paths cannot leave the web folder', async () => {
   assert.equal((await get('/%E0%A4%A')).status, 400, 'malformed escape');
   assert.equal((await get('/a%00.js')).status, 400, 'NUL byte');
 });
+
+test('terminal client connects to the local listener and delivers the subscribed protocol', async () => {
+  const { connectTerminal } = await import('../server/terminal/connection.ts');
+  const client = await connectTerminal(port, SECRET);
+  try {
+    const peer = connected.at(-1)!;
+    const message = new Promise<unknown>((resolve, reject) => {
+      // A server may send its first frame as soon as the handshake completes.
+      peer.send({ t: 'error', message: 'test notification' });
+      client.subscribe(resolve, (reason) => reject(new Error(reason)));
+    });
+    assert.deepEqual(await message, { t: 'error', message: 'test notification' });
+    const count = handled.length;
+    client.send({ t: 'hello', protocol: 2, caps: ['folder-check'] });
+    await waitFor(() => handled.length > count);
+    assert.deepEqual(handled.at(-1), { t: 'hello', protocol: 2, caps: ['folder-check'] });
+  } finally {
+    client.close();
+  }
+});
+
+test('terminal client reports a refused handshake without printing the key', async () => {
+  const { connectTerminal } = await import('../server/terminal/connection.ts');
+  await assert.rejects(connectTerminal(port, 'b'.repeat(64)), { message: 'Could not connect to the local Masthead service.' });
+});
