@@ -44,6 +44,13 @@ jobs:
           # What a user runs: --os=none --cpu=none skips the SDK's private Claude Code binary (npm ignores --omit=optional for a global install).
           npm install -g --os=none --cpu=none "$RUNNER_TEMP"/*.tgz
           masthead --version
+      - name: Terminal and browser protocol on the installed package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: node test/terminal.e2e.mjs --masthead "$(command -v masthead)"
+      - name: Linux desktop and service launcher generation
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: bash test/install-launchers.sh
 
   browser:
     # The page in a real browser (Playwright's Chromium) against a server on the fake backend:

@@ -38,7 +38,11 @@ This is the user's way of installing, done for real on each system:
 - `npm install -g --os=none --cpu=none` installs that tarball as a user would, without the SDK's binary.
 - `masthead --version` runs the installed command. On Windows that goes through npm's `masthead.cmd` shim.
 
-It proves the tarball is complete enough to start and print its version. It does not start the server.
+On Linux and macOS, `node test/terminal.e2e.mjs --masthead "$(command -v masthead)"` then runs
+the installed command against an isolated fake service. It checks the graphical opener, keyboard-only
+chat in a POSIX PTY, and shared browser-protocol state across a service restart. On Linux the Node 24
+job also runs `bash test/install-launchers.sh` to check the generated desktop and systemd launchers.
+See [Terminal and launcher smoke tests](Source-Tests.md#terminal-and-launcher-smoke-tests).
 
 ## Job `browser`: the real page on the fake backend
 

@@ -137,6 +137,24 @@ Not run for this page.
 
 Not part of any suite. Takes screenshots of the team panel with a busy three-level team, for review. It needs a **fresh** test server on a port other than 7717 (it throws on 7717), started with `MASTHEAD_BACKEND=fake MASTHEAD_ALLOW_FAKE=1` and settings allowing 6 Opus, 1 Sonnet, 2 Haiku and `permissionMode: "default"`. Usage: `MASTHEAD_DATA_DIR=<its data folder> node web/test/team-shots.mjs <url> <shots folder>` (default URL `http://127.0.0.1:7798`). Browser: `$CHROMIUM`, else `/usr/bin/chromium`, else Playwright's own. Not run for this page.
 
+## Terminal and launcher smoke tests
+
+- `node test/terminal.e2e.mjs` takes a built checkout on Linux or macOS with Python 3. Pass
+  `--masthead /absolute/path/to/masthead` to exercise an installed package, as CI does after installing its tarball.
+  The command runs from a temporary project directory. The harness starts and restarts an isolated fake service on an
+  unused loopback port, with its own home, settings and data. It checks the built web entry, the browser opener's private
+  sign-in file, bare non-TTY launches, and the terminal-only `--no-browser` sign-in URL.
+- `test/terminal-pty.py` connects the runner's pipes to a real POSIX controlling terminal and compares its
+  terminal attributes before and after the CLI exits. Keyboard input exercises bare TTY launch, help, sending,
+  permission and question answers, history, resume, `/quit` and Ctrl+D with graphical session variables absent.
+- `test/terminal-web-client.mjs` signs in the second client with the browser's WebSocket Origin and
+  subprotocols. The test observes terminal-created chats over the web protocol, resolves cards from both sides
+  and checks the saved transcript and unresolved question after service restart. The [Chromium browser
+  test](#browser-test-testuie2emjs) covers the browser UI.
+- `bash test/install-launchers.sh` runs the source installer with a temporary home and fake Node, npm and
+  systemctl. It checks that the Linux desktop entry invokes `masthead open`, the generated user unit uses
+  `serve`, and the installed wrapper forwards arguments. CI runs this smoke on Linux.
+
 ## Live tests
 
 `test/compact.live.ts` (Claude Code, Haiku: `Agent.compact()` on a finished agent) is described on [Live tests](Live-Tests.md#claude-code-testcompactlivets). `test/settings.live.ts` (Claude Code, Haiku: a permission mode change reaching a running session, and the scratch folder as `$TMPDIR`) is on [Live tests](Live-Tests.md#claude-code-testsettingslivets). `test/scopes.live.ts` (Linux with a systemd user manager, Claude Code on Haiku: agents' programs in their own systemd scopes) is on [Live tests](Live-Tests.md#claude-code-and-systemd-testscopeslivets).
