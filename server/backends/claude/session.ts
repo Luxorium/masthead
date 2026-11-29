@@ -17,9 +17,10 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
 import { EFFORTS, type Effort, type Question } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ModelInfo, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
 import { agentEnv } from './env.js';
 import { MCP_NAME, mcpServer } from './mcp.js';
+import { claudeCommands } from './commands.js';
 
 /** An async queue used as the input stream of a Claude Code session. */
 export class Channel<T> implements AsyncIterable<T> {
@@ -144,6 +145,11 @@ export class ClaudeBackend implements Backend {
 
   open(spec: SessionSpec, events: SessionEvents): Session {
     return new ClaudeSession(this.opts, spec, events);
+  }
+
+  /** Its commands and skills for a folder (./commands.ts); tests that replace `query` get theirs from it. */
+  commands(cwd: string): Promise<BackendCommand[]> {
+    return claudeCommands(this.opts.path, cwd, this.opts.query);
   }
 }
 

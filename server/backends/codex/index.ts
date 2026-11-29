@@ -21,7 +21,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EFFORTS, VERSION, type Effort, type Question, type RateLimitNotice } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ImagePart, ModelInfo, PermissionAnswer, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ImagePart, ModelInfo, PermissionAnswer, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
 import {
   catalogArgs,
   findCodex,
@@ -57,6 +57,9 @@ import type { CommandExecutionRequestApprovalResponse } from './protocol/v2/Comm
 import type { FileChangeRequestApprovalResponse } from './protocol/v2/FileChangeRequestApprovalResponse.js';
 import type { PermissionsRequestApprovalResponse } from './protocol/v2/PermissionsRequestApprovalResponse.js';
 import type { ToolRequestUserInputResponse } from './protocol/v2/ToolRequestUserInputResponse.js';
+import type { SkillsListParams } from './protocol/v2/SkillsListParams.js';
+import type { SkillsListResponse } from './protocol/v2/SkillsListResponse.js';
+import { fromSkills } from './skills.js';
 
 export { MIN_VERSION } from './cli.js';
 
@@ -172,6 +175,13 @@ export class CodexBackend implements Backend {
       cursor = r.nextCursor ?? null;
     } while (cursor);
     return out;
+  }
+
+  /** Its skills for a folder, run by `$name` (./skills.ts). Starts the shared app-server if it is not running. */
+  async commands(cwd: string): Promise<BackendCommand[]> {
+    const server = await this.ensureServer(this.env);
+    const r: SkillsListResponse = await server.peer.request('skills/list', { cwds: [cwd] } satisfies SkillsListParams);
+    return fromSkills(r, cwd);
   }
 
   open(spec: SessionSpec, events: SessionEvents): Session {
