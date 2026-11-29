@@ -1,7 +1,8 @@
 <script lang="ts">
   // How much of the person's usage is spent: one quiet line that opens into every window. When more
-  // than one program has reported, each program's windows sit under its name.
-  import type { RateLimitNotice } from '../../../shared/protocol.ts';
+  // than one program has reported, each program's windows sit under its name, and the closed line names
+  // whose window it is.
+  import { CODEX_WINDOW, noticeProgram, type RateLimitNotice } from '../../../shared/protocol.ts';
   import { backendOf } from './settings/logic.ts';
   import { readBackends } from './settings/types.ts';
   import { usageKey } from './state/pure.ts';
@@ -10,8 +11,6 @@
 
   let open = $state(false);
   const ORDER = Object.keys(T.usage.names);
-  /** A Codex window: `<limit>:<minutes>m`, or `<limit>:primary` / `:secondary` when it gave no length. */
-  const CODEX_WINDOW = /^([^:]+):(?:(\d+)m|[a-z]+)$/;
 
   /** Claude's windows in their order, then Codex windows shortest first, then anything else. */
   function rank(n: RateLimitNotice): number {
@@ -25,15 +24,12 @@
     Object.values(store.usage ?? {}).filter((n): n is RateLimitNotice => !!n && typeof n === 'object').sort((a, b) => rank(a) - rank(b)),
   );
 
-  /** The program a notice came from; notices from before 0.3.0 are told apart by their window id. */
-  const programOf = (n: RateLimitNotice) => n.backend ?? (CODEX_WINDOW.test(n.type ?? '') ? 'codex' : 'claude-code');
-
   /** The notices per program, in the order the programs first appear. */
   const groups = $derived.by(() => {
     const backends = readBackends(store.backends);
     const out: { id: string; name: string; notices: RateLimitNotice[] }[] = [];
     for (const n of limits) {
-      const id = programOf(n);
+      const id = noticeProgram(n);
       let g = out.find((x) => x.id === id);
       if (!g) out.push((g = { id, name: programName(id, backendOf(backends, id)?.label), notices: [] }));
       g.notices.push(n);
@@ -68,20 +64,26 @@
     return d.toLocaleString([], soon ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   }
 
-  /** The line shown when closed: the window closest to its limit. */
+  /** The line shown when closed: the window closest to its limit, with its program's name when there are more. */
   const top = $derived(
     limits.reduce<{ n: RateLimitNotice; p: number } | null>((best, n) => {
       const p = n.status === 'rejected' ? 100 : (percent(n) ?? -1);
       return !best || p > best.p ? { n, p } : best;
     }, null),
   );
+  const topWords = $derived.by(() => {
+    if (!top) return '';
+    const what = top.n.status === 'rejected' ? T.usage.reached : T.usage.used(top.p);
+    const g = groups.length > 1 ? groups.find((x) => x.notices.includes(top.n)) : undefined;
+    return g ? T.usage.of(g.name, what) : what;
+  });
 </script>
 
 <section class="usage">
   <button class="summary" onclick={() => (open = !open)} aria-expanded={open}>
     <span class="label">{T.usage.title}</span>
     {#if top && top.p >= 0}
-      <span class="value" class:hot={top.n.status !== 'allowed'}>{top.n.status === 'rejected' ? T.usage.reached : T.usage.used(top.p)}</span>
+      <span class="value" class:hot={top.n.status !== 'allowed'}>{topWords}</span>
     {:else if limits.length === 0}
       <span class="value faint">{T.usage.notReported}</span>
     {/if}

@@ -21,7 +21,7 @@ import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
 import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles } from '../settings/settings.js';
-import { ASK_TOOL, CLAUDE_PROFILE, findTier, type OpenAsk } from '../../shared/protocol.js';
+import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
 import type { BlobRef } from '../storage/blobs.js';
@@ -54,7 +54,7 @@ export function loadUsage(file: string, now = Date.now()): RateLimitNotice[] {
         (n): n is RateLimitNotice =>
           !!n && typeof n === 'object' && ['allowed', 'allowed_warning', 'rejected'].includes((n as RateLimitNotice).status) && typeof (n as RateLimitNotice).resetsAt === 'number' && (n as RateLimitNotice).resetsAt! * 1000 > now,
       )
-      .map((n) => (typeof n.backend === 'string' && n.backend ? n : { ...n, backend: (n.type ?? '').includes(':') ? 'codex' : 'claude-code' }));
+      .map((n) => ({ ...n, backend: noticeProgram(n) }));
   } catch {
     return [];
   }

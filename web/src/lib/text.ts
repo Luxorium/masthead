@@ -2,6 +2,7 @@
 // No translations yet; keeping the text here makes wording reviews (and a later translation) one file.
 // Functions take what varies (names, counts, times); everything else is a plain string.
 
+import { noticeProgram, type RateLimitNotice } from '../../../shared/protocol.ts';
 import type { RemoteRole } from './remote/types.ts';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -184,6 +185,8 @@ export const T = {
     /** The closed line when nothing has been reported. */
     notReported: 'not reported yet',
     used: (pct: number) => `${pct}% used`,
+    /** The closed line when more than one program has reported: whose window it is. */
+    of: (program: string, what: string) => `${program}: ${what}`,
     reached: 'limit reached',
     resets: (when: string) => `Resets ${when}`,
     names: {
@@ -257,10 +260,13 @@ export const T = {
     label: 'Connected services for helpers',
     /** `teams`: the names already listed (leanNoticeBody). */
     body: (teams: string, many: boolean) =>
-      `In the ${many ? 'teams' : 'team'} ${teams}, the helpers the main assistant brings in cannot use your connected services, such as a mail account. Since version 0.2.1 they can by default.`,
+      `In the ${many ? 'teams' : 'team'} ${teams}, the first level of helpers cannot use your connected services, such as a mail account. Since version 0.2.1 new teams let them.`,
     and: (first: string, last: string) => `${first} and ${last}`,
     allow: 'Let them use connected services',
     keep: 'Keep as it is',
+    /** Read out (politely) once answered, when the notice has gone. */
+    allowed: 'Those helpers can now use connected services.',
+    kept: 'Kept as it is.',
   },
 
   effort: {
@@ -656,9 +662,13 @@ export function programName(id: string, label?: string): string {
   return known[id] ?? id.replace(/[-_]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }
 
-/** Whose usage limit a notice is about: Claude for Claude Code (and notices without a program), else the program. */
-export function planName(backend?: string, label?: string): string {
-  return !backend || backend === 'claude-code' ? 'Claude' : programName(backend, label);
+/**
+ * Whose usage limit a notice is about: its program as `noticeProgram` finds it (the rule the usage meter
+ * and the server use), "Claude" for Claude Code, else the program's name (`label` gives its label).
+ */
+export function planName(n: Pick<RateLimitNotice, 'backend' | 'type'>, label?: (id: string) => string | undefined): string {
+  const id = noticeProgram(n);
+  return id === 'claude-code' ? 'Claude' : programName(id, label?.(id));
 }
 
 /**

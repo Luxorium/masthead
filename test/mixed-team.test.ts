@@ -150,7 +150,8 @@ test('mixed team: a level on a program that is not ready cannot start, says why,
   });
   const lead = s.agents().find((a) => a.parentId === null)!;
   const tool = s.items(lead.id).find((i): i is Extract<Item, { kind: 'tool' }> => i.kind === 'tool' && i.name.endsWith('spawn_agent'));
-  assert.match(tool?.result ?? '', /^Error: codex fake-small agents cannot start: Codex is not signed in\. Run `codex login`\. Do this work yourself\.$/);
+  // Agents get their own short reason: no install or sign-in steps for them to act on.
+  assert.equal(tool?.result, 'Error: codex fake-small agents cannot start: Codex is not available on this computer. Do this work yourself or ask another agent, and tell the person if it matters.');
   assert.equal(s.agents().length, 1, 'no helper was created');
   assert.equal(s.f.codex.sessions.length, 0);
   // The team can still start (its main assistant's program is ready); the Codex-led one cannot.
@@ -170,6 +171,9 @@ test('mixed team: agents keep their program when a level moves; new chats use th
   const convId = s.convIds()[0]!;
   const lead = s.agents().find((a) => a.parentId === null)!;
   const helper = s.agents().find((a) => a.parentId !== null)!;
+  // spawn() checks the level against the child level's program itself: the tool's list may be stale.
+  const live = (s.app as unknown as { conversations: Map<string, { lead: unknown; spawn(p: unknown, t: string, task: string, e: string): string }> }).conversations.get(convId)!;
+  assert.equal(live.spawn(live.lead, 'x', 'a task', 'xhigh'), 'Error: codex fake-small agents run on a program without xhigh effort. Leave effort out or pick another.');
   // Swap the programs of both levels.
   const moved = s.app.settings().profiles.map((p) => (p.id === 'mix' ? { ...p, tiers: [tier('mix', 0, 'codex', 'fake-small'), tier('mix', 1, 'claude-code', 'fake-large', { effort: 'xhigh' })] } : p));
   s.app.handle(s.client, { t: 'settings', settings: { profiles: moved } });
@@ -267,6 +271,59 @@ test('0.2.1 data: chats, settings and usage written by 0.2.1 load, and each agen
   assert.ok(existsSync(join(dir, 'conversations', ids.claude, 'conversation.json')));
 });
 
+test('back from 0.2.x: a lead 0.2.x moved to another program follows its level again; its helper keeps its own', async () => {
+  // A chat started on 0.3.0 with Claude Code (each agent's `backend` saved), then under 0.2.x its team was
+  // switched to Codex and the chat used: 0.2.x keeps `backend` but gave the lead the level's Codex model.
+  const dir = mkdtempSync(join(tmpdir(), 'mh-back-'));
+  cpSync(FIXTURES, dir, { recursive: true });
+  const ids = JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as Record<'claude', string>;
+  const convFile = join(dir, 'conversations', ids.claude, 'conversation.json');
+  const stored = JSON.parse(readFileSync(convFile, 'utf8')) as { agents: Array<{ info: AgentInfo; sessionId: string | null }> };
+  for (const a of stored.agents) a.info.backend = 'claude-code';
+  const lead = stored.agents.find((a) => a.info.parentId === null)!;
+  const helper = stored.agents.find((a) => a.info.parentId !== null)!;
+  lead.info.model = 'gpt-6-luna';
+  writeFileSync(convFile, JSON.stringify(stored));
+  // As 0.2.x saves it: the team and its copy in the older `tiers` shape.
+  const raw = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { profiles: TeamProfile[]; tiers: Record<string, { model: string }> };
+  for (const t of raw.profiles.find((p) => p.id === 'claude')!.tiers) Object.assign(t, { backend: 'codex', model: 'gpt-6-luna' });
+  for (const t of Object.values(raw.tiers)) t.model = 'gpt-6-luna';
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify(raw));
+  const settings = loadSettings(join(dir, 'settings.json'));
+  assert.deepEqual(settings.profiles.find((p) => p.id === 'claude')?.tiers.map((t) => t.backend), ['codex', 'codex', 'codex', 'codex']);
+
+  const f = fakes();
+  const registry = new BackendRegistry({ claude: { path: '/fake/claude', version: '1.0.0' }, codex: false, extra: [f.claude, f.codex] });
+  await registry.detectAll();
+  const app = new App({ store: new Store(join(dir, 'conversations')), settingsFile: join(dir, 'settings.json'), settings, registry, scratchRoot: null, usageFile: null });
+  const got: ServerMsg[] = [];
+  const client: Client = { send: (m) => void got.push(structuredClone(m)) };
+  app.connect(client);
+  app.handle(client, { t: 'open', convId: ids.claude });
+  const conv = got.find((m) => m.t === 'conversation') as Extract<ServerMsg, { t: 'conversation' }>;
+  const info = (id: string) => conv.agents.find((a) => a.id === id)!;
+  assert.equal(info(lead.info.id).backend, 'codex', 'the lead runs where 0.2.x ran it');
+  assert.equal(info(helper.info.id).backend, 'claude-code', 'a helper keeps its program: 0.2.x never changed its model');
+
+  const until = async (what: string, cond: () => boolean) => {
+    const end = Date.now() + 3000;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error(`timed out: ${what}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  app.handle(client, { t: 'send', convId: ids.claude, text: 'Reply with exactly the word AGAIN' });
+  // Its saved session is Claude Code's: Codex does not have it, so the lead starts fresh once, on Codex.
+  await until('the lead starts fresh on Codex', () => f.codex.sessions.some((x) => x.spec.resume === undefined));
+  assert.deepEqual(f.codex.sessions.map((x) => [x.spec.model, x.spec.resume ?? null]), [['gpt-6-luna', lead.sessionId], ['gpt-6-luna', null]]);
+  app.handle(client, { t: 'send', convId: ids.claude, agentId: helper.info.id, text: 'Reply with exactly the word HELPER' });
+  await until('the helper is woken on Claude Code', () => f.claude.sessions.length > 0);
+  assert.ok(f.claude.sessions.every((x) => x.spec.model === 'claude-opus-5-5'), 'Claude Code is never started with a Codex model');
+  app.shutdown();
+  const saved = JSON.parse(readFileSync(convFile, 'utf8')) as { agents: Array<{ info: AgentInfo }> };
+  assert.deepEqual(saved.agents.map((a) => [a.info.parentId === null ? 'lead' : 'helper', a.info.backend]), [['lead', 'codex'], ['helper', 'claude-code']]);
+});
+
 test('0.2.1 page: its hello and a team saved in its shape are accepted; what it reads is unchanged', async () => {
   const s = await setup({ profiles: [] });
   const got: ServerMsg[] = [];
@@ -304,6 +361,23 @@ test('registry: the fake can be given ids; with the scripted fake selected a sec
   assert.equal(missing.get('fake-2'), undefined);
   assert.match(missing.unavailableReason('fake-2'), /not signed in/);
   assert.throws(() => new BackendRegistry({ env: { MASTHEAD_BACKEND: 'fake', MASTHEAD_FAKE_SECOND: '1' } }), /for tests only/);
+});
+
+test('new install: the connected-services notice, for people updating, is answered when the settings are first made', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mh-new-'));
+  const file = join(dir, 'settings.json');
+  assert.equal(loadSettings(file).leanNoticeDone, true);
+  assert.equal(defaultSettings().leanNoticeDone, undefined, 'an existing file is read over defaults without it');
+  const f = fakes();
+  const registry = new BackendRegistry({ claude: { path: '/fake/claude', version: '1.0.0' }, codex: false, extra: [f.claude, f.codex] });
+  const app = new App({ store: new Store(join(dir, 'c')), settingsFile: file, registry, scratchRoot: null, usageFile: null });
+  const got: ServerMsg[] = [];
+  const client: Client = { send: (m) => void got.push(structuredClone(m)) };
+  app.connect(client);
+  app.handle(client, { t: 'settings', settings: { collapseReports: true } });
+  app.shutdown();
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as Settings;
+  assert.deepEqual([saved.collapseReports, saved.leanNoticeDone], [true, true], 'saved with the first change, so it stays answered');
 });
 
 test('0.2.1 settings: the second-level notice is not answered yet, and nobody\'s saved switch is changed by loading', () => {

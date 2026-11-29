@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppState, RateLimitNotice } from '../../shared/protocol.ts';
+import App from '../src/App.svelte';
 import UsageMeter from '../src/lib/UsageMeter.svelte';
 import { store } from '../src/lib/store.svelte.ts';
 import { T, planName } from '../src/lib/text.ts';
@@ -24,6 +25,7 @@ async function open(): Promise<{ names: string[]; headings: string[] }> {
 
 describe('UsageMeter', () => {
   beforeEach(() => usage([]));
+  afterEach(() => vi.restoreAllMocks());
 
   it('one program: its windows in one list, as before', async () => {
     usage([n('seven_day', 0.2, 'claude-code'), n('five_hour', 0.5, 'claude-code')]);
@@ -49,10 +51,28 @@ describe('UsageMeter', () => {
     expect((await open()).headings).toEqual(['Claude Code', 'Codex']);
   });
 
+  it('the closed line names whose window it is only when more than one program has reported', () => {
+    const closed = () => screen.getByRole('button', { name: /Usage/ }).textContent ?? '';
+    usage([n('five_hour', 0.5, 'claude-code')]);
+    const one = render(UsageMeter);
+    expect(closed()).toMatch(/Usage\s*50% used/);
+    one.unmount();
+    usage([n('codex:300m', 0.8), n('five_hour', 0.5, 'claude-code')]);
+    render(UsageMeter);
+    expect(closed()).toContain('Codex: 80% used');
+  });
+
   it('the banner names whose limit it is: Claude for Claude Code and older notices, else the program', () => {
-    expect(T.banner.limitNear(planName('claude-code'))).toBe('You are close to your Claude usage limit.');
-    expect(T.banner.limitReached(planName(undefined))).toBe("You've reached your Claude usage limit.");
-    expect(T.banner.limitReached(planName('codex'))).toBe("You've reached your Codex usage limit.");
-    expect(planName('other-agent', 'Other Agent')).toBe('Other Agent');
+    expect(T.banner.limitNear(planName({ backend: 'claude-code' }))).toBe('You are close to your Claude usage limit.');
+    expect(T.banner.limitReached(planName({ type: 'five_hour' }))).toBe("You've reached your Claude usage limit.");
+    expect(T.banner.limitReached(planName({ backend: 'codex' }))).toBe("You've reached your Codex usage limit.");
+    expect(planName({ backend: 'other-agent' }, (id) => (id === 'other-agent' ? 'Other Agent' : undefined))).toBe('Other Agent');
+  });
+
+  it('the banner agrees with the meter: a Codex window from before 0.3.0 (no program) is Codex’s limit', () => {
+    vi.spyOn(store, 'connect').mockImplementation(() => {});
+    usage([{ status: 'allowed_warning', type: 'codex:300m' }]);
+    render(App);
+    expect(screen.getByText(/You are close to your Codex usage limit\./)).toBeTruthy();
   });
 });
