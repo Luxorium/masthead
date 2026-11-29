@@ -68,6 +68,10 @@ access.":
   Requests still show, greyed, with "This device can only read, so it cannot answer. Answer on the
   computer." (the tidy-up card says "… so it cannot choose. Choose on the computer.").
 
+The main assistant's questions ([When the main assistant asks you](first-chat.md#when-the-main-assistant-asks-you))
+work the same on a phone: tap your choice. A long question card scrolls inside itself, so the message
+box stays in view. A device that may answer approvals may answer these too, including a typed answer.
+
 **Forget this device** signs this browser out and removes it from the computer's list. Use it on a
 phone or computer that is not yours.
 

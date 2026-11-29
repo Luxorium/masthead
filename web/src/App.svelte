@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Composer from './lib/Composer.svelte';
   import FirstRun from './lib/FirstRun.svelte';
+  import LeanNotice from './lib/LeanNotice.svelte';
   import PermissionCard from './lib/PermissionCard.svelte';
   import SettingsView from './lib/SettingsView.svelte';
   import CompactCard from './lib/team/CompactCard.svelte';
@@ -18,7 +19,7 @@
   import { tabTitle } from './lib/find/filter.ts';
   import { displayName } from '../../shared/protocol.ts';
   import { store } from './lib/store.svelte.ts';
-  import { T, friendlyError } from './lib/text.ts';
+  import { T, friendlyError, planName } from './lib/text.ts';
   import { ui } from './lib/ui.svelte.ts';
 
   let renaming = $state(false);
@@ -99,7 +100,8 @@
     const n = store.convPending.length;
     if (n > lastPending) {
       const p = store.convPending[n - 1]!;
-      announce = p.kind === 'question' ? T.card.question(displayName(p.agentName)) : T.card.permission(displayName(p.agentName));
+      // A question is read out with its text, so it is heard even when focus stays where the person is typing.
+      announce = p.kind === 'question' ? T.card.asksAnnounce(displayName(p.agentName), (p.questions ?? []).map((q) => q.question).join(' ')) : T.card.permission(displayName(p.agentName));
     }
     lastPending = n;
   });
@@ -189,11 +191,12 @@
     {/if}
     {#if store.rateLimit}
       <div class="banner" class:bad={store.rateLimit.status === 'rejected'}>
-        {store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear}
+        {(store.rateLimit.status === 'rejected' ? T.banner.limitReached : T.banner.limitNear)(planName(store.rateLimit.backend, store.backends.find((b) => b.id === store.rateLimit?.backend)?.label as string | undefined))}
         {#if store.rateLimit.resetsAt}{T.banner.resets(new Date(store.rateLimit.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}{/if}
         <button class="btn ghost" onclick={() => store.dismissLimit()}>{T.banner.dismiss}</button>
       </div>
     {/if}
+    <LeanNotice />
 
     {#if ui.settingsOpen}
       <SettingsView />

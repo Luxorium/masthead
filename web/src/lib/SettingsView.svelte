@@ -5,17 +5,21 @@
   import { onMount, tick } from 'svelte';
   import { PERMISSION_CHOICES, type PermissionChoice } from '../../../shared/protocol.ts';
   import { shortPath, store } from './store.svelte.ts';
-  import { T } from './text.ts';
+  import { askWords, T } from './text.ts';
   import { ui, type Theme } from './ui.svelte.ts';
   import { isRemoteDevice } from './signin.ts';
   import RemoteSection from './remote/RemoteSection.svelte';
   import BackendsSection from './settings/BackendsSection.svelte';
   import ProfilesSection from './settings/ProfilesSection.svelte';
   import { find } from './find/find.svelte.ts';
+  import { askPrograms } from './settings/logic.ts';
+  import { readBackends } from './settings/types.ts';
 
   /** Choices for the longest a helper may work, in minutes; 0 is no limit. */
   const RUN_LIMITS = [0, 15, 30, 60, 120, 240];
   const runLabel = (m: number) => (m === 0 ? T.settings.noLimit : T.settings.minutes(m));
+  /** The programs the teams run on, for "As set in …" (the `inherit` way of asking). */
+  const askFrom = $derived(askPrograms(store.settings?.profiles ?? [], readBackends(store.backends)));
 
   let view = $state<HTMLElement | null>(null);
 
@@ -62,7 +66,7 @@
         <label class="mode">
           <span>{T.settings.ask}</span>
           <select value={s.permissionMode} onchange={(e) => store.updateSettings((n) => (n.permissionMode = e.currentTarget.value as PermissionChoice))}>
-            {#each PERMISSION_CHOICES as m (m)}<option value={m}>{T.settings.askChoices[m]}</option>{/each}
+            {#each PERMISSION_CHOICES as m (m)}<option value={m}>{askWords(m, askFrom)}</option>{/each}
           </select>
         </label>
         {#if s.permissionMode === 'bypassPermissions'}

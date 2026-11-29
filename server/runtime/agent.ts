@@ -13,6 +13,7 @@ import {
   type NewItem,
   type RateLimitNotice,
   type Settings,
+  type TierSpec,
 } from '../../shared/protocol.js';
 import { ClaudeBackend } from '../backends/claude/session.js';
 import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate } from '../backends/types.js';
@@ -46,12 +47,19 @@ export interface AgentHost {
    * should now end it as usual.
    */
   backgroundIdle?(agent: Agent): void;
+  /**
+   * A notice from a helper's backend (Codex was started again under it): the person also sees it in the
+   * main chat, with the helper's name.
+   */
+  helperNotice?(agent: Agent, text: string): void;
   /** Stores an image from a tool result; optional until the blob store is wired. */
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
   scratchDir?(agent: Agent): string | undefined;
   /** The backend to run this agent on. Undefined: the agent fails with a neutral not-found error (tests use `query`). */
   backend?(agent: Agent): Backend | undefined;
+  /** Why this agent's program cannot be used now, as a sentence (for the failure it is given). */
+  backendProblem?(agent: Agent): string | undefined;
   /** Starts a Claude Code session in the default backend. Only tests set this. */
   query?: typeof query;
 }
@@ -377,10 +385,31 @@ export class Agent {
     return null;
   }
 
+  /** The tier's entry when the settings mark it unusable (an invalid program name) and the agent runs on it. */
+  private markedUnusable(): TierSpec | undefined {
+    const marked = findTier(this.host.settings(), this.tier);
+    return marked?.unusable && (!this.info.backend || this.info.backend === marked.backend) ? marked : undefined;
+  }
+
+  /** Not found, or missing or signed out: said with the program's own reason when the host knows it. */
+  private noBackend(): string {
+    return this.host.backendProblem?.(this) ?? 'No agent backend is available: the program this tier runs on was not found on this machine.';
+  }
+
+  /**
+   * The lead follows its tier's model while the tier stays on the lead's program. A lead whose tier was
+   * moved to another program keeps its program and model: its session belongs to that program.
+   */
+  private followsTierModel(settings: Settings): boolean {
+    if (!this.isLead) return false;
+    const t = findTier(settings, this.tier);
+    return !t || !this.info.backend || t.backend === this.info.backend;
+  }
+
   private launch(): void {
     // A tier the settings mark unusable (e.g. an invalid program name) starts nothing.
-    const marked = findTier(this.host.settings(), this.tier);
-    if (marked?.unusable) {
+    const marked = this.markedUnusable();
+    if (marked) {
       this.starting = false;
       this.unanswered.clear();
       this.backlog = [];
@@ -394,13 +423,13 @@ export class Agent {
       this.unanswered.clear();
       this.backlog = [];
       this.host.scheduler.release(this.tier, this.id);
-      this.host.processLost(this, 'No agent backend is available: the program this tier runs on was not found on this machine.');
+      this.host.processLost(this, this.noBackend());
       return;
     }
     const settings = this.host.settings();
     // The lead follows the model in the settings; other agents keep the one they were started with.
     const tier = this.tierSettings(settings);
-    if (this.isLead) this.info.model = tier.model;
+    if (this.followsTierModel(settings)) this.info.model = tier.model;
     const ceiling = tier.effort;
     this.info.effort = settings.autoEffort ? capEffort(this.info.effort, ceiling) : ceiling;
     // The prompt states this effort (only with automatic effort and more than one level).
@@ -450,6 +479,7 @@ export class Agent {
       return;
     }
     this.session = session;
+    this.backendId = backend.id;
     this.midTurnDelivery = backend.caps.midTurnDelivery;
     this.afterTurn = [];
     for (const m of this.sent) session.send(m.id, m.content);
@@ -499,7 +529,8 @@ export class Agent {
       },
       turnEnded: (r) => this.handleResult(r),
       rateLimit: (n) => {
-        this.host.rateLimit(n);
+        // Said with the program it came from: in a mixed team two programs report their own limits.
+        this.host.rateLimit(this.backendId ? { ...n, backend: this.backendId } : n);
         this.limits.set(n.type ?? '', n);
       },
       background: (ids) => this.backgroundChanged(ids),
@@ -508,11 +539,21 @@ export class Agent {
       askPermission: (ask) => this.host.askPermission(this, ask),
       compacted: () => this.addItem({ kind: 'notice', level: 'info', text: 'Earlier context was summarized to free up space.' }),
       activity: (text) => this.setActivity(text),
+      notice: (text) => {
+        this.addItem({ kind: 'notice', level: 'info', text });
+        if (!this.isLead) this.host.helperNotice?.(this, text);
+      },
+      turnCounted: () => {
+        this.info.usage.turns += 1;
+        this.host.agentChanged(this);
+      },
     };
   }
 
   /** Whether the current backend takes messages during a turn (BackendCaps.midTurnDelivery). */
   private midTurnDelivery = true;
+  /** The id of the backend the current or last session ran on (for its usage notices). */
+  private backendId: string | null = null;
   /** Messages kept back until the running turn ends, for a backend without mid-turn delivery. */
   private afterTurn: Msg[] = [];
   /** Names of the team tools given to the current session. */
@@ -919,7 +960,7 @@ export class Agent {
     const ceiling = tier.effort;
     const effort = settings.autoEffort ? capEffort(this.info.effort, ceiling) : ceiling;
     if (effort !== this.info.effort) this.setEffort(effort);
-    if (this.isLead && tier.model !== this.info.model) {
+    if (this.followsTierModel(settings) && tier.model !== this.info.model) {
       const session = this.session;
       this.info.model = tier.model;
       this.host.agentChanged(this);
@@ -977,9 +1018,9 @@ export class Agent {
     const hadProcess = !!this.session && !this.closing;
     if (!hadProcess) {
       // Fail at once when no session can be started, instead of reporting a lost process later.
-      const marked = findTier(this.host.settings(), this.tier);
-      if (marked?.unusable) return { ok: false, error: `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}` };
-      if (!this.backendFor()) return { ok: false, error: 'No agent backend is available: the program this tier runs on was not found on this machine.' };
+      const marked = this.markedUnusable();
+      if (marked) return { ok: false, error: `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}` };
+      if (!this.backendFor()) return { ok: false, error: this.noBackend() };
       this.ensureProcess();
       const end = Date.now() + 60_000;
       while (this.starting && Date.now() < end) await new Promise((r) => setTimeout(r, 20));

@@ -69,7 +69,7 @@
   </nav>
 
   {#if Object.keys(store.usage).length > 0}
-    <!-- Only once Claude Code has reported usage: nothing to show before that. -->
+    <!-- Only once an agent program has reported usage: nothing to show before that. -->
     <UsageMeter />
   {/if}
   <div class="foot">

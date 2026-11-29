@@ -13,8 +13,10 @@
   import { progress } from '../progress.svelte.ts';
   import StopControl from '../StopControl.svelte';
   import { statusWords, store } from '../store.svelte.ts';
-  import { T } from '../text.ts';
-  import { tierClass } from '../tiers.ts';
+  import { backendOf } from '../settings/logic.ts';
+  import { readBackends } from '../settings/types.ts';
+  import { programName, T } from '../text.ts';
+  import { tierClass, tierSpec } from '../tiers.ts';
   import { toolLine } from '../tools.ts';
   import { ui } from '../ui.svelte.ts';
   import Expander from './Expander.svelte';
@@ -44,6 +46,24 @@
   const keyOf = (r: OutlineRow) => (r.kind === 'agent' ? r.agent.id : r.key);
   const isLive = (a: AgentInfo) => a.status === 'queued' || a.status === 'running' || a.status === 'waiting';
   const ended = (a: AgentInfo) => a.status === 'done' || a.status === 'stopped';
+
+  /** The program an agent runs on: its own (fixed when it started), else its level's. */
+  const programOf = (a: AgentInfo) => a.backend ?? tierSpec(store.settings, a.tier)?.backend;
+  /** Program names per agent, only when this chat's agents run on more than one program. */
+  const programs = $derived.by((): Map<string, string> | null => {
+    const all = [...store.agentList, ...store.archivedAgents];
+    const ids = new Set(all.map(programOf).filter((id): id is string => !!id));
+    if (ids.size < 2) return null;
+    const backends = readBackends(store.backends);
+    const out = new Map<string, string>();
+    for (const a of all) {
+      const id = programOf(a);
+      if (id) out.set(a.id, programName(id, backendOf(backends, id)?.label));
+    }
+    return out;
+  });
+  /** The model as read out: with its program in a chat that uses more than one. */
+  const modelWords = (a: AgentInfo) => (programs?.get(a.id) ? T.team.modelOn(modelLabel(a.model), programs.get(a.id)!) : modelLabel(a.model));
 
   /** The row that holds the keyboard focus (one tab stop for the whole tree). */
   let current = $state<string | null>(null);
@@ -96,14 +116,15 @@
 
   function enter(id: string) {
     if (hoverTimer) clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      forget();
-      previewId = id;
-      if (!store.items[id]) {
-        fetchedFor = id;
-        store.loadItems(id);
-      }
-    }, 300);
+    hoverTimer = setTimeout(() => whenFree(() => show(id)), 300);
+  }
+  function show(id: string) {
+    forget();
+    previewId = id;
+    if (!store.items[id]) {
+      fetchedFor = id;
+      store.loadItems(id);
+    }
   }
   function forget() {
     if (fetchedFor) store.dropItems(fetchedFor);
@@ -112,8 +133,38 @@
   function leave() {
     if (hoverTimer) clearTimeout(hoverTimer);
     hoverTimer = null;
-    previewId = null;
-    forget();
+    whenFree(() => {
+      previewId = null;
+      forget();
+    });
+  }
+
+  // A press moves the focus at once (mousedown), and a focused row's preview closes on blur. Rows and
+  // controls below that preview would then move up before the button is released, and the click would
+  // land on nothing (pressing Stop on a lower row while a row above has the keyboard focus, say). So
+  // during a press the preview stays as it is; the last change asked for is made after the click.
+  let pressing = false;
+  let presses = 0;
+  let afterPress: (() => void) | null = null;
+  function whenFree(change: () => void) {
+    if (pressing) afterPress = change;
+    else change();
+  }
+  function pressStarted() {
+    pressing = true;
+    presses++;
+  }
+  function pressEnded() {
+    if (!pressing) return;
+    const press = presses;
+    // In a task of its own, so after this release's mouseup and click.
+    setTimeout(() => {
+      if (press !== presses) return;
+      pressing = false;
+      const change = afterPress;
+      afterPress = null;
+      change?.();
+    });
   }
 
   const flat = (text: string, max: number) => {
@@ -146,6 +197,9 @@
   }
 </script>
 
+<!-- Anywhere on the page: the panel's own controls below the outline move with it too. -->
+<svelte:window onpointerdowncapture={pressStarted} onpointerupcapture={pressEnded} onpointercancelcapture={pressEnded} />
+
 <div class="bar">
   <label class="hide-finished">
     <input type="checkbox" checked={ui.hideFinished} onchange={(e) => ui.setHideFinished(e.currentTarget.checked)} />
@@ -175,6 +229,7 @@
             <button class="archived-open" onclick={() => store.viewOf(a.id)}>
               <span class="name">{displayName(a.name)}</span>
               <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
+              {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
               <span class="title">{a.title}</span>
               <span class="when">{T.compact.archivedWhen(new Date(a.archived ?? 0).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</span>
             </button>
@@ -201,7 +256,7 @@
       aria-level={node.depth}
       aria-expanded={node.hasChildren ? node.expanded : undefined}
       aria-selected={store.viewAgent?.id === a.id}
-      aria-label={`${displayName(a.name)}, ${modelLabel(a.model)}${a.title ? `, ${a.title}` : ''}: ${statusWords(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
+      aria-label={`${displayName(a.name)}, ${modelWords(a)}${a.title ? `, ${a.title}` : ''}: ${statusWords(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
       tabindex={focusKey === a.id ? 0 : -1}
       data-key={a.id}
       onfocus={(e) => {
@@ -240,6 +295,7 @@
           <span class="dot {a.status}" aria-hidden="true"></span>
           <span class="name">{displayName(a.name)}</span>
           <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
+          {#if programs?.get(a.id)}<span class="program">{programs.get(a.id)}</span>{/if}
           <span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>
           {#if isLive(a) && a.parentId}
             <span class="stop-slot" role="none" onclick={(e) => e.stopPropagation()}>
@@ -452,6 +508,12 @@
   }
   .tier-badge {
     flex: none;
+  }
+  /* Which program the agent runs on, only in a chat whose agents use more than one. */
+  .program {
+    flex: none;
+    font-size: 12px;
+    color: var(--muted);
   }
   .title {
     flex: 1;

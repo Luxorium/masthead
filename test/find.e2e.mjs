@@ -75,8 +75,11 @@ export async function findChecks({ browser, page, url, base, shots, check, log, 
   log(`find: tab title "${await page.title()}"`);
   await sidebarRow('Quokka question').locator('.open').click();
   const card = page.locator('.card[role="alertdialog"]', { hasText: 'Which colour?' });
-  await card.getByRole('button', { name: 'teal' }).click();
-  await card.getByRole('button', { name: 'Answer', exact: true }).click();
+  // One question with one choice: a click on the option is the answer; otherwise Answer sends it.
+  await card.getByRole('button', { name: /^teal/ }).first().click();
+  await page.waitForTimeout(300);
+  const answerBtn = card.getByRole('button', { name: 'Answer', exact: true });
+  if ((await card.count()) && (await answerBtn.count())) await answerBtn.click();
   await page.waitForFunction((n) => {
     const m = /^\((\d+)\) /.exec(document.title);
     return Number(m?.[1] ?? 0) === n - 1;

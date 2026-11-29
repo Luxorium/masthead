@@ -87,6 +87,7 @@ outside closes it.
 | **m** | Go to the message box |
 | **↑** | In an empty message box: bring back your last message |
 | **Esc** | Leave the message box, or close a list, menu or panel |
+| **1–9** | On a question card: choose that answer |
 
 - **Single keys work when you are not typing.** After writing in a box, press Esc to leave it first.
 - They do nothing while you hold Ctrl, Alt or Cmd, inside a menu or another control with arrow keys
@@ -107,4 +108,5 @@ outside closes it.
 
 If the single keys get in your way, for example with a screen reader or voice control, open the list
 and untick **Use single-key shortcuts**. The choice is kept in this browser, on this device. **↑** in
-an empty message box and **Esc** still work.
+an empty message box and **Esc** still work, and so do the number keys on a question card (they
+belong to the card and only work while it has the keyboard).

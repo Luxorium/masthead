@@ -8,7 +8,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
-| `server/core/conversation.ts` | [server/core/conversation.ts](Source-Core-Conversation.md): [ConversationHost](Source-Core-Conversation.md#conversationhost), [Clock](Source-Core-Conversation.md#clock), [Creating, restoring, saving](Source-Core-Conversation.md#creating-restoring-saving), [Actions by the person](Source-Core-Conversation.md#actions-by-the-person), [AgentHost implementation](Source-Core-Conversation.md#agenthost-implementation), [The state machine](Source-Core-Conversation.md#the-state-machine), [Clocks and the shared timer](Source-Core-Conversation.md#clocks-and-the-shared-timer), [Waiting for an answer](Source-Core-Conversation.md#waiting-for-an-answer), [TeamActions implementation](Source-Core-Conversation.md#teamactions-implementation), [Constants](Source-Core-Conversation.md#constants) | [State machine](State-Machine.md), [Team rules](Team-Rules.md) |
+| `server/core/ask.ts` | [server/core/tools.ts](Source-Core-Tools.md): [ask_person](Source-Core-Tools.md#ask_person-servercoreaskts) | [server/core/conversation.ts](Source-Core-Conversation.md#the-leads-question-ask_person), [Permissions and questions](Permissions-and-Questions.md) |
+| `server/core/conversation.ts` | [server/core/conversation.ts](Source-Core-Conversation.md): [ConversationHost](Source-Core-Conversation.md#conversationhost), [Clock](Source-Core-Conversation.md#clock), [Creating, restoring, saving](Source-Core-Conversation.md#creating-restoring-saving), [Actions by the person](Source-Core-Conversation.md#actions-by-the-person), [AgentHost implementation](Source-Core-Conversation.md#agenthost-implementation), [The state machine](Source-Core-Conversation.md#the-state-machine), [Clocks and the shared timer](Source-Core-Conversation.md#clocks-and-the-shared-timer), [Waiting for an answer](Source-Core-Conversation.md#waiting-for-an-answer), [The lead's question](Source-Core-Conversation.md#the-leads-question-ask_person), [TeamActions implementation](Source-Core-Conversation.md#teamactions-implementation), [Constants](Source-Core-Conversation.md#constants) | [State machine](State-Machine.md), [Team rules](Team-Rules.md) |
 | `server/core/machine.ts` | [server/core/machine.ts](Source-Core-Machine.md): [Types](Source-Core-Machine.md#types), [Constants](Source-Core-Machine.md#constants), [Helpers](Source-Core-Machine.md#helpers), [step()](Source-Core-Machine.md#stepprev-ev-ctx) | [State machine](State-Machine.md) |
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
 | `server/core/scheduler.ts` | [server/core/scheduler.ts](Source-Core-Scheduler.md): [SlotCancelled](Source-Core-Scheduler.md#class-slotcancelled-extends-error), [TierOff](Source-Core-Scheduler.md#class-tieroff-extends-error), [class Scheduler](Source-Core-Scheduler.md#class-scheduler) | [Slot scheduling](Slot-Scheduling.md) |
@@ -104,6 +105,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/Composer.svelte` | [Web Components](Source-Web-Components.md#composersvelte) |  |
 | `web/src/lib/FirstRun.svelte` | [Web Components](Source-Web-Components.md#firstrunsvelte) |  |
 | `web/src/lib/FolderPicker.svelte` | [Web Components](Source-Web-Components.md#folderpickersvelte) |  |
+| `web/src/lib/LeanNotice.svelte` | [Web Components](Source-Web-Components.md#leannoticesvelte) | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) |
 | `web/src/lib/PermissionCard.svelte` | [Web Components](Source-Web-Components.md#permissioncardsvelte) |  |
 | `web/src/lib/SettingsMenu.svelte` | [Web Components](Source-Web-Components.md#settingsmenusvelte) |  |
 | `web/src/lib/SettingsView.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |  |
@@ -135,6 +137,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/settings/ProfileChip.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#profilechipsvelte) |  |
 | `web/src/lib/settings/ProfilesSection.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#profilessectionsvelte) |  |
 | `web/src/lib/settings/TeamEditor.svelte` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#teameditorsvelte) |  |
+| `web/src/lib/settings/lean.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingsleants) | [Web Components](Source-Web-Components.md#leannoticesvelte) |
 | `web/src/lib/settings/logic.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingslogicts) |  |
 | `web/src/lib/settings/text.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingstextts) |  |
 | `web/src/lib/settings/types.ts` | [Web Settings and Remote](Source-Web-Settings-and-Remote.md#settingstypests) |  |
@@ -150,9 +153,12 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/text.ts` | [Web Text](Source-Web-Text.md#textts) |  |
 | `web/src/lib/tiers.ts` | [Web Styles](Source-Web-Styles.md#tier-colours-tiersts) |  |
 | `web/src/lib/tools.ts` | [Web Front End](Source-Web-Front-End.md#toolsts) |  |
+| `web/src/lib/diff.ts` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
+| `web/src/lib/transcript/DiffView.svelte` | [Web Components](Source-Web-Components.md#diffts-and-diffviewsvelte) |  |
 | `web/src/lib/transcript/DraftView.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/InboundItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/NoticeItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
+| `web/src/lib/transcript/QuestionItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) | [Permissions and questions](Permissions-and-Questions.md) |
 | `web/src/lib/transcript/StatusLine.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/TextItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
 | `web/src/lib/transcript/ThinkingItem.svelte` | [Web Components](Source-Web-Components.md#transcript-items) |  |
@@ -164,12 +170,16 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/compact.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/diff.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/diff-view.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/find-components.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/find-export.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/find-filter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/find-keys.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/lean-notice.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/ask-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web components](Source-Web-Components.md#permissioncardsvelte) |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/progress.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | |
@@ -188,6 +198,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/tiers.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/transcript.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/usage-meter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/words.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/vitest.config.ts` | [Web Tests](Source-Web-Tests.md#vitestconfigts-and-setupts) |  |
 
@@ -225,6 +236,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
 | `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
+| `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
@@ -232,6 +244,9 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/backpressure.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/characterisation.test.ts` | [Tests](Source-Tests.md) | [Storage on disk](Storage-on-Disk.md) |
 | `test/codex-app.live.ts` | [Codex: `test/codex-app.live.ts`](Live-Tests.md#codex-testcodex-applivets) | [Source-Backend-Codex](Source-Backend-Codex.md#running-the-codex-live-tests) |
+| `test/codex-compact.live.ts` | [Codex: `test/codex-compact.live.ts`](Live-Tests.md#codex-testcodex-compactlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#compaction-compact) |
+| `test/codex-restart.live.ts` | [Codex: `test/codex-restart.live.ts`](Live-Tests.md#codex-testcodex-restartlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
+| `test/codex-restart-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
 | `test/codex-proctree.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/codex-team.live.ts` | [Codex: `test/codex-team.live.ts](Live-Tests.md#codex-testcodex-teamlivets) | [Source-Tests](Source-Tests.md) |
 | `test/codex.live.ts` | [Codex: `test/codex.live.ts](Live-Tests.md#codex-testcodexlivets) | [Source-Tests](Source-Tests.md) |
@@ -244,6 +259,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/launcher.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/live.e2e.ts` | [Claude Code: `test/live.e2e.ts](Live-Tests.md#claude-code-testlivee2ets) | [Source-Tests](Source-Tests.md) |
 | `test/machine.test.ts` | [Tests](Source-Tests.md) | [State machine](State-Machine.md) |
+| `test/mixed-team.live.ts` | [Claude Code and Codex: `test/mixed-team.live.ts`](Live-Tests.md#claude-code-and-codex-testmixed-teamlivets) | [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams) |
+| `test/mixed-team.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Team profiles and settings](Team-Profiles-and-Settings.md#mixed-teams) |
 | `test/platform.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/proctree.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/prompts.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |

@@ -1,5 +1,6 @@
 # Builds the package for a version tag and attaches the .tgz to a GitHub release, so people can install
-# without the npm registry:  npm install -g --os=none --cpu=none <url of the .tgz>
+# without the npm registry: download the .tgz and SHA256SUMS, check the sum, then
+# npm install -g --os=none --cpu=none ./<the .tgz> (npm 12 refuses to install from a URL).
 # It never publishes to npm. It runs only when someone pushes a tag like v0.2.0 (after merging next into main).
 # A tag with a hyphen (v0.2.0-beta.3) makes a pre-release; any other tag makes the release marked latest.
 name: release
