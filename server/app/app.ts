@@ -114,6 +114,7 @@ export class App implements ConversationHost {
       this.currentSettings = next;
     },
     mode: () => this.currentSettings.permissionMode,
+    projectConfig: (cwd) => this.registry.get('codex')?.projectConfig?.(cwd),
     show: (check, owner) => this.sendFolderReview({ t: 'folder_check', check }, owner),
     close: (check, trusted, owner) => this.sendFolderReview({ t: 'folder_check_resolved', id: check.id, trusted }, owner),
   });
@@ -678,7 +679,7 @@ export class App implements ConversationHost {
       if (this.remoteMessage(client, msg)) return;
       if (this.composerMessage(client, msg)) return;
       if (msg.t !== 'send') {
-        this.dispatch(client, raw as ClientMsg);
+        void this.dispatch(client, raw as ClientMsg)?.catch(fail);
         return;
       }
       const key = typeof msg.convId === 'string' ? msg.convId : client;
@@ -731,9 +732,16 @@ export class App implements ConversationHost {
       const p = profiles.find((x) => x.id === msg.profile) ?? profiles.find((x) => x.id === this.currentSettings.defaultProfile) ?? profiles[0];
       backend = this.registry.get(p?.tiers[0]?.backend ?? 'claude-code');
     }
-    const cwd = folder();
-    void this.commands.menu(backend, cwd).then((commands) => client.send({ t: 'commands', convId, agentId, commands: commands ?? [], ...(commands === null ? { unavailable: true } : {}), ref } satisfies CommandsReply));
+    const cwd = this.commandFolder(backend, folder());
+    const result = cwd ? this.commands.menu(backend, cwd) : Promise.resolve(null);
+    void result.then((commands) => client.send({ t: 'commands', convId, agentId, commands: commands ?? [], ...(commands === null ? { unavailable: true } : {}), ref } satisfies CommandsReply));
     return true;
+  }
+
+  /** Folder command discovery can start a program before the first user turn. */
+  private commandFolder(backend: Backend | undefined, cwd: string): string | undefined {
+    const program = backend && folderProgram(backend.id);
+    return program ? this.folderChecks.reviewedFolder(cwd, program) : cwd;
   }
 
   /** Wait for discovery when needed; refuse a gated command with one line before sending anything. */
@@ -741,9 +749,10 @@ export class App implements ConversationHost {
     if (/^\/compact(?:\s|$)/.test(text.trimStart())) {
       throw new ClientError('refused', 'To tidy the team, send /compact to the main assistant in an existing chat, without pictures.');
     }
-    const pending = this.commands.prepare(backend, cwd, text);
+    const checked = this.commandFolder(backend, cwd);
+    const pending = checked ? this.commands.prepare(backend, checked, text) : undefined;
     if (pending) return pending;
-    const why = this.commands.refusal(backend, cwd, text);
+    const why = this.commands.refusal(backend, checked ?? cwd, text);
     if (why) throw new ClientError('refused', why);
   }
 
@@ -926,6 +935,9 @@ export class App implements ConversationHost {
       if (wait.signal.aborted) return;
       if (trust) this.handle(client, msg);
       else this.hub.error(client, new ClientError('refused', 'The agents were not started.'), typeof msg.ref === 'string' ? msg.ref.slice(0, 80) : undefined);
+    }, (error: unknown) => {
+      this.folderSends.delete(client);
+      if (!wait.signal.aborted) this.hub.error(client, error, typeof msg.ref === 'string' ? msg.ref.slice(0, 80) : undefined);
     });
     return true;
   }
@@ -1050,8 +1062,7 @@ export class App implements ConversationHost {
       case 'folder_check_answer':
         if (!this.canReviewFolder(client)) throw new ClientError('refused', 'This device may not answer folder checks.');
         if (typeof msg.id !== 'string' || (msg.decision !== 'trust' && msg.decision !== 'cancel')) throw new ClientError('invalid', 'That is not a folder check answer.');
-        this.folderChecks.answer(msg.id, msg.decision === 'trust', client);
-        return;
+        return this.folderChecks.answer(msg.id, msg.decision === 'trust', client);
       case 'permission':
         this.answerPermission(msg, client);
         return;

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { scanFolder } from '../server/settings/folder-check.ts';
+import { codexConfigEntries, scanFolder } from '../server/settings/folder-check.ts';
 
 function fixture(t: import('node:test').TestContext) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'folder-check-'));
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'folder-check-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -56,7 +56,13 @@ test('Codex root-to-cwd config, hooks and rules are inventoried and membership i
   put(rules, 'prefix_rule(pattern=["dummy"], decision="allow")\n');
   const r = scanFolder(cwd, ['codex']);
   assert.ok(at(r.entries, config, 'config'));
-  assert.match(r.entries.find((entry) => entry.path === config)?.detail ?? '', /could not interpret/);
+  const candidate = r.entries.find((entry) => entry.path === config)!;
+  assert.equal(candidate.needsConfig, true);
+  assert.deepEqual(codexConfigEntries(candidate, { model: 'dummy-model', personality: 'friendly' }), []);
+  assert.equal(codexConfigEntries(candidate, {})[0]?.kind, 'unreadable');
+  const [server] = codexConfigEntries(candidate, { mcp_servers: { dummy: { command: 'fixture-mcp', args: ['one'], env: { TOKEN: 'not-for-the-card' } } } });
+  assert.equal(server?.detail, 'dummy — fixture-mcp "one"');
+  assert.equal(JSON.stringify(server).includes('not-for-the-card'), false);
   assert.ok(at(r.entries, hooks, 'hooks'));
   assert.ok(at(r.entries, rules, 'rules'));
   put(path.join(cwd, '.codex/rules/another.rules'), 'dummy');

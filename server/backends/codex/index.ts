@@ -273,6 +273,19 @@ export class CodexBackend implements Backend {
     return fromSkills(r, cwd);
   }
 
+  /** Read paths and parsed project layers only. This RPC opens no thread and records no trust. */
+  async projectConfig(cwd: string): Promise<Map<string, Record<string, unknown>>> {
+    const server = await this.ensureServer(this.env);
+    type Layer = { name?: { type?: string; dotCodexFolder?: string }; config?: Record<string, unknown> };
+    const response = (await server.peer.request('config/read', { cwd, includeLayers: true })) as { layers?: Layer[] };
+    if (!Array.isArray(response?.layers)) throw new Error('Codex did not return its project configuration layers.');
+    return new Map(response.layers.flatMap((layer) => {
+      const dir = layer?.name?.dotCodexFolder;
+      if (layer?.name?.type !== 'project' || typeof dir !== 'string' || !layer.config || typeof layer.config !== 'object' || Array.isArray(layer.config)) return [];
+      return [[dir, layer.config] as const];
+    }));
+  }
+
   open(spec: SessionSpec, events: SessionEvents): Session {
     const s = new CodexSession(this, spec, events);
     this.all.add(s);

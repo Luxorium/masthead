@@ -273,6 +273,7 @@ Every source file of Masthead 0.3.0 and the wiki page and section that explains 
 
 | File | Explained on | Also see |
 |---|---|---|
+| `test/folder-config.live.ts` | [Folder startup review](Folder-Startup-Review.md) | Isolated Codex project-layer and trust side-effect check |
 | `test/folder-check.live.ts` | [Folder startup review](Folder-Startup-Review.md) | Isolated real Claude Code marker test |
 | `test/folder-check-app.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Roles, stale review, migration and held work |
 | `test/folder-check.test.ts` | [Folder startup review](Folder-Startup-Review.md) | Scanner fixtures for scope and unsafe paths |

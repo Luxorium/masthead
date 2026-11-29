@@ -1,6 +1,8 @@
+import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FolderCheckEntry, FolderCheckProgram, FolderCheckRequest, Settings } from '../../shared/protocol.js';
-import { scanFolder } from '../settings/folder-check.js';
+import { canReviewFolder } from '../remote/authorise.js';
+import { codexConfigEntries, scanFolder } from '../settings/folder-check.js';
 import { ClientError, type Client } from './clients.js';
 
 type Snapshot = ReturnType<typeof scanFolder>;
@@ -56,6 +58,7 @@ interface FolderChecksHost {
   accepted(): FolderChecksState;
   save(accepted: FolderChecksState): void;
   mode(): Settings['permissionMode'];
+  projectConfig(cwd: string): Promise<Map<string, Record<string, unknown>>> | undefined;
   show(request: FolderCheckRequest, owner?: Client): void;
   close(request: FolderCheckRequest, trusted: boolean, owner?: Client): void;
 }
@@ -63,6 +66,11 @@ interface FolderChecksHost {
 /** In-memory reviews hold work until an authorised person answers. Only exact content hashes are saved. */
 export class FolderChecks {
   private reviews = new Map<string, Review>();
+  private codexLayers = new Map<string, {
+    fingerprint: string;
+    entries?: Map<string, Snapshot['entries']>;
+    pending?: Promise<void>;
+  }>();
 
   constructor(private host: FolderChecksHost) {}
 
@@ -70,29 +78,75 @@ export class FolderChecks {
     return [...this.reviews.values()].filter((review) => !review.owner || review.owner === client).map((review) => review.request);
   }
 
-  private inspect(source: string, program: FolderCheckProgram, convId?: string) {
-    const snapshot = read(source, program);
+  private prepare(snapshot: Snapshot): Promise<void> | undefined {
+    if (!snapshot.entries.some((entry) => entry.needsConfig)) return;
+    if (snapshot.entries.some((entry) => entry.kind === 'unreadable')) return;
+    const current = this.codexLayers.get(snapshot.cwd);
+    if (current?.fingerprint === snapshot.fingerprint) return current.pending;
+    const next: NonNullable<typeof current> = { fingerprint: snapshot.fingerprint };
+    const lookup = this.host.projectConfig(snapshot.cwd);
+    if (lookup) {
+      next.pending = lookup.then((layers) => {
+        next.entries = new Map(snapshot.entries.filter((entry) => entry.needsConfig).map((entry) =>
+          [entry.path, codexConfigEntries(entry, layers.get(dirname(entry.path)))]));
+      }).catch(() => {}).finally(() => { delete next.pending; });
+    }
+    this.codexLayers.set(snapshot.cwd, next);
+    if (this.codexLayers.size > 64) this.codexLayers.delete(this.codexLayers.keys().next().value!);
+    return next.pending;
+  }
+
+  private inspect(snapshot: Snapshot, program: FolderCheckProgram, convId?: string) {
     const folder = folderKey(snapshot.cwd, program);
     const mode = this.host.mode();
     const codexTrust = program === 'codex' && mode !== 'inherit';
-    const entries = snapshot.entries.filter((entry) => (mode === 'inherit' || !entry.inheritOnly) && (mode !== 'bypassPermissions' || (entry.kind !== 'permissions' && entry.kind !== 'rules')));
     const accepted = this.host.accepted()[folder];
+    const layerCache = this.codexLayers.get(snapshot.cwd);
+    const parsed = layerCache?.fingerprint === snapshot.fingerprint ? layerCache.entries : undefined;
+    const entries = snapshot.entries.flatMap((entry) => {
+      if (!entry.needsConfig) return [entry];
+      const items = parsed?.get(entry.path) ?? codexConfigEntries(entry, undefined);
+      // An upgrade baseline includes the raw file fingerprint. If those exact bytes are still in
+      // place, the saved chat already accepted the parsed items, except for unreadable settings.
+      if (accepted && Object.hasOwn(accepted, entry.key) && accepted[entry.key] === entry.fingerprint) {
+        return items.filter((item) => item.kind === 'unreadable');
+      }
+      return items;
+    }).filter((entry) =>
+      (mode === 'inherit' || !entry.inheritOnly) && (mode !== 'bypassPermissions' || (entry.kind !== 'permissions' && entry.kind !== 'rules')));
     const changes: FolderCheckEntry[] = [];
-    for (const { key, fingerprint, inheritOnly: _, ...entry } of entries) {
+    for (const { key, fingerprint, inheritOnly: _, needsConfig: _raw, ...entry } of entries) {
       const prior = accepted && Object.hasOwn(accepted, key) ? accepted[key] : undefined;
       if (entry.kind !== 'unreadable' && prior === fingerprint) continue;
       changes.push({ ...entry, change: prior ? 'changed' : 'new' });
     }
     const blocked = changes.some((entry) => entry.kind === 'unreadable');
     const request = { id: randomUUID(), cwd: snapshot.cwd, entries: changes, programs: [program], ...(convId ? { convId } : {}), ...(codexTrust ? { codexTrust: true as const } : {}), ...(blocked ? { blocked: true as const } : {}) };
-    const signature = JSON.stringify([folder, codexTrust, hashesOf(entries)]);
+    const signature = JSON.stringify([folder, codexTrust, snapshot.fingerprint, hashesOf(entries)]);
     return { folder, request, signature, entries };
+  }
+
+  /** A discovery probe may never start a program in a folder that is waiting for consent. */
+  reviewedFolder(source: string, program: FolderCheckProgram): string | undefined {
+    try {
+      const { request } = this.inspect(read(source, program), program);
+      return request.entries.length ? undefined : request.cwd;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Before a launch, return its exact cwd and an answer promise only if review is required. */
   check(source: string, program: FolderCheckProgram, options: { convId?: string; owner?: Client; signal?: AbortSignal; canReview?: boolean; client?: Client; ref?: string } = {}): { cwd: string; answer?: Promise<boolean> } {
     const { convId, owner, signal } = options;
-    const { request, signature } = this.inspect(source, program, convId);
+    const snapshot = read(source, program);
+    if (signal?.aborted) return { cwd: snapshot.cwd, answer: Promise.resolve(false) };
+    const preparing = this.prepare(snapshot);
+    if (preparing) {
+      const answer = preparing.then(() => this.check(source, program, options).answer ?? true);
+      return { cwd: snapshot.cwd, answer };
+    }
+    const { request, signature } = this.inspect(snapshot, program, convId);
     if (!request.entries.length) return { cwd: request.cwd };
     if (options.canReview === false) throw new ClientError('refused', FOLDER_NOT_REVIEWED);
 
@@ -123,13 +177,18 @@ export class FolderChecks {
     return { cwd: request.cwd, answer };
   }
 
-  answer(id: string, trust: boolean, client: Client): void {
+  answer(id: string, trust: boolean, client: Client): void | Promise<void> {
+    if (!canReviewFolder(client.role)) throw new ClientError('refused', 'This device may not answer folder checks.');
     const review = this.reviews.get(id);
     if (!review || (review.owner && review.owner !== client)) throw new ClientError('not_found', 'This folder check is no longer open.');
     if (!trust) return this.finish(review, false);
 
-    const latest = this.inspect(review.source, review.program, review.request.convId);
+    const snapshot = read(review.source, review.program);
+    const preparing = this.prepare(snapshot);
+    if (preparing) return preparing.then(() => this.answer(id, trust, client));
+    const latest = this.inspect(snapshot, review.program, review.request.convId);
     if (latest.signature !== review.signature) {
+      if (latest.request.cwd === review.request.cwd && !latest.request.entries.length) return this.finish(review, true);
       this.refresh(review, latest.request, latest.signature);
       throw new ClientError('refused', 'The folder’s startup settings changed. Review the current list.');
     }

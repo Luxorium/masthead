@@ -303,6 +303,8 @@ export interface Backend {
    * message, saves nothing and runs no hooks. Rejects when it cannot tell.
    */
   commands?(cwd: string): Promise<BackendCommand[]>;
+  /** Project-only startup layers, including layers the program has not trusted yet. */
+  projectConfig?(cwd: string): Promise<Map<string, Record<string, unknown>>>;
   /** Optional: stop shared processes (e.g. one app-server per backend) when the app shuts down. */
   dispose?(): Promise<void>;
 }

@@ -38,9 +38,10 @@ card.
 - When you upgrade, Masthead remembers the settings currently used by saved chats. Those chats can
   carry on. New or changed items still need a review.
 
-For Codex, a startup file in TOML format is shown by path for you to open. Starting Codex with a
-Masthead permission mode that chooses a sandbox can mark the folder as trusted in your own Codex
-settings, including for Codex outside Masthead.
+Masthead asks Codex to read its project settings before it opens a thread. A file Codex cannot
+read appears on the card and needs to be fixed before starting. Starting Codex with a Masthead
+permission mode that chooses a sandbox can mark the folder as trusted in your own Codex settings,
+including for Codex outside Masthead.
 
 ## While it works
 

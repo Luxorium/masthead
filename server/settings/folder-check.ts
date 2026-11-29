@@ -7,7 +7,7 @@ import type { FolderCheckEntry } from '../../shared/protocol.js';
 
 type Program = FolderCheckEntry['program'];
 type Kind = FolderCheckEntry['kind'];
-export type ScannedFolderCheckEntry = FolderCheckEntry & { key: string; fingerprint: string; detail?: string; inheritOnly?: true };
+export type ScannedFolderCheckEntry = FolderCheckEntry & { key: string; fingerprint: string; detail?: string; inheritOnly?: true; needsConfig?: true };
 const MAX_FILE = 1024 * 1024;
 const MAX_TOTAL = 8 * 1024 * 1024;
 const MAX_NODES = 2048;
@@ -48,7 +48,7 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
   const root = realpathSync(cwd);
   if (!statSync(root).isDirectory()) throw new Error('Folder is not a directory');
   const selected: Program[] = (['claude-code', 'codex'] as const).filter((p) => programs.includes(p));
-  type Finding = { kind: Kind; id: string; value?: unknown; detail?: string; inheritOnly?: true };
+  type Finding = { kind: Kind; id: string; value?: unknown; detail?: string; inheritOnly?: true; needsConfig?: true };
   const entries: ScannedFolderCheckEntry[] = [];
   const records: string[] = [];
   let total = 0;
@@ -57,7 +57,7 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
   const add = (program: Program, file: string, finding: Finding, digest: string) => {
     const key = JSON.stringify([program, file, finding.kind, finding.id]);
     const fingerprint = createHash('sha256').update(JSON.stringify([key, finding.value === undefined ? digest : finding.value])).digest('hex');
-    entries.push({ program, path: file, kind: finding.kind, key, fingerprint, ...(finding.detail ? { detail: finding.detail } : {}), ...(finding.inheritOnly ? { inheritOnly: true } : {}) });
+    entries.push({ program, path: file, kind: finding.kind, key, fingerprint, ...(finding.detail ? { detail: finding.detail } : {}), ...(finding.inheritOnly ? { inheritOnly: true } : {}), ...(finding.needsConfig ? { needsConfig: true } : {}) });
   };
   const failed = (program: Program, file: string) => { add(program, file, { kind: 'unreadable', id: 'unreadable', detail: 'Could not safely inspect this path.' }, 'unreadable'); record(program, file, 'unreadable'); };
   const absent = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
@@ -81,7 +81,7 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
     try {
       const before = lstatSync(name);
       found = true;
-      if (!before.isFile() || realpathSync(name) !== name || !(before.mode & 0o444) || before.size > MAX_FILE || total + before.size > MAX_TOTAL || ++nodes > MAX_NODES) {
+      if (++nodes > MAX_NODES || !before.isFile() || realpathSync(name) !== name || !(before.mode & 0o444) || before.size > MAX_FILE || total + before.size > MAX_TOTAL) {
         failed(program, name); return;
       }
       // NONBLOCK also prevents a FIFO swapped in after lstat from blocking. NOFOLLOW is
@@ -122,7 +122,7 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
     try {
       const s = lstatSync(dir);
       found = true;
-      if (!s.isDirectory() || realpathSync(dir) !== dir || !(s.mode & 0o444) || (process.platform !== 'win32' && !(s.mode & 0o111)) || depth > MAX_DEPTH || ++nodes > MAX_NODES) {
+      if (++nodes > MAX_NODES || !s.isDirectory() || realpathSync(dir) !== dir || !(s.mode & 0o444) || (process.platform !== 'win32' && !(s.mode & 0o111)) || depth > MAX_DEPTH) {
         failed(program, dir); return;
       }
       const handle = opendirSync(dir);
@@ -136,12 +136,13 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
     listing.sort();
     record(program, dir, 'directory', ...listing);
     for (const name of listing) {
+      if (nodes >= MAX_NODES) { failed(program, dir); return; }
       const child = path.join(dir, name);
       try {
         const s = lstatSync(child);
         if (s.isDirectory()) tree(program, child, kind, depth + 1);
         else file(program, child, (bytes) => [{ kind, id: 'file', detail: bytes.toString('utf8') }]);
-      } catch { failed(program, child); }
+      } catch { nodes++; failed(program, child); }
     }
   }
 
@@ -248,7 +249,7 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
       if (!directory('codex', configDir)) continue;
       // TOML can express these in many equivalent ways, so report the whole file.
       file('codex', path.join(configDir, 'config.toml'), (bytes) => bytes.toString('utf8').split(/\r?\n/).some((line) => line.trim() && !line.trimStart().startsWith('#'))
-        ? [{ kind: 'config', id: 'file', detail: 'Review this project configuration in the file. Masthead could not interpret its TOML settings.' }] : []);
+        ? [{ kind: 'config', id: 'file', needsConfig: true }] : []);
       file('codex', path.join(configDir, 'hooks.json'), (bytes) => {
         try {
           const hooks = object(object(JSON.parse(bytes.toString('utf8')))?.hooks);
@@ -264,4 +265,36 @@ export function scanFolder(cwd: string, programs: readonly string[]): { cwd: str
   records.sort();
   const fingerprint = createHash('sha256').update(JSON.stringify(['folder-check-v1', root, selected, records])).digest('hex');
   return { cwd: root, fingerprint, entries };
+}
+
+/** Interpret the startup settings of a bounded TOML file using the program's parsed project layer. */
+export function codexConfigEntries(file: ScannedFolderCheckEntry, layer: Record<string, unknown> | undefined): ScannedFolderCheckEntry[] {
+  // Codex can return an empty object for invalid TOML in a disabled project. We only call this for
+  // files with non-comment text, so require a matching nonempty layer before any start can use them.
+  if (!layer || !Object.keys(layer).length) return [{
+    ...file, kind: 'unreadable', key: file.key + '.unreadable', needsConfig: undefined,
+    detail: 'Codex could not read this project configuration.',
+  }];
+
+  const entries: ScannedFolderCheckEntry[] = [];
+  const add = (kind: Kind, id: string, value: unknown, detail: string, inheritOnly?: true) => {
+    const key = JSON.stringify(['codex', file.path, kind, id]);
+    const fingerprint = createHash('sha256').update(JSON.stringify([key, value])).digest('hex');
+    entries.push({ program: 'codex', path: file.path, kind, key, fingerprint, detail, ...(inheritOnly ? { inheritOnly } : {}) });
+  };
+  for (const [name, value] of Object.entries(object(layer.mcp_servers) ?? {})) {
+    if (object(value)?.enabled !== false) add('mcp', 'mcp.' + name, value, service(name, value));
+  }
+  if (Array.isArray(layer.notify) && layer.notify.length) add('config', 'notify', layer.notify, 'Notification command — ' + layer.notify.map((arg) => JSON.stringify(arg)).join(' '));
+  const policy = layer.approval_policy;
+  if (typeof policy === 'string' && policy !== 'untrusted') add('permissions', 'approval_policy', policy, 'Approval policy — ' + policy, true);
+  const sandbox = layer.sandbox_mode;
+  if (typeof sandbox === 'string' && sandbox !== 'read-only') add('permissions', 'sandbox_mode', sandbox, 'Sandbox mode — ' + sandbox, true);
+  for (const key of ['sandbox_workspace_write', 'permissions', 'shell_environment_policy', 'model_provider', 'model_providers', 'mcp_oauth_callback_url']) {
+    if (layer[key] !== undefined) add(key === 'permissions' ? 'permissions' : 'config', key, layer[key], 'Review ' + key + ' in the file.');
+  }
+  for (const [name, value] of Object.entries(object(layer.plugins) ?? {})) {
+    if (object(value)?.enabled !== false) add('config', 'plugin.' + name, value, 'Plugin — ' + name);
+  }
+  return entries;
 }

@@ -523,6 +523,12 @@ export class Agent {
           this.backlog = [];
           this.host.processLost(this, refusal);
         }
+      }, () => {
+        if (generation !== this.generation || review.signal.aborted) return;
+        this.starting = false;
+        this.unanswered.clear();
+        this.backlog = [];
+        this.host.processLost(this, refusal);
       });
       return;
     }
