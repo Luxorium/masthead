@@ -406,6 +406,17 @@ export interface RateLimitNotice {
   resetsAt?: number;
 }
 
+/** A Codex usage window id: `<limit>:<minutes>m`, or `<limit>:<name>` when Codex gave no length. */
+export const CODEX_WINDOW = /^([^:]+):(?:(\d+)m|[a-z]+)$/;
+
+/**
+ * The program a usage notice came from: its `backend`, else (a notice from before 0.3.0) told apart by
+ * its window id. The one rule for the server (`loadUsage`), the usage meter and the banner.
+ */
+export function noticeProgram(n: Pick<RateLimitNotice, 'backend' | 'type'>): string {
+  return typeof n.backend === 'string' && n.backend ? n.backend : CODEX_WINDOW.test(n.type ?? '') ? 'codex' : 'claude-code';
+}
+
 /** A change to the settings: only the fields that changed. The server merges it over the current ones. */
 export type SettingsPatch = Partial<Omit<Settings, 'tiers' | 'version'>> & { tiers?: Partial<Record<Tier, Partial<TierSettings>>> };
 
@@ -417,7 +428,7 @@ export interface AppState {
   home: string;
   /** Every approval request and question still open, in any conversation. */
   pending: PermissionRequest[];
-  /** The latest usage notice of each limit type Claude Code has reported since Masthead started. */
+  /** The latest usage notice per program and limit window (`usageKey`) still in force. */
   usage: RateLimitNotice[];
   /** Per socket: images load from `/blob/<convId>/<hash>?t=<blobToken>`. */
   blobToken?: string;

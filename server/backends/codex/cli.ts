@@ -11,10 +11,11 @@
  */
 import { execFile } from 'node:child_process';
 import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { writeFileAtomic } from '../../storage/atomic.js';
 
 export const MIN_VERSION = '0.172.0';
 /** The versions the vendored protocol types (./protocol/VERSION) were generated from and tested with. */
@@ -174,7 +175,8 @@ export async function prepareCatalog(run: RunCli, path: string, env: Record<stri
   if (models.length === 0) throw new Error('codex debug models listed no models.');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, 'model-catalog.json');
-  writeFileSync(file, JSON.stringify(catalog), { mode: 0o600 });
+  // Atomic: `masthead doctor` detects Codex too, and a running app-server may be reading this file.
+  writeFileAtomic(file, JSON.stringify(catalog));
   return { file, models };
 }
 

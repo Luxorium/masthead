@@ -267,7 +267,8 @@ function readJson(file: string): Record<string, unknown> | null {
  */
 export function loadSettings(file: string = SETTINGS_FILE): Settings {
   readOnly.delete(file);
-  if (!existsSync(file)) return defaultSettings();
+  // A new install: the one-time notice for people updating (lean second levels from before 0.2.1) never shows.
+  if (!existsSync(file)) return { ...defaultSettings(), leanNoticeDone: true };
   const raw = readJson(file);
   if (!raw) {
     try {
