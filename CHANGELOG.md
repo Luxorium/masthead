@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0-beta.1
+
+A pre-release, in development.
+
 ## 0.2.1-beta.1
 
 A pre-release. Its fixes come from analysing real chats on two machines, including a day when a
