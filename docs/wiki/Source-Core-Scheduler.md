@@ -66,7 +66,7 @@ An agent that only waits, for agents it started, for an answer, or inside the `w
 ## Callers
 
 - `Agent.ensureProcess()` (`server/runtime/agent.ts`): `acquire` with `owner` = `parentId ?? convId`. It shows `queued` only when the slot is not granted within a microtask. If the agent was ended while waiting and the grant lands afterwards, it `release`s the slot again.
-- `Agent.reclaimPlace()` (`server/runtime/agent.ts`): `acquire` for a parked agent, with the same owner. Used when a parked agent gets work (`deliver()`), when a `wait_for_news` ends, when a turn starts by itself while parked, and before compacting.
+- `Agent.reclaimPlace()` (`server/runtime/agent.ts`): `acquire` for a parked agent, with the same owner. Used when a parked agent gets work (`deliver()`), when a `wait_for_news` ends, and when a turn starts by itself while parked. Optional compaction calls `tryReclaim()` and skips the helper if a place is unavailable.
 - `Agent.park()`: `park`.
 - `Agent.launch()` failure paths (a tier marked `unusable` in the settings, no backend, `open()` throws), `Agent.end()`, `Agent.dispose()`, and `closeQuietly()` (closing a process opened only to compact): `release`; `end()` and `dispose()` also `cancel`. `release` also forgets a parked agent.
 - `Agent.compact()`: `cancel` when no slot came free within a minute, so the request cannot launch later outside the compaction.

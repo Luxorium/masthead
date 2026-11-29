@@ -79,7 +79,7 @@ Since 0.3.0 an agent that only waits gives its slot back, so the next queued age
 - `Agent.deliver()` to a parked agent puts the message in its backlog and calls `reclaimPlace()`, which calls `acquire()` for the parked id. The status shows `queued` meanwhile. When the slot is granted, the status goes back and `flushBacklog()` sends the message the usual way.
 - `wait_for_news` waits for `reclaimPlace()` after its timer or wake, so a busy level can queue a helper beyond the wait's deadline. Stop still cancels the request and ends the wait.
 - A turn the backend starts by itself while parked (Claude Code after a background command ends): `turnStarted()` calls `reclaimPlace({ quiet: true })`. That turn runs before the slot is back.
-- Compaction: `runCompaction()` takes the slot back quietly. When compaction finishes, `compactAgent()` checks whether the helper can park again.
+- Compaction: `runCompaction()` takes a free slot quietly. A parked helper skips compaction if its tier is full and keeps waiting without a slot. After successful compaction, `compactAgent()` checks whether it can park again.
 - `acquire()` for a parked id queues it with `resume: true`. `pump()` serves resumers first, in the order they first got a slot, ahead of agents that never started; otherwise a parent with a fresh report could wait behind the very helpers it asked for.
 
 An agent is held only where it has stopped already: between turns, or inside a blocking tool call; never mid-thought.
