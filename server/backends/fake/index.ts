@@ -425,11 +425,14 @@ export class FakeSession implements Session {
         // Claude Code's Edit input (sdk-tools.d.ts FileEditInput), long enough that the page folds it.
         const id = `tool-${randomUUID()}`;
         const steps = Array.from({ length: 40 }, (_, k) => `- Step ${k + 1}: check the result`);
-        const input = {
-          file_path: `${this.spec.cwd}/notes.md`,
-          old_string: '# Plan\n\n- Draft the outline\n- Ask for review',
-          new_string: ['# Plan', '', '- Write the outline', `- A long line that a narrow screen has to wrap: ${'more words '.repeat(14).trim()}`, ...steps, '- Ask for review'].join('\n'),
-        };
+        const long = 'x'.repeat(1200);
+        const input = step.odd
+          ? { file_path: `${this.spec.cwd}/run\u202Etxt.sh`, old_string: `${long}safe`, new_string: `${long}ev\u202Eil` }
+          : {
+              file_path: `${this.spec.cwd}/notes.md`,
+              old_string: '# Plan\n\n- Draft the outline\n- Ask for review',
+              new_string: ['# Plan', '', '- Write the outline', `- A long line that a narrow screen has to wrap: ${'more words '.repeat(14).trim()}`, ...steps, '- Ask for review'].join('\n'),
+            };
         this.ev.toolStarted({ id, name: 'Edit', input });
         if (this.permissionMode !== 'bypassPermissions') {
           const ctl = new AbortController();
