@@ -4,7 +4,7 @@
 import type { AgentCommand, CommandsReply, FilesReply } from '../../../../shared/composer.ts';
 import { store } from '../store.svelte.ts';
 import { T } from '../text.ts';
-import { filterCommands, splitPath, triggerAt, type Trigger } from './suggest.ts';
+import { filterCommands, showHidden, splitPath, triggerAt, type Trigger } from './suggest.ts';
 
 export interface MenuItem {
   key: string;
@@ -61,7 +61,8 @@ export class ComposerMenus {
     }
     return (this.files?.files ?? []).map((path) => {
       const { name, dir } = splitPath(path);
-      return { key: path, insert: `@${path}`, label: name, detail: dir };
+      // Names come from disk: hidden and direction-changing characters are shown, never acted on.
+      return { key: path, insert: `@${path}`, label: showHidden(name), detail: showHidden(dir) };
     });
   });
 

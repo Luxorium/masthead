@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, PermissionRequest } from '../../shared/protocol.ts';
 import Composer from '../src/lib/Composer.svelte';
 import PermissionCard from '../src/lib/PermissionCard.svelte';
-import { applyChoice, filterCommands, splitPath, triggerAt } from '../src/lib/composer/suggest.ts';
+import { applyChoice, filterCommands, showHidden, splitPath, triggerAt } from '../src/lib/composer/suggest.ts';
 import { Store, store } from '../src/lib/store.svelte.ts';
 
 describe('menu helpers', () => {
@@ -37,6 +37,13 @@ describe('menu helpers', () => {
     expect(applyChoice('see @ma please', triggerAt('see @ma please', 7)!, '@src/main.ts')).toEqual({ text: 'see @src/main.ts please', caret: 17 });
     expect(splitPath('src/lib/a.ts')).toEqual({ name: 'a.ts', dir: 'src/lib' });
     expect(splitPath('a.ts')).toEqual({ name: 'a.ts', dir: '' });
+  });
+
+  it('shows hidden and direction-changing characters in file names as marks', () => {
+    expect(showHidden('invoice\u202Etxt.exe')).toBe('invoice⟨U+202E⟩txt.exe');
+    expect(showHidden('a\u200Bb\u0007c\uFEFF')).toBe('a⟨U+200B⟩b⟨U+0007⟩c⟨U+FEFF⟩');
+    expect(showHidden('plain-name_1.md')).toBe('plain-name_1.md');
+    expect(showHidden('café 日本.txt')).toBe('café 日本.txt');
   });
 });
 
@@ -185,6 +192,14 @@ describe('the @ menu', () => {
     expect(screen.getByText(/More files match/)).toBeTruthy();
     await key('Enter');
     expect(box().value).toBe('look at @src/main.ts ');
+    // A name from disk with a direction-changing character shows it as a mark; the inserted path stays exact.
+    await type('see @inv');
+    await new Promise((r) => setTimeout(r, 120));
+    reply('files', { query: 'inv', files: ['docs/invoice\u202Etxt.exe'] });
+    await tick();
+    expect(screen.getByRole('listbox').textContent).toContain('invoice⟨U+202E⟩txt.exe');
+    await key('Enter');
+    expect(box().value).toBe('see @docs/invoice\u202Etxt.exe ');
     await type('and @zz');
     await new Promise((r) => setTimeout(r, 120));
     reply('files', { query: 'zz', files: [] });

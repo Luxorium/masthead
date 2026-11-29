@@ -106,6 +106,7 @@ Plain functions for the menus, no DOM or store (0.3.0):
 - **`filterCommands(items, query)`:** names starting with the query (or with a `:`-separated part of the name starting with it) first, then names containing it, then names with its letters in order; the original order within each; case-insensitive.
 - **`applyChoice(text, trigger, insert)`:** the word replaced by `insert` and one space (none added when a space already follows); the caret goes after the space.
 - **`splitPath(path)`:** a file's name and its folder (empty at the top), for a row.
+- **`showHidden(s)`:** a file name from disk with its hidden and direction-changing characters (controls, zero-width marks, bidirectional overrides) shown as marks such as `⟨U+202E⟩`, so a name cannot pass for another; the `@` rows use it for the name and the folder, while the inserted `@path` stays exact. A stand-in until the shared `web/src/lib/visible.ts` lands; then it becomes that import.
 
 ## FolderPicker.svelte
 
