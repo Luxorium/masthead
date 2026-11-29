@@ -2,6 +2,7 @@
 import { join } from 'node:path/posix';
 import { DEFAULT_PORT } from '../paths.js';
 import { NODE_FLAGS, checkValue, dataDirNote, must, portOf, serviceEnv } from './common.js';
+import { instanceId, instancePattern } from './scopes.js';
 import type { Deps, InstallOptions, ServiceManager, ServiceStatus } from './types.js';
 import { ServiceError } from './types.js';
 
@@ -127,9 +128,14 @@ export function systemdService(deps: Deps): ServiceManager {
     },
     async uninstall() {
       const files = [unitPath(deps.home), legacyUnitPath(deps)].filter((f): f is string => f !== null && deps.fs.exists(f));
-      if (!files.length && unitPortFrom(show().stdout) === null) return ['Nothing was installed.'];
+      const shown = show();
+      if (!files.length && unitPortFrom(shown.stdout) === null) return ['Nothing was installed.'];
       // Fails when the unit is not loaded; removing the file is what matters.
       deps.run('systemctl', sc('disable', '--now', UNIT));
+      // Agents' scopes of the service's data folder (scopes.ts): kept ones are not bound to the service.
+      const pattern = instancePattern(instanceId(dataDirNote('linux', unitEnvFrom(shown.stdout), deps.env, deps.home).dataDir));
+      deps.run('systemctl', sc('stop', pattern));
+      deps.run('systemctl', sc('reset-failed', pattern));
       for (const f of files) deps.fs.rm(f);
       deps.run('systemctl', sc('daemon-reload'));
       return ['Stopped and disabled the user service.', ...files.map((f) => `Removed ${f}`)];

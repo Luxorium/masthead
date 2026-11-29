@@ -1,17 +1,29 @@
 <script lang="ts">
   // A one-time question, under the header in every view: saved teams whose second level leaves out
   // connected services (the default before 0.2.1). Only for a page that may change settings; nothing
-  // changes until the person picks an answer, and either answer hides it for good.
+  // changes until the person picks an answer, and either answer hides it for good. It waits while a
+  // team editor is open, whose Save would put back the old copy of the team.
+  import { tick } from 'svelte';
   import { answerLeanNotice, leanNoticeTeams } from './settings/lean.ts';
   import { store } from './store.svelte.ts';
   import { leanNoticeBody, T } from './text.ts';
+  import { ui } from './ui.svelte.ts';
 
-  const teams = $derived(store.mayAct ? leanNoticeTeams(store.settings) : []);
+  const teams = $derived(store.mayAct && ui.teamEditors === 0 ? leanNoticeTeams(store.settings) : []);
+  /** What was done, read out politely once the notice has gone. */
+  let said = $state('');
 
+  /** `allow`: the teams named, as shown, by id; only they change. */
   function answer(allow: boolean): void {
-    store.updateSettings((s) => answerLeanNotice(s, allow));
+    const ids = allow ? teams.map((p) => p.id) : [];
+    store.updateSettings((s) => answerLeanNotice(s, ids));
+    said = allow ? T.leanNotice.allowed : T.leanNotice.kept;
+    // The buttons are gone: focus goes on to the settings view when it is open, else the message box.
+    void tick().then(() => (document.querySelector<HTMLElement>('.settings[role="dialog"]') ?? document.getElementById('message'))?.focus());
   }
 </script>
+
+<div class="sr-only" role="status">{said}</div>
 
 {#if teams.length > 0}
   <div class="notice" role="region" aria-label={T.leanNotice.label}>

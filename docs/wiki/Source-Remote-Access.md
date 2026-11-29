@@ -100,8 +100,8 @@ Called by `server/app/clients.ts` for every browser message; a refusal is `This 
 
 | Message | local | full | approve | read |
 |---|---|---|---|---|
-| `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full` | yes | yes | yes | yes |
-| `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends` | yes | yes | yes | no |
+| `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`, `search` | yes | yes | yes | yes |
+| `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel` | yes | yes | yes | no |
 | any other message (sending, starting, settings, …) | yes | yes | no | no |
 | `device_decision`, `device_revoke`, `device_role`, `remote_settings`, `remote_audit`, `shutdown` | yes | no | no | no |
 | `forget_me` | no | yes | yes | yes |

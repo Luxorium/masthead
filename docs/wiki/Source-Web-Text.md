@@ -21,9 +21,9 @@ It exports one object, `T` (declared `as const`), and five functions (`friendlyE
 | `progress` | 0.2.1: a helper's time on what it is doing ("under 1 min", "4 min", "1 h 5 min", "over …", the " · " separator), "Waiting for 2 helpers: Bravo, Charlie", show/hide what each helper is doing, "Open Bravo's chat", "Waiting for your answer" and its tooltip |
 | `preview` | The team outline's preview: "Report from", "Message from" and "Thinking…" |
 | `compact` | Tidying the team ([Compact team](Compact-Team.md)): the setting and per-chat switch, the card, progress lines and Cancel, the "Archived helpers (M)" row, the Archived note, Restore, the `/compact` hint |
-| `usage` | Usage meter (with "not reported yet", `notReported`, since 0.2.1) and the names of usage windows; 0.3.0: `span(minutes)` names a Codex window by its length ("This week", "5 hours") and `spanOf(span, limit)` adds the limit for one other than the main one |
+| `usage` | Usage meter (with "not reported yet", `notReported`, since 0.2.1) and the names of usage windows; 0.3.0: `span(minutes)` names a Codex window by its length ("This week", "5 hours") and `spanOf(span, limit)` adds the limit for one other than the main one; `of(program, what)`, "Codex: 80% used", the closed line when more than one program has reported |
 | `settings` | Settings view: General, ask modes, thinking, Appearance, About. The `inherit` ask mode is not in `askChoices`/`askShort` since 0.3.0: `askInherit(program)`, `askInheritShort(program)`, `askInheritEach` and `askInheritEachShort`, put together by `askWords()` |
-| `leanNotice` | 0.3.0: the one-time notice about helpers that leave out connected services: its label, `body(teams, many)`, `and(first, last)`, and the buttons "Let them use connected services" and "Keep as it is" |
+| `leanNotice` | 0.3.0: the one-time notice about helpers that leave out connected services: its label, `body(teams, many)`, `and(first, last)`, the buttons "Let them use connected services" and "Keep as it is", and what is read out after each (`allowed`, "Those helpers can now use connected services."; `kept`, "Kept as it is.") |
 | `effort` | Thinking time names: Short, Medium, Long, Longest |
 | `images` | Viewer and thumbnails |
 | `card` | Approval cards |
@@ -34,6 +34,7 @@ It exports one object, `T` (declared `as const`), and five functions (`friendlyE
 | `wants` | The "wants to …" phrase per tool on approval cards (Codex's `shell` and `apply_patch` too, since 0.3.0) |
 | `diff` | File changes drawn as diffs (0.3.0): the verb per action and tense ("Edited", "Editing", "Edit"), "+14 −1" and "14 lines added, 1 removed", "38 lines", "Added:"/"Removed:" for screen readers, "Line 40", "Show all N lines", "Show the first N of M lines", "N more lines are not shown here.", not text, empty file, "Moved, with no other change.", replace-all ("every match" on the closed line) and notebook-cell notes, line-ending and spaces-only notes, "…N characters left out…", "N non-text files not counted", "Change N files" (a failed change), the hidden-character notes for a change and a command, "Not all of this change is shown here. Show details has all of it.", "Replaces the whole file if it already exists.", the `grantRoot` line, "Changes", "Command", "In <folder>" |
 | `errors` | `notConnected` |
+| `find` | Chat search and filters ("Search chats", "Clear search", "Show only", "Needs you", "Working", "No chats match.", "Show all chats", `shown(n)` for the live region), Copy under an answer ("Copy", "Copy this answer", "Copied", "Couldn't copy" and its longer tip), the ⋯ menu ("Chat options", "Rename", "Export as Markdown", "Preparing…", `exported(file)`), `opened(title)` for j and k, the exported file's words (`untitled`, `fileFallback` "chat", Folder, Started, Exported, Helper's chat, the incomplete line, You, Problem:, `mdPictures(n)`), and the shortcut list ("Keyboard shortcuts", "Show keyboard shortcuts", "Use single-key shortcuts" with its help line, the note, and `keys`, an array of `{ key, what }` with `spoken` for ↑). Code-block Copy in `markdown.ts` uses `copied`, `copyFailedShort` and `copy` too ([Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find)). |
 
 Three private helpers: `plural(n, one, many)`; `roleWord(role)`, a device role in the page's words ("everything", "answer approvals and stop work", "read only") for the audit lines; and `when(ts)`, a short local date and time (also exposed as `T.remote.when`).
 
@@ -47,7 +48,7 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 
 ### Words outside `text.ts`
 
-`web/test/no-inline-text.test.ts` scans the markup of every `.svelte` file (text between tags and the `aria-label`, `title`, `placeholder` and `alt` attributes) and fails on English written inline; only "Masthead" and "Copy" are allowed ([Page tests](Source-Web-Tests.md#test-files)). It does not read scripts, so a few words are still set in TypeScript: `markdown.ts` ("Copy", "Copied" on code blocks), `RemoteSignIn` (its "this device" default), `images.ts` (the upload failure) and `store.send()` (its own not-connected sentence). The jargon test does not see these.
+`web/test/no-inline-text.test.ts` scans the markup of every `.svelte` file (text between tags and the `aria-label`, `title`, `placeholder` and `alt` attributes) and fails on English written inline; only "Masthead" and "Copy" are allowed ([Page tests](Source-Web-Tests.md#test-files)). It does not read scripts, so a few words are still set in TypeScript: `markdown.ts` ("Copy" in the code-block HTML; "Copied" and "Couldn't copy" now come from `T.find`), `RemoteSignIn` (its "this device" default), `images.ts` (the upload failure) and `store.send()` (its own not-connected sentence). The jargon test does not see these.
 
 ### `friendlyError`
 
@@ -67,7 +68,7 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 
 ### `planName`
 
-`planName(backend?, label?)` (0.3.0): whose usage limit the banner names. "Claude" for `claude-code` and for a notice without a program (as before 0.3.0), else `programName(backend, label)`, such as "Codex".
+`planName(notice, label?)` (0.3.0): whose usage limit the banner names. The program is `noticeProgram(notice)` from `shared/protocol.ts`, the rule the usage meter and the server use (its `backend`, else Codex for a Codex window id such as `codex:300m`, else Claude Code). "Claude" for `claude-code`, else `programName(id, label?.(id))`, such as "Codex"; `label` looks up the program's label (App passes one from `store.backends`).
 
 ### `askWords`
 
@@ -75,7 +76,7 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 
 ### `leanNoticeBody`
 
-`leanNoticeBody(teams)` (0.3.0): the connected-services notice for these team names, each in curly quotes and listed as “A”, “B” and “C”, with "team" or "teams" to match ([LeanNotice](Source-Web-Components.md#leannoticesvelte)).
+`leanNoticeBody(teams)` (0.3.0): the connected-services notice for these team names, each in curly quotes and listed as “A”, “B” and “C”, with "team" or "teams" to match: 'In the team “Claude”, the first level of helpers cannot use your connected services, such as a mail account. Since version 0.2.1 new teams let them.' ([LeanNotice](Source-Web-Components.md#leannoticesvelte)).
 
 ## `words.ts`
 

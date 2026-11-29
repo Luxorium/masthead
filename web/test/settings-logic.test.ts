@@ -117,6 +117,12 @@ describe('team settings logic', () => {
     let full = claude();
     for (let i = 0; i < 6; i++) full = addLevel(full, b);
     expect(full.tiers).toHaveLength(5);
+    // Connected services as in the built-in teams: the main assistant and the first level of helpers
+    // use them, deeper levels leave them out.
+    expect(full.tiers.map((t) => t.lean)).toEqual([false, true, true, true, true]);
+    let built = addLevel({ ...claude(), tiers: [] }, b);
+    for (let i = 0; i < 4; i++) built = addLevel(built, b);
+    expect(built.tiers.map((t) => t.lean)).toEqual([false, false, true, true, true]);
     const c = copyOf(claude(), [claude()]);
     expect(c.builtIn).toBe(false);
     expect(c.label).toBe('Claude (copy)');

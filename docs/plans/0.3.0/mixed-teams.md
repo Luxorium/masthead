@@ -157,8 +157,9 @@ Nothing is rewritten in a way 0.2.x cannot read (§3). What a downgrade does:
   level at every start, as it always did. A mixed team's chat therefore still runs level by level on the
   programs its levels name.
 - An agent whose **level was moved to another program after it started** is resumed by 0.2.x on the
-  level's new program, with its old model and session: the resume fails, it starts afresh, and if its model
-  does not exist on that program it fails.
+  level's new program with its old session: the resume fails and it starts afresh. A lead gets the level's
+  model from 0.2.x at every launch, so it then works there; a helper keeps its own model, which that
+  program does not have, so it fails.
 - Chats of a **deleted Codex team** run on Claude Code again (the 0.2.x behaviour this branch fixes).
 - 0.2.x's **team editor** will not save a mixed team ("Every level of a team uses the same agent program
   for now") until every level uses one program, and lists the team as unusable while any of its levels'
@@ -166,6 +167,21 @@ Nothing is rewritten in a way 0.2.x cannot read (§3). What a downgrade does:
 - 0.2.x drops `leanNoticeDone` when it next saves the settings, so after coming back to 0.3.0 the
   connected-services notice can show once more (only if a second level still leaves services out).
 - `usage.json`: 0.2.x ignores `backend` on each notice.
+
+**Coming back to 0.3.0** (found in review). 0.2.x copies each agent's `info` whole, so it keeps
+`backend` as 0.3.0 saved it, while it may have run the agent elsewhere:
+
+- A **lead** whose level 0.2.x moved to another program got the level's model and ran there; its stored
+  `backend` would launch the old program with the new program's model on every message.
+  `storedProgram()` (`restore()`) moves a lead to its level's program when its model is the level's and its
+  stored program is not; in 0.3.0 itself a lead whose level moved keeps its old program's model, so this
+  never matches. The level is the settings', else the one in the chat's copy of its team (0.2.x kept the
+  copy up to date, so a team switched there and then deleted is covered). Its `sessionId` is kept: a session 0.2.x started there resumes; one from the old program is
+  not found, and the lead starts fresh once (the runtime's existing retry, both programs report a missing
+  session). Model lists are not used: they are read after start-up, and 0.2.x's rule (a lead always gets
+  its level's model) is what marks the case.
+- A **helper** keeps its model in 0.2.x, so its stored program still fits its model and it runs there
+  again. A session 0.2.x replaced with one on the other program is not found, and it starts fresh once.
 
 ## 7. Decisions after review (lead, 2026-11-28)
 

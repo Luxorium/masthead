@@ -12,6 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { findChecks } from './find.e2e.mjs';
 
 const [rawUrl = 'http://127.0.0.1:7799', shots = '.'] = process.argv.slice(2);
 const target = new URL(rawUrl);
@@ -1292,6 +1293,8 @@ try {
     }
     page.off('dialog', onDialog);
   }
+  // Chat search and filters, the tab title, Copy, Export and keyboard shortcuts (test/find.e2e.mjs).
+  if (fake) await findChecks({ browser, page, url, base, shots, check, log, errors, axeCheck, noSideways });
   check('no page errors', errors.length === 0);
   if (errors.length) log(errors.join('\n'));
 } catch (e) {
