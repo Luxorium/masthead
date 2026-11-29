@@ -1256,19 +1256,25 @@ try {
   if (fake) {
     log('the queue');
     await page.locator('button', { hasText: 'New chat' }).first().click();
+    await page.getByRole('heading', { name: 'What are we working on?' }).waitFor();
     const qbox = page.locator('.composer textarea');
+    const teamButton = page.locator('button.team-btn');
     const qspawn = (title) => `Call the tool spawn_agent with input ${JSON.stringify({ title, task: '[[background 900s]] Reply with exactly the word busy' }).replace(/\[/g, '\\u005b')}`;
     const queue = page.getByRole('region', { name: 'Waiting for a place' });
     const waitingTitles = async () => (await queue.locator('li .title').allTextContents()).map((t) => t.trim());
     for (let i = 1; i <= 6 && (await queue.locator('li').count()) < 2; i++) {
-      const n = await page.locator('.user .bubble').count();
-      await qbox.fill(qspawn(`queue job ${i}`));
+      const title = `queue job ${i}`;
+      await qbox.fill(qspawn(title));
       await qbox.press('Enter');
-      await page.waitForFunction((k) => document.querySelectorAll('.user .bubble').length > k, n, { timeout: 15_000 });
-      if (!(await page.locator('aside.right').count())) await page.locator('.team-btn').click();
-      await page.locator('aside.right div.row', { hasText: `queue job ${i}` }).first().waitFor({ timeout: 20_000 });
-      // A helper that starts at once ends its first turn quickly; one that waits shows in the queue.
-      await page.waitForTimeout(1500);
+      if (i === 1) {
+        await page.waitForURL((url) => url.hash.startsWith('#/c/'));
+        // The first helper reveals the Team button and restores the panel's previous open state.
+        // Wait for the button before deciding whether to click, so we cannot close a just-opened panel.
+        await teamButton.waitFor({ timeout: 20_000 });
+        if ((await teamButton.getAttribute('aria-expanded')) === 'false') await teamButton.click();
+      }
+      const row = page.locator('aside.right div.row', { hasText: title }).first();
+      await row.locator('.dot:is(.waiting,.queued)').waitFor({ timeout: 20_000 });
     }
     const two = (await queue.locator('li').count()) === 2;
     check('the queue shows above the team when helpers wait for a place', two && (await queue.evaluate((el) => !!el.nextElementSibling?.matches('.bar'))));
