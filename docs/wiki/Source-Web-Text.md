@@ -30,7 +30,8 @@ It exports one object, `T` (declared `as const`), and two functions. Entries are
 | `remote` | Remote sign-in, device requests (since 0.2.1 one help line per role in `request.roleHelp`, an Allow button that names the role, `request.allow(role)`, and the warning only for Everything), roles (in the order "Read only", "Answer approvals and stop work", "Everything"), Remote access section, audit events (`event()`), `when()` |
 | `teams` | Agent programs, teams (with `moreInAdvanced`, the Simple pointer to "Show team controls"), levels, problems, the team chip |
 | `folder` | The folder picker |
-| `wants` | The "wants to …" phrase per tool on approval cards |
+| `wants` | The "wants to …" phrase per tool on approval cards (Codex's `shell` and `apply_patch` too, since 0.3.0) |
+| `diff` | File changes drawn as diffs (0.3.0): the verb per action and tense ("Edited", "Editing", "Edit"), "+14 −1" and "14 lines added, 1 removed", "38 lines", "Added:"/"Removed:" for screen readers, "Line 40", "Show all N lines", binary, empty file, replace-all and notebook-cell notes, the `grantRoot` line, "Changes", "Command", "In <folder>" |
 | `errors` | `notConnected` |
 
 Three private helpers: `plural(n, one, many)`; `roleWord(role)`, a device role in the page's words ("everything", "answer approvals and stop work", "read only") for the audit lines; and `when(ts)`, a short local date and time (also exposed as `T.remote.when`).

@@ -46,6 +46,21 @@ test('fake: a non-lead session cannot ask the person', async () => {
   assert.equal(r.asks.length, 0);
 });
 
+test('fake: [[edit]] asks to Edit notes.md with a real Edit input, and denied it fails', async () => {
+  const b = new FakeBackend();
+  const r = new Recorder(() => ({ decision: 'deny' }));
+  b.open(spec({ model: 'fake-large' }), r).send(randomUUID(), '[[edit]]');
+  await turnDone(r);
+  const ask = r.asks[0]!;
+  assert.deepEqual([ask.kind, ask.toolName], ['file', 'Edit']);
+  const input = ask.input as { file_path: string; old_string: string; new_string: string };
+  assert.match(input.file_path, /notes\.md$/);
+  assert.equal(typeof input.old_string, 'string');
+  assert.ok(input.new_string.split('\n').length > 40, 'long enough for the page to fold it');
+  assert.equal((r.log.find((e) => e.ev === 'toolFinished')!.data as { isError: boolean }).isError, true);
+  assert.match(r.turns[0]!.text, /Edit denied/);
+});
+
 test('fake: background work, then a turn the backend starts by itself', async () => {
   const b = new FakeBackend({ backgroundMs: 20 });
   const r = new Recorder();

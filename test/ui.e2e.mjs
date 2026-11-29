@@ -284,7 +284,9 @@ try {
   // Approve anything the agents ask for.
   approver = setInterval(async () => {
     const allow = page.locator('.card .btn.primary', { hasText: 'Allow' }).first();
-    if (await allow.count()) await allow.click().catch(() => {});
+    // A short timeout: a click whose card was answered meanwhile would otherwise wait (30 s) for the
+    // next Allow button and press it, even after this loop is cleared. The next tick tries again.
+    if (await allow.count()) await allow.click({ timeout: 400 }).catch(() => {});
   }, 500);
 
   // With team controls on and a wide window, the team panel opens by itself once helpers start.
@@ -562,6 +564,47 @@ try {
 
   }
 
+  // ---- Readable diffs (0.3.0, fake only): the [[edit]] marker asks to Edit notes.md (+42 −1, 46 lines).
+  // The approval card and the opened tool line draw it with + and − signs and counts, folded with
+  // "Show all"; the phone block below checks the same at 390 px.
+  if (fake) {
+    log('readable diffs');
+    await page.locator('textarea').fill('[[edit]] Edit the notes');
+    await page.locator('textarea').press('Enter');
+    const editCard = page.locator('.card[role="alertdialog"]', { has: page.locator('.diff') }).first();
+    await editCard.waitFor({ timeout: 20_000 });
+    const drawn = await editCard.evaluate((el) => ({
+      path: el.querySelector('.file-head .path')?.textContent ?? '',
+      adds: el.querySelectorAll('.row.add').length,
+      dels: el.querySelectorAll('.row.del').length,
+      signs: [...new Set([...el.querySelectorAll('.row.add .sign, .row.del .sign')].map((s) => s.textContent))].sort().join(''),
+      said: el.querySelector('.file-head .sr-only')?.textContent ?? '',
+      json: el.textContent.includes('old_string'),
+      region: !!el.querySelector('[role="region"][tabindex="0"] .diff'),
+    }));
+    log(`edit card: ${JSON.stringify(drawn)}`);
+    check('an edit approval card draws the diff: the path, + and − lines, the counts in words, no JSON', /notes\.md$/.test(drawn.path) && drawn.adds > 0 && drawn.dels === 1 && drawn.signs === '+−' && drawn.said === '42 lines added, 1 removed' && !drawn.json && drawn.region);
+    check('a long change in the card is folded with "Show all 46 lines"', (await editCard.getByRole('button', { name: 'Show all 46 lines' }).count()) === 1 && drawn.adds + drawn.dels <= 24);
+    await axeCheck(page, 'edit approval card');
+    await page.screenshot({ path: `${shots}/diff-card-${scheme}.png` });
+    await editCard.getByRole('button', { name: 'Allow', exact: true }).click();
+    await editCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    // The tool line: closed, it says what happened with counts; opened, it draws the diff.
+    await page.waitForFunction(() => [...document.querySelectorAll('.tool .tool-line')].some((b) => b.textContent.includes('Edited') && b.querySelector('.stat')), null, { timeout: 15_000 }).catch(() => {});
+    const editLine = page.locator('.tool', { has: page.locator('.tool-line .stat') }).last();
+    const said = ((await editLine.locator('.tool-line').textContent()) ?? '').replace(/\s+/g, ' ');
+    check('the closed edit line says what happened, with counts', /Edited \S*notes\.md \(\+42 −1\)/.test(said));
+    await editLine.locator('.tool-line').click();
+    await editLine.locator('.diff .row.add').first().waitFor({ timeout: 5000 }).catch(() => {});
+    check('the opened edit line draws the diff, folded at 40 lines', (await editLine.locator('.diff .row').count()) === 40 && (await editLine.getByRole('button', { name: 'Show all 46 lines' }).count()) === 1);
+    await editLine.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.screenshot({ path: `${shots}/diff-line-${scheme}.png` });
+    await editLine.getByRole('button', { name: 'Show all 46 lines' }).click();
+    check('"Show all" shows every line of the diff', (await editLine.locator('.diff .row').count()) === 46);
+    check('nothing scrolls sideways with a diff open', await noSideways(page));
+    await axeCheck(page, 'edit tool line opened');
+  }
+
   // ---- Progress without asking (0.2.1): time on an activity, the "waiting for helpers" list, and
   // "Waiting for your answer". Fake only (helpers finish on cue); in a fresh chat.
   if (fake) {
@@ -717,6 +760,34 @@ try {
     await p.locator('.backdrop').tap({ position: { x: 10, y: 400 } });
     await p.waitForFunction(() => !document.querySelector('aside.right'), null, { timeout: 5000 }).catch(() => {});
     check('phone: tapping outside closes the drawer', (await p.locator('aside.right').count()) === 0);
+    if (fake) {
+      // Readable diffs on a phone: the edit card and the opened tool line fit 390 px, a long line wraps
+      // inside the screen, and "Show all" is at least 44 px.
+      await p.locator('textarea').fill('[[edit]] Edit the notes from the phone');
+      await p.locator('textarea').press('Enter');
+      const pcard = p.locator('.card[role="alertdialog"]', { has: p.locator('.diff') }).first();
+      await pcard.waitFor({ timeout: 20_000 });
+      const cardShow = await pcard.getByRole('button', { name: 'Show all 46 lines' }).evaluate((el) => el.getBoundingClientRect().height).catch(() => 0);
+      check('phone: the edit card draws the diff, nothing scrolls sideways, "Show all" is at least 44 px', (await pcard.locator('.row.add').count()) > 0 && (await pcard.locator('.row.del').count()) === 1 && (await noSideways(p)) && cardShow >= 44);
+      await p.screenshot({ path: `${shots}/diff-phone-card-light.png` });
+      await axeCheck(p, 'phone, edit approval card');
+      await pcard.getByRole('button', { name: 'Allow', exact: true }).tap();
+      await pcard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+      await p.waitForFunction(() => [...document.querySelectorAll('.tool .tool-line')].some((b) => b.textContent.includes('Edited') && b.querySelector('.stat')), null, { timeout: 15_000 }).catch(() => {});
+      const pline = p.locator('.tool', { has: p.locator('.tool-line .stat') }).last();
+      await pline.locator('.tool-line').tap();
+      await pline.locator('.diff .row.add').first().waitFor({ timeout: 5000 }).catch(() => {});
+      const wrap = await pline.evaluate((el) => {
+        const long = [...el.querySelectorAll('.row.add .txt')].find((t) => t.textContent.length > 100);
+        const r = long?.getBoundingClientRect();
+        return { wrapped: !!r && r.height > 30, inside: !!r && r.right <= window.innerWidth };
+      });
+      check('phone: a long diff line wraps inside the screen', wrap.wrapped && wrap.inside);
+      const lineShow = await pline.getByRole('button', { name: 'Show all 46 lines' }).evaluate((el) => el.getBoundingClientRect().height).catch(() => 0);
+      check('phone: the opened edit line fits the width and its "Show all" is at least 44 px', (await noSideways(p)) && lineShow >= 44);
+      await pline.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.screenshot({ path: `${shots}/diff-phone-line-light.png` });
+    }
     if (fake) {
       // A helper that keeps working (a long background task) so its row has the Stop square.
       const task = '[[background 900s]] Reply with exactly the word phone';
