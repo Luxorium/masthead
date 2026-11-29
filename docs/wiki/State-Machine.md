@@ -102,7 +102,7 @@ This page explains the machine for someone reading the code for the first time. 
 |---|---|---|
 | `send { urgent }` | Let the runtime send what was delivered; `urgent` (the person's own message) passes a pause. | Nothing: the caller (`deliverTo()`, `userSend()`) has the content and delivers it, or holds it while paused. |
 | `report { status, text }` | Report to the parent. | `report(parent, agent, status, text)`: if the parent is the lead or live, an `inbound` item (`via: 'report'`) and a `deliverTo()` of `reportEnvelope()`. |
-| `end { kind, error? }` | End the agent. | `agent.end(kind, error)` (closes the process, cancels a queued slot request, gives the slot back, sets the status), then `releaseWaitsOn()` so nobody keeps waiting for its answer. |
+| `end { kind, error? }` | End the agent. | `agent.end(kind, error)` (closes the process, cancels a queued slot request, gives the slot back, sets the status), then `releaseWaitsOn()` so nobody keeps waiting for its answer, and for a helper `tidySoon('finished')` (0.3.0: a tidying check just after; [Compact team](Compact-Team.md#when-it-runs)). |
 | `setEffortLow` | Back to low effort. | `agent.setEffort('low')`. |
 | `releaseSlot` | Give the slot back without ending. | `scheduler.release(tier, id)`. |
 | `pauseRuntime` | Hold further input. | Nothing: held messages are kept in the conversation's `held` map (see `deliverTo()`). |

@@ -2,7 +2,8 @@
 // launchctl or schtasks or writes outside the fake.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkValue, cleanPath, statusSummary } from '../server/service/common.ts';
+import { checkValue, cleanPath, dataDirNote, statusSummary } from '../server/service/common.ts';
+import { instanceId, instancePattern } from '../server/service/scopes.ts';
 import { ServiceError, serviceFor, type Deps, type RunResult } from '../server/service/index.ts';
 import { LABEL, launchdEnvFrom, launchdPortFrom, plistContent } from '../server/service/launchd.ts';
 import { readFileSync } from 'node:fs';
@@ -150,10 +151,15 @@ test('systemd: uninstall disables, removes the unit (and an old $XDG_CONFIG_HOME
   f.files.set(UNIT_FILE, 'x');
   f.files.set('/cfg/systemd/user/masthead.service', 'x');
   const lines = await serviceFor('linux', f.deps)!.uninstall();
-  assert.deepEqual(f.calls, [
+  // The agents' scopes of the service's data folder go too (scopes.ts): kept ones are not bound to it.
+  const pattern = instancePattern(instanceId(dataDirNote('linux', {}, f.deps.env, f.deps.home).dataDir));
+  assert.deepEqual(f.calls.filter((c) => c[2] !== 'show'), [
     ['systemctl', '--user', 'disable', '--now', 'masthead.service'],
+    ['systemctl', '--user', 'stop', pattern],
+    ['systemctl', '--user', 'reset-failed', pattern],
     ['systemctl', '--user', 'daemon-reload'],
   ]);
+  assert.match(pattern, /^masthead-[0-9a-f]{8}-\*\.scope$/);
   assert.deepEqual(f.ops, [`rm ${UNIT_FILE}`, 'rm /cfg/systemd/user/masthead.service']);
   assert.ok(lines.includes(`Removed ${UNIT_FILE}`));
 });

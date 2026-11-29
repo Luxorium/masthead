@@ -1,5 +1,6 @@
 import { scratchEnv } from '../service/scratch.js';
 import { randomUUID } from 'node:crypto';
+import { exitReason } from '../backends/exitreason.js';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
   capEffort,
@@ -16,7 +17,7 @@ import {
   type TierSpec,
 } from '../../shared/protocol.js';
 import { ClaudeBackend } from '../backends/claude/session.js';
-import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate } from '../backends/types.js';
+import type { Backend, Content, PermissionAnswer, PermissionAsk, Session, SessionEvents, ToolDef, TurnResult, UsageUpdate, ProcessScope, ScopeOutcome } from '../backends/types.js';
 import { toolLine } from '../../shared/toolline.js';
 import { effortHeader, systemAppend } from '../core/prompts.js';
 import { SlotCancelled, type Scheduler } from '../core/scheduler.js';
@@ -39,8 +40,11 @@ export interface AgentHost {
   askPermission(agent: Agent, ask: PermissionAsk): Promise<PermissionAnswer>;
   /** A turn finished and no further input is queued for the agent. */
   turnEnded(agent: Agent, outcome: TurnOutcome): void;
-  /** The backend process went away without being asked to. */
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, brief?: string): void;
+  /**
+   * The backend process went away without being asked to. `outOfMemory`: the out-of-memory killer ended it.
+   * `brief`: what the parent's report says instead of `message` (which may carry the person's steps).
+   */
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean, brief?: string): void;
   /**
    * The agent's background commands have all ended, its last turn is over and the backend did not
    * start a new turn within a short grace time. A host that kept the agent waiting for that work
@@ -56,12 +60,18 @@ export interface AgentHost {
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
   scratchDir?(agent: Agent): string | undefined;
+  /** Linux service: the group the agent's next process runs in (service/scopes.ts); undefined elsewhere. */
+  processScope?(agent: Agent): ProcessScope | undefined;
+  /** The agent ended: what its programs left running goes too. */
+  processesEnded?(agent: Agent): void;
   /** The backend to run this agent on. Undefined: the agent fails with a neutral not-found error (tests use `query`). */
   backend?(agent: Agent): Backend | undefined;
   /** Why this agent's program cannot be used now: the person's sentence (with what to do) and a short one for agents. */
   backendProblem?(agent: Agent): { person: string; agents: string } | undefined;
   /** Starts a Claude Code session in the default backend. Only tests set this. */
   query?: typeof query;
+  /** The memory window to launch this agent's program with (SessionSpec.memoryWindow); undefined: its own. */
+  memoryWindow?(agent: Agent): number | undefined;
 }
 
 /** The usage limit stopped the agent. `resetsAt` is when it lifts, in ms since the epoch, if known. */
@@ -277,14 +287,21 @@ export class Agent {
   /** Sends a message into the session, starting or resuming it if needed. */
   deliver(content: Content): void {
     if (this.compactRun) {
-      // Compacting: the message waits until it has finished (compact() sends it then).
+      // Compacting: the message waits until it has finished (compact() sends it then). A finished agent
+      // given work meanwhile shows it is about to work, not done.
       this.backlog.push(this.userMessage(content));
+      if (!this.live) this.setStatus('queued');
       return;
     }
     this.limited = false;
     const between = this.unanswered.size === 0 && !this.inTurn && !this.hasBackgroundWork;
     // Held messages go first. They exist only when the process that got them is gone (see `held`).
-    const msgs = [...this.held.splice(0).map((c) => this.userMessage(c)), this.userMessage(content)];
+    // Once after a restart: whether the programs it had left running were kept or stopped (on the first message).
+    const contents = [...this.held.splice(0), content];
+    const line = this.restartLine;
+    this.restartLine = null;
+    if (line) contents[0] = typeof contents[0] === 'string' ? `${line}\n\n${contents[0]}` : [{ type: 'text', text: line }, ...contents[0]!];
+    const msgs = contents.map((c) => this.userMessage(c));
     if (this.stale && this.session && !this.closing && between) {
       // Between turns: let the old process exit and resume the same session with the new settings.
       // ensureProcess keeps the slot (the scheduler sees the same agent) and waits for the exit.
@@ -321,6 +338,12 @@ export class Agent {
   }
 
   private userMessage(content: Content): Msg {
+    // After a compaction, once: who it is and what it owes (the summary may have dropped it).
+    if (this.compactNote) {
+      const note = this.compactNote;
+      this.compactNote = null;
+      content = typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: `${note}\n\n` }, ...content];
+    }
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
     if (this.toldEffort !== null && this.toldEffort !== this.info.effort) {
       this.toldEffort = this.info.effort;
@@ -425,7 +448,7 @@ export class Agent {
       this.backlog = [];
       this.host.scheduler.release(this.tier, this.id);
       const why = this.noBackend();
-      this.host.processLost(this, why.person, undefined, why.agents);
+      this.host.processLost(this, why.person, undefined, false, why.agents);
       return;
     }
     const settings = this.host.settings();
@@ -455,6 +478,10 @@ export class Agent {
     this.closing = false;
 
     const tmpDir = this.host.scratchDir?.(this);
+    // A backend with a process per session (Claude Code) runs it in a group of its own where there is one.
+    const scope = backend.caps.sessionEnv ? this.host.processScope?.(this) : undefined;
+    const memoryWindow = this.host.memoryWindow?.(this);
+    this.launchedWindow = memoryWindow;
     let session: Session;
     try {
       session = backend.open(
@@ -470,6 +497,8 @@ export class Agent {
           canAskPerson: this.isLead,
           permissionMode: settings.permissionMode,
           lean,
+          ...(scope ? { scope } : {}),
+          ...(memoryWindow ? { memoryWindow } : {}),
         },
         this.events(),
       );
@@ -623,7 +652,7 @@ export class Agent {
   }
 
   /** The session ended without being asked to. */
-  private onExited(r: { failure?: string; sessionMissing?: boolean; apiError?: string }): void {
+  private onExited(r: { failure?: string; sessionMissing?: boolean; apiError?: string; outOfMemory?: ScopeOutcome }): void {
     const hadBackground = this.hasBackgroundWork;
     this.sessionGone();
     if (this.closing) return; // we asked it to end
@@ -638,6 +667,11 @@ export class Agent {
     this.limited = false;
     this.unanswered.clear();
     this.clearRunTexts();
+    // Out of memory: said plainly; nothing restarts it (memory is probably still short), a message resumes it.
+    if (r.outOfMemory) {
+      this.host.processLost(this, `Stopped because it ${exitReason({ outcome: r.outOfMemory }).text}. A message resumes it.`, undefined, true);
+      return;
+    }
     this.host.processLost(this, failure ?? 'The agent process ended unexpectedly.', usageLimit);
   }
 
@@ -914,9 +948,13 @@ export class Agent {
     const kill = status !== 'done' || this.hasBackgroundWork;
     this.clearBackground();
     this.session?.close(kill ? 'now' : 'graceful');
+    this.host.processesEnded?.(this);
     this.host.scheduler.release(this.tier, this.id);
     this.setStatus(status, error);
   }
+
+  /** A line sent before the agent's next message (Conversation.restore: what a restart did to its programs). */
+  restartLine: string | null = null;
 
   /** Ends the process, if there is one, without changing what the agent's status says. */
   dispose(): void {
@@ -976,6 +1014,8 @@ export class Agent {
       }
     }
     if (this.launchedAutoEffort !== null && settings.autoEffort !== this.launchedAutoEffort) this.stale = true;
+    // The program's memory window is set at launch only.
+    if (this.host.memoryWindow && this.host.memoryWindow(this) !== this.launchedWindow) this.stale = true;
     if (this.permissionMode !== null && settings.permissionMode !== this.permissionMode) {
       const session = this.session;
       const mode = settings.permissionMode;
@@ -997,18 +1037,31 @@ export class Agent {
 
   /** Set while compact() runs; messages delivered meanwhile wait in the backlog. */
   private compactRun: Promise<{ ok: boolean; error?: string }> | null = null;
+  /** The memory window the current process was launched with (AgentHost.memoryWindow). */
+  private launchedWindow: number | undefined;
+  /** Said once, before the next message, after a compaction that succeeded (compact's `note`). */
+  private compactNote: string | null = null;
+
+  /** True while compact() runs. */
+  get compacting(): boolean {
+    return this.compactRun !== null;
+  }
 
   /**
    * Compacts the agent's memory between pieces of work (the team's "compact" step). It is not a turn:
    * no turnEnded, no turn counted, the run text and the report debt untouched, and the status the
    * conversation shows is not changed. An agent without a process has its session resumed quietly
-   * (holding a slot meanwhile) and closed again afterwards. Messages delivered meanwhile go out after.
+   * (holding a slot meanwhile) and closed again afterwards. Messages delivered meanwhile go out after,
+   * led by `note` if the compaction succeeded (who the agent is and what it owes).
    */
-  compact(): Promise<{ ok: boolean; error?: string }> {
+  compact(opts: { note?: string } = {}): Promise<{ ok: boolean; error?: string }> {
     if (this.compactRun) return this.compactRun;
     if (this.inTurn || this.unanswered.size > 0 || this.starting) return Promise.resolve({ ok: false, error: 'It is working; it can be compacted once it is idle.' });
     if (!this.sessionId) return Promise.resolve({ ok: true }); // nothing in its memory yet
-    const run = this.runCompaction().finally(() => {
+    const run = this.runCompaction().then((r) => {
+      if (r.ok && opts.note) this.compactNote = opts.note;
+      return r;
+    }).finally(() => {
       this.compactRun = null;
       this.afterCompaction();
     });

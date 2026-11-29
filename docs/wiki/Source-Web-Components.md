@@ -21,7 +21,7 @@ App
 │           Composer ─ AnswerMarker, FolderPicker, ProfileChip (or the
 │           "Archived" note; on a device that may not act, the role note instead)
 └─ TeamPanel ─ CompactProgress, TeamOutline ─ Expander, AgentSpan, StopControl;
-               TierControls
+               CompactHistory ─ Expander; TierControls
 ```
 
 ## Sidebar.svelte
@@ -119,6 +119,7 @@ The team, as a column or drawer on the right. Shown only once the lead has start
 - **Width.** On wide screens it is a column, 400 px by default. A separator on its left edge (`role="separator"`, `aria-valuemin` 300, `aria-valuemax` 560) is dragged with the pointer, or moved 20 px at a time with ← (wider) and → (narrower); the width is `ui.teamWidth`, kept per device ([ui.svelte.ts](Source-Web-Front-End.md#simple-and-advanced-uisveltets)). As a drawer the `aside` is `min(400px, 88vw)` wide.
 - `CompactProgress` (while the team is being tidied); then, when there is more than one team in Settings, "This chat uses the team “<name>”." (the chat's `profileId`, else the default team; shown in Simple too); then the `TeamOutline`.
 - With `mayAct`, a per-chat switch "Tidy this chat's team automatically", which sends `{t:'auto_compact', convId, on}`. It is disabled (and shown off) when the setting "Tidy the team automatically" is off, because the person may only switch tidying off per chat ([Compact team](Compact-Team.md)).
+- `CompactHistory`: when this chat was last tidied, on every device (it only reads).
 - "Memory used: N%": the lead's context against its window. The tokens and all agents' output are in the tooltip, and shown inline in Advanced.
 - `TierControls`, in Advanced and with `mayAct`.
 
@@ -155,6 +156,16 @@ The preview's "Report from", "Message from" and "Thinking…" come from `T.previ
 ## CompactProgress.svelte
 
 `web/src/lib/team/CompactProgress.svelte`, in the dock and at the top of the team panel. While a tidy-up is asked, archiving or compacting, a `role="status"` line: "Tidying the team: deciding who to keep…", "…archiving finished helpers…" or "Tidying the team… N of M", with Cancel (`store.cancelCompact()`) when `mayAnswer`.
+
+## CompactHistory.svelte
+
+`web/src/lib/team/CompactHistory.svelte`, in the team panel below the per-chat tidying switch. No props; it reads `store.compactHistory` (the chat's last tidying runs, oldest first) and shows nothing while that is empty.
+
+- **One line** about the newest run, "Last tidied 14:05: archived 3, compacted 5", with ", 1 could not be compacted" when an agent failed, "nothing to do" when the run did neither, and "cancelled" for a cancelled run. It is a button with `aria-expanded` and the same `Expander` as the team outline.
+- **Opened**, a list "Earlier tidying" of every run, newest first. Each shows its time, what set it off ("You typed /compact", "The main assistant finished a reply", "A helper’s report reached the main assistant", "A helper finished its work", "A regular check while the team worked", "A helper’s memory was full"; an unknown trigger is shown as sent), "Why: <reason>" when the run has one, "cancelled", "Archived: …" and "Compacted: …" with the names through `displayName()`, one line per agent that could not be compacted with why (in `--bad`), and "took 1 min 10 s".
+- The time is local: the time alone for a run today, with the day before that.
+
+The words come from `T.compact` and the helpers in `web/src/lib/team/history.ts`, which is pure: `nameCount()` (a capped list ending in "+12 more" counts those too), `nameList()`, `runWhen()`, `runWhat()` and `triggerWords()`. Tested in `web/test/compact-history.test.ts`.
 
 ## TierControls.svelte
 

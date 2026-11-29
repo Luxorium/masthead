@@ -30,6 +30,7 @@ Public `$state` fields:
 | `items`, `drafts` | Per agent id: loaded transcript items, and the streaming draft (`null` when none). |
 | `pending` | Full approval requests (`PermissionRequest`) the page has. In version 2 only those of the open conversation. |
 | `compact` | The open chat's team tidy-up (`CompactState`: id, phase, keeps, counts) while one is under way or just ended; `null` when none. From `conv.compact` in a `conversation` message, then `{t:'compact'}` ([Compact team](Compact-Team.md)). |
+| `compactHistory` | The open chat's last tidying runs (`CompactRun[]`, oldest first, at most 20): team tidies and helpers' own compactions. From `conv.compactHistory` in a `conversation` message (empty when missing), then replaced by the `history` of each `{t:'compact'}` that carries one; a `compact` without it leaves the list. Emptied by `open()` and `newConversation()`. Shown by `CompactHistory` in the team panel. |
 | `newCwd`, `newProfile` | Folder and team chosen on the new-chat screen. `newProfile = null` means the default team. |
 | `dirs` | The last folder listing. |
 | `error` | The toast text; cleared after 8 s by `fail()`. |
@@ -39,6 +40,7 @@ Public `$state` fields:
 | `composer` | Unsent `ComposerDraft` per `composerKey`. |
 | `approvals` | Version 2: approval summaries for every conversation (`{id, convId, agentName, kind}`), for the badges in the chat list. |
 | `blobToken` | Version 2: the per-socket token for image URLs. |
+| `agentGroups` | 0.3.0: `state.agentGroups === true`, read from every `state`; false when the server leaves it out (elsewhere, and older servers). `SettingsView` shows `keepAgentProcesses` and `agentMemoryLimitMb` only when it is true (`web/test/agent-groups.test.ts`; added on branch `work/agent-scopes` for 0.3.0-beta.1, 2026-11-28). |
 | `clipped` | Ids of items that arrived clipped (`truncated`). |
 | `pages` | Per agent: `{ cursor, more, loading }` for paged transcripts. |
 | `remote` | `state.remote` and its `{t:'remote'}` updates. Only the local page gets it; `null` on a device or an older server. |
@@ -154,7 +156,7 @@ For messages the store itself does not use:
 - `items`, `item`, `draft`, `agent`: transcript and agent updates for the open chat. An `item` for an agent whose items are not loaded is ignored; they are fetched when the agent is opened. A `user` item accepts the sent message with the same chat and text.
 - `permission_request`, `permission_resolved`: add and remove requests.
 - `settings`, `rate_limit` (into `usage` under `usageKey(notice)`, only when it carries a `notice`), `dirs`.
-- `compact` (into `compact`, for the open chat), `archived` (the agents a tidy-up archived or restored, merged into `agents`) and `archive_items` (an archived helper's transcript page).
+- `compact` (into `compact`, and its `history`, when present, into `compactHistory`, for the open chat), `archived` (the agents a tidy-up archived or restored, merged into `agents`) and `archive_items` (an archived helper's transcript page).
 - `error`: with a `ref`, gives that message back to its composer and ends `creating` if it was the new chat. Without one it still ends `creating`, so the composer is not stuck on "Starting…". Then shows the message with `fail()`.
 
 ## Actions

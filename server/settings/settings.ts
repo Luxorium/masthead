@@ -19,6 +19,7 @@ import {
 } from '../../shared/protocol.js';
 import { HOME, SETTINGS_FILE } from '../paths.js';
 import { writeFileAtomic } from '../storage/atomic.js';
+import { DEFAULT_COMPACT_TOKENS, MAX_COMPACT_TOKENS, MIN_COMPACT_TOKENS } from '../core/tidy.js';
 
 const MODEL_ID = /^[A-Za-z0-9._\-\[\]:]{1,80}$/;
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -61,10 +62,22 @@ export function defaultSettings(): Settings {
     leanOpus: false,
     collapseReports: false,
     maxRunMinutes: 0,
+    keepAgentProcesses: false,
+    agentMemoryLimitMb: 0,
     keepAwake: true,
     autoCompact: true,
+    compactTokens: DEFAULT_COMPACT_TOKENS,
     defaultCwd: HOME,
   });
+}
+
+/** The largest memory limit per agent, in MB (1 TB), and the smallest one that is not off. */
+export const MAX_AGENT_MEMORY_MB = 1024 * 1024;
+export const MIN_AGENT_MEMORY_MB = 256;
+
+/** 0 stays off; anything else is at least MIN_AGENT_MEMORY_MB (an agent program alone needs about that). */
+function memoryLimit(mb: number): number {
+  return mb > 0 && mb < MIN_AGENT_MEMORY_MB ? MIN_AGENT_MEMORY_MB : mb;
 }
 
 function clampInt(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -221,6 +234,12 @@ export function sanitizeSettings(raw: unknown, base: Settings = defaultSettings(
   if (r.leanNoticeDone === true) d.leanNoticeDone = true;
   if (typeof d.autoCompact !== 'boolean') d.autoCompact = true;
   d.maxRunMinutes = clampInt(r.maxRunMinutes, 0, 24 * 60, d.maxRunMinutes);
+  // Both added in 0.3.0 within format 2: settings made before they existed get the defaults.
+  if (typeof r.keepAgentProcesses === 'boolean') d.keepAgentProcesses = r.keepAgentProcesses;
+  if (typeof d.keepAgentProcesses !== 'boolean') d.keepAgentProcesses = false;
+  d.agentMemoryLimitMb = memoryLimit(clampInt(r.agentMemoryLimitMb, 0, MAX_AGENT_MEMORY_MB, typeof d.agentMemoryLimitMb === 'number' ? d.agentMemoryLimitMb : 0));
+  // 0.3.0; settings saved before have none and get the default.
+  d.compactTokens = clampInt(r.compactTokens, MIN_COMPACT_TOKENS, MAX_COMPACT_TOKENS, d.compactTokens ?? DEFAULT_COMPACT_TOKENS);
   if (absoluteFolder(r.defaultCwd)) d.defaultCwd = r.defaultCwd;
   return withCompat(d);
 }
