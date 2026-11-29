@@ -2,11 +2,7 @@
 
 ## 0.3.0-beta.1
 
-A pre-release. Install from the GitHub release's `.tgz` and `SHA256SUMS`. The stable release
-remains 0.2.0.
-
-<!-- Maintainers: reconcile these notes with the final merged beta before tagging.
-The release workflow uses this section as the GitHub release notes. -->
+A pre-release that includes the changes from 0.2.1-beta.1. The latest stable release is 0.2.0.
 
 ### Teams and chats
 
@@ -18,7 +14,8 @@ The release workflow uses this section as the GitHub release notes. -->
 - Search chats by title, folder, or recent messages, including helpers' messages. Filter to
   **Needs you** or **Working** and see the number of waiting answers in the browser tab title.
 - Copy a full answer or export the open transcript as Markdown. Press **?** to see keyboard
-  shortcuts. Single-key shortcuts can be turned off.
+  shortcuts. Single-key shortcuts can be turned off. The up arrow recalls your last typed message
+  from an empty message box.
 - Tool details and approval cards show readable file changes and shell commands. Long previews
   say what they omit and have a details view. Invisible and direction-changing characters are
   marked explicitly. Whole-file writes show the proposed new text.
@@ -39,33 +36,36 @@ The release workflow uses this section as the GitHub release notes. -->
   agent process groups and estimates service memory without treating the page cache as agent
   memory.
 
-<!-- The next sections are pending integration. Confirm each bullet on the final merged commit. -->
-
-- Agents can wait for incoming work without polling. A waiting helper can release its slot
-  and resume when there is work and capacity. The Team panel shows queued helpers, their
-  wait times and controls to change capacity.
+- Agents can wait for incoming work for up to 15 minutes without polling. By default a helper
+  that is only waiting can give its slot to another helper and reclaim a slot when it has work.
+  The Team panel shows queued helpers, how long they have waited and controls to change capacity.
 - A message-rate guard replaces the lifetime 1,000-message cap. Review the notice and
-  increase the limit for that chat if needed. Helpers waiting on background commands report
-  that they are still waiting after 10 minutes, and there is an optional timeout.
+  increase the limit for that chat if needed. After 10 minutes a Claude Code helper waiting
+  on a background command tells its parent. The command can keep running, with an optional timeout.
 - Correct cost totals when Claude Code resumes and avoid double-counting Codex output tokens.
   Older costs are flagged if they cannot be recovered. The Team panel's advanced details show
-  reported cost. Each agent gets its own shorter scratch folder, and `masthead doctor` reports
-  scratch usage.
+  reported cost. Codex does not report a dollar amount. Agents get shorter individual scratch
+  paths alongside a shared chat folder. `masthead doctor` reports scratch usage.
 
 ### Composer and permissions
 
 - Type **/** to find supported commands and skills for the current agent program. Type **@**
-  to pick a relative file path under the chat's working folder.
-- Deny an approval with a note. Standing approvals show the action they cover and where
-  they are kept. Claude Code rules apply in the current session. Codex offers a session
-  choice and a separate option to save a rule in Codex.
-- Folder checks show relevant configuration before an agent uses a new folder or sees
-  changes to the configuration of a previously accepted folder.
+  to pick a relative file path under the chat's working folder. Claude Code expands native file
+  mentions. Codex receives the mention as text.
+- Deny an approval with a note. Standing approvals show the action they cover and where they
+  are kept. Only this computer and devices with full control can choose a standing rule.
+  Claude Code rules apply to that agent's current session. When Codex offers a persistent rule,
+  saving it for future Codex sessions requires a separate explicit choice.
+- Review new or changed startup settings, such as project hooks, connected services and
+  permission rules, before starting work. On upgrade, Masthead records the readable startup
+  settings already present for saved chats. Codex may still record project trust in its own
+  configuration when Masthead supplies a sandbox.
 
 ### Updating and known limits
 
 - The release install instructions and `masthead doctor` now point to checksum-verified
   local tarballs for npm 12. See the [install guide](https://github.com/Luxorium/masthead/blob/main/docs/guide/installing.md).
+- Fixed a helper's Stop button moving under the pointer while the helper preview closes.
 - Running work is interrupted by an update. Back up your data before changing release channels.
   If you update from 0.2.0 and start Masthead at login, run `masthead service install` once to
   refresh the service. See the [update and downgrade guide](https://github.com/Luxorium/masthead/blob/main/docs/guide/updating-and-your-data.md).

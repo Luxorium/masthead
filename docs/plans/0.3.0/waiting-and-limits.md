@@ -1,8 +1,8 @@
 # 0.3.0: waiting and limits
 
-Branch `work/limits`. Evidence: the real-use review of 0.2.1-beta.1 (task folder
-`research/real-use.md`), items 3 (polling part), 5, 6 and 8 of its final list. This page is the design
-written before the code; where the code ends up different, the wiki pages say what the code does.
+This is the original design from the 0.2.1-beta.1 usage review. The beta names the wait tool
+`wait_for_news`. For the integrated behaviour see [Team rules](../../wiki/Team-Rules.md) and the
+[Team panel guide](../../guide/helpers-and-team.md).
 
 ## 1. A way to wait that is not `sleep`
 
@@ -184,7 +184,7 @@ waiting for agents it started keeps its slot"). VM A: two Sonnets waiting on the
   started at 3.8 s, returned at 903.9 s, the turn ended normally. So `seconds` is capped at 900 for both;
   no program needs a lower cap.
 - **Claude Code 2.1.332 blocks a foreground `sleep 30` itself** ("Blocked: sleep 30 followed by … use
-  Monitor with an until-loop … or run_in_background"). Older versions (the real-use VM) did not. `wait`
+  Monitor with an until-loop … or run_in_background"). Older versions observed during the usage review did not. `wait`
   still matters there for reports, messages and set times, and on Codex.
 - **`Query.backgroundTasks(toolUseId)` works through Masthead's own spawn:** with a 30 s foreground Python
   call running for 8 s, it returned true, the tool returned at once ("Command was manually backgrounded by
