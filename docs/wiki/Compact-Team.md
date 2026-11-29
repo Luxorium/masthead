@@ -96,7 +96,7 @@ All compactions of one conversation go through `compactAgent()`, which runs them
 
 ## History
 
-New in 0.3.0. `meta.compactHistory` keeps the last 20 runs, oldest first, saved with the conversation (`CompactRun` in `shared/protocol.ts`): `at` (start, ms), `ms` (how long), `trigger` (`CompactTrigger`: `person`, `turn-end`, `report`, `finished`, `timer`, `helper-memory`), `reason?`, `outcome` (`done` or `cancelled`), `archived` and `compacted` (names) and `failed` (`{name, why}`). `withRun()` keeps the newest 20 and caps each list at 30 names (`archived` and `compacted` then end with "+N more").
+New in 0.3.0. `meta.compactHistory` keeps the last 20 runs, oldest first, saved with the conversation (`CompactRun` in `shared/protocol.ts`): `at` (start, ms), `ms` (how long), `trigger` (`CompactTrigger`: `person`, `turn-end`, `report`, `finished`, `timer`, `helper-memory`), `reason?`, `outcome` (`done` or `cancelled`), `archived` and `compacted` (names) and `failed` (`{ name, why, brief? }`). `withRun()` keeps the newest 20 and caps each list at 30 names (`archived` and `compacted` then end with "+N more").
 
 A run is added (`recordRun()` for a team tidy, `addRun()` for both):
 
@@ -109,7 +109,7 @@ The trigger is the flow's `CompactState.trigger` (for a flow saved before 0.3.0:
 Where to see it:
 
 - **The page**: "Last tidied 14:05: archived 3, compacted 5" in the Team panel opens the list of runs ([CompactHistory.svelte](Source-Web-Components.md); the words are in `web/src/lib/team/history.ts`).
-- **The lead**: `read_archive` without a name ends with "Last tidying runs (UTC):" and the last 5 runs, one line each (`historyLines()`), also when no helper is archived ("No archived helpers." then the runs). A line reads like "- 2026-11-28 14:05, a report (the lead's memory is at 230k tokens): archived 3; compacted bravo, charlie; not compacted: delta (still working), 1m10s." No prompt text was added for it.
+- **The lead**: `read_archive` without a name ends with "Last tidying runs (UTC):" and the last 5 runs, one line each (`historyLines()`), also when no helper is archived ("No archived helpers." then the runs). A line reads like "- 2026-11-28 14:05, a report (the lead's memory is at 230k tokens): archived 3; compacted bravo, charlie; not compacted: delta (still working), 1m10s." When a program becomes unavailable, the history uses the short reason in `brief`. The page shows the full reason in `why` and any steps to take. Named archive chats use the short reason on the corresponding failed-start notice.
 
 ## The phases
 

@@ -42,7 +42,7 @@ export interface AgentHost {
   turnEnded(agent: Agent, outcome: TurnOutcome): void;
   /**
    * The backend process went away without being asked to. `outOfMemory`: the out-of-memory killer ended it.
-   * `brief`: what the parent's report says instead of `message` (which may carry the person's steps).
+   * `brief`: what reports and archives say instead of `message` (which may carry the person's steps).
    */
   processLost(agent: Agent, message: string, usageLimit?: UsageLimit, outOfMemory?: boolean, brief?: string): void;
   /**
@@ -91,6 +91,13 @@ export interface TurnOutcome {
    * kept by the agent and sent again, first, with the next deliver().
    */
   usageLimit?: UsageLimit;
+}
+
+interface CompactResult {
+  ok: boolean;
+  error?: string;
+  /** What agents reading the tidy history see in place of a person-facing error. */
+  brief?: string;
 }
 
 /** A message the runtime sent or will send: its id comes back in a turn's consumed ids. */
@@ -438,7 +445,8 @@ export class Agent {
       this.unanswered.clear();
       this.backlog = [];
       this.host.scheduler.release(this.tier, this.id);
-      this.host.processLost(this, `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable} Edit the team in settings.`);
+      const reason = `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}`;
+      this.host.processLost(this, `${reason} Edit the team in settings.`, undefined, false, reason);
       return;
     }
     const backend = this.backendFor();
@@ -1036,7 +1044,7 @@ export class Agent {
   }
 
   /** Set while compact() runs; messages delivered meanwhile wait in the backlog. */
-  private compactRun: Promise<{ ok: boolean; error?: string }> | null = null;
+  private compactRun: Promise<CompactResult> | null = null;
   /** The memory window the current process was launched with (AgentHost.memoryWindow). */
   private launchedWindow: number | undefined;
   /** Said once, before the next message, after a compaction that succeeded (compact's `note`). */
@@ -1054,7 +1062,7 @@ export class Agent {
    * (holding a slot meanwhile) and closed again afterwards. Messages delivered meanwhile go out after,
    * led by `note` if the compaction succeeded (who the agent is and what it owes).
    */
-  compact(opts: { note?: string } = {}): Promise<{ ok: boolean; error?: string }> {
+  compact(opts: { note?: string } = {}): Promise<CompactResult> {
     if (this.compactRun) return this.compactRun;
     if (this.inTurn || this.unanswered.size > 0 || this.starting) return Promise.resolve({ ok: false, error: 'It is working; it can be compacted once it is idle.' });
     if (!this.sessionId) return Promise.resolve({ ok: true }); // nothing in its memory yet
@@ -1069,13 +1077,16 @@ export class Agent {
     return run;
   }
 
-  private async runCompaction(): Promise<{ ok: boolean; error?: string }> {
+  private async runCompaction(): Promise<CompactResult> {
     const hadProcess = !!this.session && !this.closing;
     if (!hadProcess) {
       // Fail at once when no session can be started, instead of reporting a lost process later.
       const marked = this.markedUnusable();
       if (marked) return { ok: false, error: `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}` };
-      if (!this.backendFor()) return { ok: false, error: this.noBackend().person };
+      if (!this.backendFor()) {
+        const why = this.noBackend();
+        return { ok: false, error: why.person, brief: why.agents };
+      }
       this.ensureProcess();
       const end = Date.now() + 60_000;
       while (this.starting && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
