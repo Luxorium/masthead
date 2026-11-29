@@ -16,6 +16,7 @@
  * - [[limit]] / [[limit 60s]]  the usage limit   - [[error text]]   an ordinary failed turn
  * - [[crash]]          the process dies
  * - [[memory 250k]]    the session's memory grows by that many tokens (until it is compacted)
+ * - [[edit]]           an Edit of notes.md in the work folder (asks permission unless bypassed; writes nothing)
  * The core's tidy message ("Call compact_team with the finished helpers to keep…") makes the lead call
  * list_agents, keep the first finished helper it lists (with a reason) and call compact_team.
  * Anything else gets "Fake reply: <the message's first line>".
@@ -34,6 +35,7 @@ export type Step =
   | { kind: 'limit'; seconds: number }
   | { kind: 'error'; message: string }
   | { kind: 'crash' }
+  | { kind: 'edit' }
   | { kind: 'compact' }
   | { kind: 'memory'; tokens: number };
 
@@ -70,7 +72,7 @@ export function plan(text: string, info: { hasImage?: boolean } = {}): Step[] {
     else if (name === 'memory') {
       const m = /^(\d+)(k?)$/.exec(arg?.trim() ?? '');
       if (m) steps.push({ kind: 'memory', tokens: Number(m[1]) * (m[2] ? 1000 : 1) });
-    }
+    } else if (name === 'edit') steps.push({ kind: 'edit' });
   }
   // The core's tidy message ("… Call compact_team with the finished helpers to keep and why …").
   if (/call compact_team with the finished helpers/i.test(text)) steps.push({ kind: 'compact' });

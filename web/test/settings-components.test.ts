@@ -188,6 +188,24 @@ describe('TeamEditor: which program each level runs on', () => {
     expect(store.settings!.profiles.find((p) => p.id === 'mixed')!.tiers[1]!.backend).toBe('codex');
   });
 
+  it('with one program ready, unticking keeps the checkbox (and its focus) so it can be ticked again', async () => {
+    store.backends = backends(false) as unknown as Record<string, unknown>[];
+    store.settings = settings([claude(), codex(), mixedTeam()]);
+    render(ProfilesSection);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Mixed' }));
+    const each = screen.getByLabelText(PER_LEVEL) as HTMLInputElement;
+    each.focus();
+    await fireEvent.click(each);
+    // The team no longer mixes, but the checkbox stays where it was, with focus.
+    expect(programs()).toHaveLength(1);
+    expect(screen.getByLabelText(PER_LEVEL)).toBe(each);
+    expect(each.checked).toBe(false);
+    expect(document.activeElement).toBe(each);
+    await fireEvent.click(each);
+    expect(each.checked).toBe(true);
+    expect(programs()).toHaveLength(2);
+  });
+
   it('a mixed team keeps the choice when its helper program is not ready, and notes that level', async () => {
     store.backends = backends(false) as unknown as Record<string, unknown>[];
     store.settings = settings([claude(), codex(), mixedTeam()]);
@@ -213,8 +231,12 @@ describe('TeamEditor: which program each level runs on', () => {
     await fireEvent.change(programs()[0]!, { target: { value: 'codex' } });
     expect(screen.getAllByLabelText('Model').map((x) => (x as HTMLSelectElement).value)).toEqual(['gpt-6.2-astra', 'gpt-6-luna']);
     expect(screen.getByText('Chats already started keep the program they run on; new chats use the new one.')).toBeTruthy();
+    // The picker is described by the hint, so a screen reader hears it with the picker.
+    const hint = document.getElementById(programs()[0]!.getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toBe('Chats already started keep the program they run on; new chats use the new one.');
     await fireEvent.change(programs()[0]!, { target: { value: 'claude-code' } });
     expect(screen.queryByText(/Chats already started/)).toBeNull();
+    expect(programs()[0]!.hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('a team on one program lists its levels without program names', () => {

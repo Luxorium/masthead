@@ -11,10 +11,11 @@
  */
 import { execFile } from 'node:child_process';
 import { killTree, realTreeDeps, spawnTree, type TreeDeps } from '../proctree.js';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { writeFileAtomic } from '../../storage/atomic.js';
 
 export const MIN_VERSION = '0.172.0';
 /** The versions the vendored protocol types (./protocol/VERSION) were generated from and tested with. */
@@ -30,9 +31,14 @@ export type RunCli = (path: string, args: string[], env: Record<string, string |
 export interface AppServerProcess {
   stdin: Writable;
   stdout: Readable;
+  /** The process id, when known (for Masthead's log and for telling why it ended). */
+  readonly pid?: number;
   kill(): void;
-  /** Called once when the process has ended; `detail` is the end of its error output. */
-  onExit(cb: (detail: string) => void): void;
+  /**
+   * Called once when the process has ended; `detail` is the end of its error output (for Masthead's log
+   * only: it can hold any chat's text), `exit` its exit code or signal.
+   */
+  onExit(cb: (detail: string, exit?: { code: number | null; signal: string | null }) => void): void;
 }
 export type SpawnAppServer = (path: string, args: string[], env: Record<string, string | undefined>) => AppServerProcess;
 
@@ -58,18 +64,19 @@ function startTree(path: string, args: string[], env: Record<string, string | un
   let tail = '';
   child.stderr!.setEncoding('utf8');
   child.stderr!.on('data', (d: string) => (tail = (tail + d).slice(-4000)));
-  let exited: ((detail: string) => void) | null = null;
+  let exited: ((detail: string, exit?: { code: number | null; signal: string | null }) => void) | null = null;
   let done = false;
-  const finish = (why: string) => {
+  const finish = (why: string, code: number | null = null, signal: string | null = null) => {
     if (done) return;
     done = true;
-    exited?.(why);
+    exited?.(why, { code, signal });
   };
-  child.on('exit', (code, signal) => finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`));
+  child.on('exit', (code, signal) => finish(`${tail.trim()}${tail.trim() ? '\n' : ''}codex app-server exited (${signal ?? code})`, code, signal));
   child.on('error', (e) => finish(e.message));
   return {
     stdin: child.stdin!,
     stdout: child.stdout!,
+    pid: child.pid,
     kill: () => killTree(child, deps),
     onExit: (cb) => (exited = cb),
   };
@@ -174,7 +181,8 @@ export async function prepareCatalog(run: RunCli, path: string, env: Record<stri
   if (models.length === 0) throw new Error('codex debug models listed no models.');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, 'model-catalog.json');
-  writeFileSync(file, JSON.stringify(catalog), { mode: 0o600 });
+  // Atomic: `masthead doctor` detects Codex too, and a running app-server may be reading this file.
+  writeFileAtomic(file, JSON.stringify(catalog));
   return { file, models };
 }
 

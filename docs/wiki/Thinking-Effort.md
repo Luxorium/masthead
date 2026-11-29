@@ -14,6 +14,7 @@ Each backend says which levels it has in `BackendCaps.efforts` (`server/backends
 - `spawn_agent`'s `effort` input lists the levels of the child tier's program;
 - `set_agent_effort` lists every level that any tier below the caller has (the union, following `childTier()` down);
 - a level outside a tool's list is refused with "Error: unknown effort level.";
+- `spawn()` refuses a given level the child tier's program lacks ("Error: <label> agents run on a program without <effort> effort. Leave effort out or pick another."): the tool's list is made when the caller launches, and the tier may move to another program after that;
 - `setAgentEffort()` also refuses a level the target's own program lacks: 'Error: "charlie" runs on a program without xhigh effort.' (the union may hold a level one program below lacks);
 - a program with no levels gets no `set_effort` for its agents, a child tier whose program has none gets no `effort` input on `spawn_agent`, and `set_agent_effort` is left out when no tier below has any;
 - the system prompt's effort line is left out when the agent's program has one level or none (`systemAppend()` in `server/core/prompts.ts`).
