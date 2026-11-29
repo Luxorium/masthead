@@ -229,6 +229,9 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/backpressure.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/characterisation.test.ts` | [Tests](Source-Tests.md) | [Storage on disk](Storage-on-Disk.md) |
 | `test/codex-app.live.ts` | [Codex: `test/codex-app.live.ts`](Live-Tests.md#codex-testcodex-applivets) | [Source-Backend-Codex](Source-Backend-Codex.md#running-the-codex-live-tests) |
+| `test/codex-compact.live.ts` | [Codex: `test/codex-compact.live.ts`](Live-Tests.md#codex-testcodex-compactlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#compaction-compact) |
+| `test/codex-restart.live.ts` | [Codex: `test/codex-restart.live.ts`](Live-Tests.md#codex-testcodex-restartlivets) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
+| `test/codex-restart-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Backend-Codex](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly) |
 | `test/codex-proctree.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/codex-team.live.ts` | [Codex: `test/codex-team.live.ts](Live-Tests.md#codex-testcodex-teamlivets) | [Source-Tests](Source-Tests.md) |
 | `test/codex.live.ts` | [Codex: `test/codex.live.ts](Live-Tests.md#codex-testcodexlivets) | [Source-Tests](Source-Tests.md) |

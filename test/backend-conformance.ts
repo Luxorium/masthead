@@ -107,6 +107,12 @@ export class Recorder implements SessionEvents {
   activity(text: string | undefined): void {
     this.add('activity', text);
   }
+  notice(text: string): void {
+    this.add('notice', text);
+  }
+  turnCounted(): void {
+    this.add('turnCounted');
+  }
 }
 
 /** Session folders made by spec(); removed when the test file ends (also for live runs outside run-tests). */

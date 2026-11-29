@@ -132,6 +132,16 @@ try {
     await until('the turn ends after the denial', () => leadIdle(conv) && msgs.slice(from).some((m) => m.t === 'permission_resolved'));
     check('a denied command did not run', !existsSync(join(dir, 'denied.txt')));
 
+    // "Always ask" (Codex approvalPolicy 'untrusted') asks for a read-only command too.
+    const fromLs = msgs.length;
+    app.handle(client, { t: 'send', convId: conv, text: 'Run exactly this shell command: ls — then say DONE or say it was denied.' } as never);
+    await until('a permission request for ls', () => msgs.slice(fromLs).some((m) => m.t === 'permission_request'));
+    const reqLs = msgs.slice(fromLs).find((m) => m.t === 'permission_request')!.request;
+    log('permission request:', reqLs.toolName, JSON.stringify(reqLs.input).slice(0, 120));
+    check('a read-only command asks the person too', /\bls\b/.test(String(reqLs.input?.command)));
+    app.handle(client, { t: 'permission', requestId: reqLs.id, decision: 'deny', message: 'not now' } as never);
+    await until('the turn ends after the denial', () => leadIdle(conv) && msgs.slice(fromLs).some((m) => m.t === 'permission_resolved'));
+
     const from2 = msgs.length;
     app.handle(client, { t: 'send', convId: conv, text: 'Now run exactly: touch allowed.txt — then say DONE.' } as never);
     await until('a second permission request', () => msgs.slice(from2).some((m) => m.t === 'permission_request'));

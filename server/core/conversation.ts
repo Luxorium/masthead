@@ -773,6 +773,11 @@ export class Conversation implements AgentHost, TeamActions {
     parent.addItem({ kind: 'notice', level: 'info', text: `"${agent.name}" has finished its turn but is waiting on a background command; its report comes when that ends (at most ${BACKGROUND_WAIT_MS / 60_000} minutes).` });
   }
 
+  /** A helper's backend said something the person should see in the main chat too: named, in the lead's transcript. */
+  helperNotice(agent: Agent, text: string): void {
+    this.lead.addItem({ kind: 'notice', level: 'info', text: `${agent.name}${agent.info.title ? ` (${agent.info.title})` : ''}: ${text}` });
+  }
+
   processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
