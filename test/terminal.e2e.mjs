@@ -69,7 +69,12 @@ function run(args, pty = false, entry = launch) {
     proc, pty, label: `${pty ? 'terminal ' : ''}${args[0] ?? '(bare)'}`,
     output: '', stderr: '', done: false, code: null,
     send(text) { proc.stdin.write(text); },
-    read(since = 0) { return stripVTControlCharacters(this.output.slice(since)); },
+    read(since = 0) {
+      const raw = this.output.slice(since);
+      // ConPTY can draw a blank between words by moving the cursor instead of writing a space.
+      const rendered = windows ? raw.replace(/\x1b\[(\d*)C/g, (_, n) => ' '.repeat(Math.min(110, Number(n) || 1))) : raw;
+      return stripVTControlCharacters(rendered);
+    },
     async sees(pattern, since = 0) {
       await until(() => pattern.test(this.read(since)), `terminal output matching ${pattern}`, this);
     },
