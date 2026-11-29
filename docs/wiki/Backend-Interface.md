@@ -12,7 +12,7 @@ Backends in 0.2.0:
 
 ## `server/backends/types.ts`
 
-### `Backend` (line 230)
+### `Backend` (line 243)
 
 | Member | Meaning |
 |---|---|
@@ -72,7 +72,7 @@ What detection found. Never holds credentials.
 
 ### Capabilities per backend
 
-Read from `CLAUDE_CAPS` (`server/backends/claude/session.ts` line 61), `CODEX_CAPS` (`server/backends/codex/index.ts` line 63) and `FAKE_CAPS` (`server/backends/fake/index.ts` line 21).
+Read from `CLAUDE_CAPS` (`server/backends/claude/session.ts` line 72), `CODEX_CAPS` (`server/backends/codex/index.ts` line 63) and `FAKE_CAPS` (`server/backends/fake/index.ts` line 21).
 
 | Flag | claude-code | codex | fake |
 |---|---|---|---|
@@ -108,9 +108,10 @@ The fake's flags can be overridden per instance (`new FakeBackend({ caps })`), w
 | `lean` | Skip the person's own MCP servers. |
 | `dirs?` | Folders outside `cwd` the agent may use without asking: the conversation's scratch folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |
 | `env` | Extra environment variables (the scratch folder as `TMPDIR`, only when `caps.sessionEnv`). The adapter builds the process environment and adds or removes no credentials. |
+| `memoryWindow?` | New in 0.3.0. The memory window the program should work with, in tokens: it compacts by itself (also mid-turn) near its end. Set only for the lead while automatic tidying is on, to `programWindow(compactTokens)` from `server/core/tidy.ts` ([Compact team](Compact-Team.md#the-leads-program-window)). Read at launch only; the runtime relaunches the process when it changes. Claude Code passes it as `settings.autoCompactWindow` (at least 100,000; [Claude Code backend](Source-Backend-Claude.md#the-memory-window-autocompactwindow)); Codex and the fake ignore it, and the program keeps its own window. |
 | `scope?` | New in 0.3.0. A `ProcessScope` (below): the group the agent program and everything it starts run in. Only on Linux with Masthead as a systemd user service, and only for a backend with `caps.sessionEnv` (the runtime asks the host for it; see [scopes.ts](Source-Service.md#scopests)). The Claude adapter starts its process through it; the fake ignores it; Codex never gets one per session (its one app-server has its own, from the app). |
 
-### `ProcessScope` and `ScopeOutcome` (lines 104, 115)
+### `ProcessScope` and `ScopeOutcome` (lines 121, 110)
 
 New in 0.3.0. Neutral types for "a group outside Masthead's own" (in practice a transient systemd scope made by `AgentScopes` in `server/service/scopes.ts`). The process tree stop of `proctree.ts` is unchanged; a scope adds a stop that reaches everything in the group.
 
@@ -128,11 +129,11 @@ New in 0.3.0. Neutral types for "a group outside Masthead's own" (in practice a 
 
 One team tool, bound to the agent whose session it is given to: `run(input)` closes over that agent and returns the result text. `input` is a JSON Schema object (`JSONSchema = Record<string, unknown>`).
 
-### `Content`, `TextPart`, `ImagePart` (lines 128-139)
+### `Content`, `TextPart`, `ImagePart` (lines 134-145)
 
 `Content` is a string or an array of `TextPart` (`{ type: 'text', text }`) and `ImagePart` (`{ type: 'image', mediaType, data }`, with `data` base64 **without** the `data:` prefix). Images only if `caps.images`.
 
-### `Session` (line 141)
+### `Session` (line 147)
 
 | Member | Meaning |
 |---|---|
@@ -146,7 +147,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `compact?()` | Only if `caps.compact`: compacts the session's memory between turns; resolves when done, rejects on failure. Not a turn: no `turnStarted`, `turnEnded` or text. It may be called right after `open()` (the runtime does, to tidy a finished agent): a backend still opening its session waits for it. Claude Code: the `/compact` command sent as input; Codex: `thread/compact/start` once its thread is open (also reopened, if its app-server ended meanwhile), and `turnCounted()` for the turn Codex runs for it; fake: a short pause and `compacted()`. See [Compact team](Compact-Team.md). |
 | `ended` | Settles once the backend process behind the session has fully stopped (after close or exit). |
 
-### `SessionEvents` (line 184)
+### `SessionEvents` (line 190)
 
 | Event | Semantics |
 |---|---|
@@ -167,9 +168,9 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `notice?(text)` | Optional: an info notice for the agent's transcript, in Masthead's own short words, never a CLI's output. Codex: "Codex stopped unexpectedly … It is running again, and the agent was asked to carry on." after its shared app-server was started again. The runtime adds it as a `notice` item (level `info`); a helper's also appears in the main chat, named. |
 | `turnCounted?()` | Optional: the backend ran a turn of its own that no `turnEnded` reports (Codex runs a requested compaction as a turn). The runtime adds one to `usage.turns`. |
 
-`TurnResult` (line 172): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
+`TurnResult` (line 178): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
 
-### `PermissionAsk` and `PermissionAnswer` (lines 213, 224)
+### `PermissionAsk` and `PermissionAnswer` (lines 226, 237)
 
 `PermissionAsk`: `kind` (`'command' | 'file' | 'tool' | 'question'`), `toolName`, `input`, optional `title` and `description`, `canAlways` (an "always allow" can be offered), `questions?` (for `kind: 'question'`), and `signal`, an `AbortSignal` that fires when the backend withdraws the request.
 
@@ -177,24 +178,24 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 
 ## `server/backends/registry.ts`
 
-`BackendStatus` (line 16) is `BackendInfo & { models: ModelInfo[] }`: what the page learns about one backend.
+`BackendStatus` (line 17) is `BackendInfo & { models: ModelInfo[] }`: what the page learns about one backend.
 
-`RegistryOptions` (line 18): `env`, `claude`, `findClaude`, `codex` (options, or `false` to leave Codex out) and, from 0.3.0, `extra?: Backend[]`: more backends for tests only (for example two fakes for a mixed team), each replacing one of the same id.
+`RegistryOptions` (line 19): `env`, `claude`, `findClaude`, `codex` (options, or `false` to leave Codex out) and, from 0.3.0, `extra?: Backend[]`: more backends for tests only (for example two fakes for a mixed team), each replacing one of the same id.
 
-### `class BackendRegistry` (line 32)
+### `class BackendRegistry` (line 33)
 
 | Member | Behaviour |
 |---|---|
-| constructor (line 38) | With `MASTHEAD_BACKEND=fake` but no `MASTHEAD_ALLOW_FAKE=1` it **throws** ("for tests only"). With both, it holds a `FakeBackend` (step time from `MASTHEAD_FAKE_STEP_MS`, default 20 ms here), plus the second fake program when `MASTHEAD_FAKE_SECOND` is `1` or `missing` (`secondFake()`, see [Fake backend](Source-Backend-Fake.md)) and any `extra` backends, and returns. Otherwise it holds `ClaudeBackend` (from the `ClaudeInfo` found at start-up), unless `codex: false` `CodexBackend`, and any `extra` backends. Before detection, Claude Code's status is as found at start-up (`signedIn: null`, no models) and Codex has no status at all. |
+| constructor (line 39) | With `MASTHEAD_BACKEND=fake` but no `MASTHEAD_ALLOW_FAKE=1` it **throws** ("for tests only"). With both, it holds a `FakeBackend` (step time from `MASTHEAD_FAKE_STEP_MS`, default 20 ms here), plus the second fake program when `MASTHEAD_FAKE_SECOND` is `1` or `missing` (`secondFake()`, see [Fake backend](Source-Backend-Fake.md)) and any `extra` backends, and returns. Otherwise it holds `ClaudeBackend` (from the `ClaudeInfo` found at start-up), unless `codex: false` `CodexBackend`, and any `extra` backends. Before detection, Claude Code's status is as found at start-up (`signedIn: null`, no models) and Codex has no status at all. |
 | `fake` | The `FakeBackend` when selected, else `null`. |
-| `detectAll()` (line 70) | Runs every backend's `detect()` in parallel, then `models()` for the available ones. Never throws: a failing `detect()` becomes `available: false` with its message as `error`; a failing `models()` keeps it available with a `warning` ("Its models could not be read: …"). Returns `status()`. |
-| `status()` (line 93) | Copies of every status, models included. |
-| `get(id)` (line 101) | `undefined` when the status of `id` says `available: false`. Otherwise the backend registered under `id` (also one not yet detected); with the fake selected, the main fake for any id that has no fake of its own (so a second fake detected as not signed in gives `undefined`, and every other program the main fake). Before 0.3.0 the fake answered for every id. |
-| `label(id)` (line 108) | A program's name ("Codex") as detection reported it, else the registered backend's `label`, else the id itself. `App.backendLabel()` uses it for `list_agents`. |
-| `unavailableReason(id)` (line 113) | "There is no agent backend called …" for an unknown id; else the status's `error`, or "<label> cannot be used right now." |
-| `claudeInfo()` (line 120) | Claude Code as the latest detection saw it, in the shape of the page's old `claude` field. |
-| `generatedProfiles()` (line 126) | `[codexProfile(models)]` when Codex is detected and available; `[]` with the fake or without Codex. |
-| `dispose()` (line 133) | Calls every backend's `dispose?()`, ignoring failures. `App.shutdown()` calls it. |
+| `detectAll()` (line 72) | Runs every backend's `detect()` in parallel, then `models()` for the available ones. Never throws: a failing `detect()` becomes `available: false` with its message as `error`; a failing `models()` keeps it available with a `warning` ("Its models could not be read: …"). Returns `status()`. |
+| `status()` (line 95) | Copies of every status, models included. |
+| `get(id)` (line 103) | `undefined` when the status of `id` says `available: false`. Otherwise the backend registered under `id` (also one not yet detected); with the fake selected, the main fake for any id that has no fake of its own (so a second fake detected as not signed in gives `undefined`, and every other program the main fake). Before 0.3.0 the fake answered for every id. |
+| `label(id)` (line 110) | A program's name ("Codex") as detection reported it, else the registered backend's `label`, else the id itself. `App.backendLabel()` uses it for `list_agents`. |
+| `unavailableReason(id)` (line 115) | "There is no agent backend called …" for an unknown id; else the status's `error`, or "<label> cannot be used right now." |
+| `claudeInfo()` (line 122) | Claude Code as the latest detection saw it, in the shape of the page's old `claude` field. |
+| `generatedProfiles()` (line 128) | `[codexProfile(models)]` when Codex is detected and available; `[]` with the fake or without Codex. |
+| `dispose()` (line 135) | Calls every backend's `dispose?()`, ignoring failures. `App.shutdown()` calls it. |
 
 ### When detection runs
 

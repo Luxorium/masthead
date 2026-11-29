@@ -13,6 +13,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/core/machine.ts` | [server/core/machine.ts](Source-Core-Machine.md): [Types](Source-Core-Machine.md#types), [Constants](Source-Core-Machine.md#constants), [Helpers](Source-Core-Machine.md#helpers), [step()](Source-Core-Machine.md#stepprev-ev-ctx) | [State machine](State-Machine.md) |
 | `server/core/prompts.ts` | [server/core/prompts.ts](Source-Core-Prompts.md): [withArticle](Source-Core-Prompts.md#witharticlelabel), [PromptCaps](Source-Core-Prompts.md#type-promptcaps), [systemAppend](Source-Core-Prompts.md#systemappendopts), [reportEnvelope](Source-Core-Prompts.md#reportenvelopefrom-tier-status-text), [messageEnvelope](Source-Core-Prompts.md#messageenvelopefrom-tier-text-hint), [Escaping](Source-Core-Prompts.md#escaping-private-helpers) | [Safety model](Safety-Model.md) |
 | `server/core/scheduler.ts` | [server/core/scheduler.ts](Source-Core-Scheduler.md): [SlotCancelled](Source-Core-Scheduler.md#class-slotcancelled-extends-error), [TierOff](Source-Core-Scheduler.md#class-tieroff-extends-error), [class Scheduler](Source-Core-Scheduler.md#class-scheduler) | [Slot scheduling](Slot-Scheduling.md) |
+| `server/core/tidy.ts` | [Compact team](Compact-Team.md): [When it runs](Compact-Team.md#when-it-runs), [History](Compact-Team.md#history) | [server/core/conversation.ts](Source-Core-Conversation.md#archived-helpers-and-team-compaction) |
 | `server/core/tools.ts` | [server/core/tools.ts](Source-Core-Tools.md): [TeamActions](Source-Core-Tools.md#teamactions), [teamToolDefs](Source-Core-Tools.md#teamtooldefsagent-team), [send_message and wait](Source-Core-Tools.md#send_message-and-wait) | [Team rules](Team-Rules.md) |
 
 ## Server: runtime and backends
@@ -36,7 +37,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/backends/exitreason.ts` | [server/backends/exitreason.ts](Backend-Interface.md#serverbackendsexitreasonts) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Codex backend](Source-Backend-Codex.md#process-tree-stop) |
 | `server/backends/registry.ts` | [server/backends/registry.ts](Backend-Interface.md#serverbackendsregistryts), [The generated Codex team](Source-Backend-Codex.md#the-generated-codex-team) | [Source-Backend-Codex](Source-Backend-Codex.md) |
 | `server/backends/types.ts` | [server/backends/types.ts](Backend-Interface.md#serverbackendstypests) | [Source-Runtime](Source-Runtime.md) |
-| `server/runtime/agent.ts` | [class Agent](Source-Runtime.md#class-agent-line-123), [Every rule kept from 0.1.x and where it lives now](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Agent-Life-Cycle](Agent-Life-Cycle.md) |
+| `server/runtime/agent.ts` | [class Agent](Source-Runtime.md#class-agent-line-133), [Every rule kept from 0.1.x and where it lives now](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Agent-Life-Cycle](Agent-Life-Cycle.md) |
 
 ## Server: app, transport and remote access
 
@@ -139,10 +140,12 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/state/pure.ts` | [Web Store](Source-Web-Store.md#pure-helpers-websrclibstatepurets) |  |
 | `web/src/lib/store.svelte.ts` | [Web Store](Source-Web-Store.md#web-store-websrclibstoresveltets) |  |
 | `web/src/lib/team/CompactCard.svelte` | [Web Components](Source-Web-Components.md#compactcardsvelte) |  |
+| `web/src/lib/team/CompactHistory.svelte` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
 | `web/src/lib/team/CompactProgress.svelte` | [Web Components](Source-Web-Components.md#compactprogresssvelte) |  |
 | `web/src/lib/team/Expander.svelte` | [Web Components](Source-Web-Components.md#expandersvelte) |  |
 | `web/src/lib/team/TeamOutline.svelte` | [Web Components](Source-Web-Components.md#teamoutlinesvelte) |  |
 | `web/src/lib/team/TierControls.svelte` | [Web Components](Source-Web-Components.md#tiercontrolssvelte) |  |
+| `web/src/lib/team/history.ts` | [Web Components](Source-Web-Components.md#compacthistorysvelte) | [Compact team](Compact-Team.md#history) |
 | `web/src/lib/team/outline.ts` | [Web Components](Source-Web-Components.md#outlinets) |  |
 | `web/src/lib/text.ts` | [Web Text](Source-Web-Text.md#textts) |  |
 | `web/src/lib/tiers.ts` | [Web Styles](Source-Web-Styles.md#tier-colours-tiersts) |  |
@@ -161,6 +164,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/ui.svelte.ts` | [Web Front End](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |  |
 | `web/src/lib/words.ts` | [Web Text](Source-Web-Text.md#wordsts) |  |
 | `web/src/main.ts` | [Web Front End](Source-Web-Front-End.md#the-entry-script-maints) |  |
+| `web/test/compact-history.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Web Components](Source-Web-Components.md#compacthistorysvelte) |
 | `web/test/compact.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/agent-groups.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Configuration and settings](Configuration-and-Settings.md) |
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -224,6 +228,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 |---|---|---|
 | `test/compact-app.test.ts` | [Tests](Source-Tests.md), [Source-App](Source-App.md): [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Remote access](Remote-Access.md) |
 | `test/compact.live.ts` | [Claude Code: test/compact.live.ts](Live-Tests.md#claude-code-testcompactlivets) | [Source-Runtime](Source-Runtime.md#compaction-compact) |
+| `test/tidy.test.ts` | Unit tests of the tidying triggers, a helper's own compaction and the must-nevers on the fake backend: [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Compact team](Compact-Team.md#when-it-runs) |
+| `test/tidy.live.ts` | Live test on real Claude Code (Haiku): a lead in one long turn and a repeatedly woken helper both get tidied, with low thresholds: [Live tests](Live-Tests.md) | [Compact team](Compact-Team.md#when-it-runs) |
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/ask.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [server/core/tools.ts](Source-Core-Tools.md#ask_person-servercoreaskts) |

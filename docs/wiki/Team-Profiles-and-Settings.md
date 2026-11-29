@@ -77,6 +77,7 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
   "agentMemoryLimitMb": 0,
   "keepAwake": true,
   "autoCompact": true,
+  "compactTokens": 200000,
   "defaultCwd": "/home/you"
 }
 ```
@@ -104,6 +105,7 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
 | `maxRunMinutes` | integer, clamped to 0–1440 |
 | `keepAgentProcesses` | boolean (still missing: `false`); 0.3.0 |
 | `agentMemoryLimitMb` | whole MB, clamped to 0–1,048,576, then 1–255 raised to 256; 0.3.0 |
+| `compactTokens` | integer, clamped to 20,000–2,000,000; missing becomes 200,000 (0.3.0) |
 | `leanNoticeDone` | only `true` is taken (0.3.0; optional, a missing field means "not answered yet"). Once true it stays true: a patch cannot set it back. |
 | `defaultCwd` | an absolute path for this system (`absoluteFolder()`), at most 4096 characters |
 
@@ -134,7 +136,8 @@ To go back to 0.1.x, restore `settings.json.v1.bak` as `settings.json`. A 0.1.x 
 | `keepAwake` | At once. |
 | `keepAgentProcesses` | 0.3.0, with scopes only (`AgentScopes.settingsChanged()`). For scopes made from then on (on: not bound to the service); turning it off also stops at once what was kept from before a restart and not yet woken. What happens at the next restart follows the value then. |
 | `agentMemoryLimitMb` | 0.3.0, with scopes only. At once for every running and left-over agent scope (`systemctl --user set-property --runtime`), and for every later start. Never for Codex's shared app-server. |
-| `autoCompact` | At run time: read each time the lead's turn ends (`Conversation.autoCompactOn()`), and when a compaction starts. A compaction already under way keeps its `auto` flag (card or no card). The per-conversation switch (`meta.autoCompact: false`, message `auto_compact`) can only turn it off for one conversation; see [Configuration and settings](Configuration-and-Settings.md) and [Compact team](Compact-Team.md). |
+| `autoCompact` | At run time: read at every tidying check (`Conversation.autoCompactOn()`: the lead's turn ends, reports, helpers ending, the 2-minute timer), and when a compaction starts. The lead's program window follows at its next relaunch between turns. A compaction already under way keeps its `auto` flag (card or no card). The per-conversation switch (`meta.autoCompact: false`, message `auto_compact`) can only turn it off for one conversation; see [Configuration and settings](Configuration-and-Settings.md) and [Compact team](Compact-Team.md). |
+| `compactTokens` | The thresholds read it at every check. The lead's program window (`compactTokens / 0.7`) is set at launch: a change marks the lead's process stale, so it is relaunched (same session) before its next turn. See [Compact team](Compact-Team.md#when-it-runs). |
 | `collapseReports` | Display only (the page). |
 | `defaultProfile`, `defaultCwd` | When the next conversation is started. |
 | a new profile | Can be chosen for new conversations at once. |

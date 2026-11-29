@@ -96,6 +96,12 @@ export interface SessionSpec {
   dirs?: string[];
   /** Extra environment variables. The adapter builds the process environment (no credentials added or removed). */
   env: Record<string, string | undefined>;
+  /**
+   * The memory window the program should work with, in tokens: it compacts by itself (mid-turn) near
+   * its end. Set for the lead while automatic tidying is on (server/core/tidy.ts programWindow). A
+   * backend without such a setting ignores it; the program keeps its own window.
+   */
+  memoryWindow?: number;
   /** Linux service only: the group the agent program and everything it starts run in (service/scopes.ts). */
   scope?: ProcessScope;
 }

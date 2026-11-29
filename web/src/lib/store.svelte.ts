@@ -2,6 +2,7 @@ import type {
   AgentInfo,
   AppState,
   BlobRef,
+  CompactRun,
   CompactState,
   ClientMsg,
   ConversationMeta,
@@ -178,6 +179,8 @@ export class Store {
   archivedAgents = $derived(Object.values(this.agents).filter((a) => !!a.archived).sort((a, b) => (b.archived ?? 0) - (a.archived ?? 0)));
   /** A team tidy-up (compaction) under way or just ended in the open chat; null when none. */
   compact = $state<CompactState | null>(null);
+  /** The open chat's last tidying runs, oldest first (from the snapshot, then each `compact` message). */
+  compactHistory = $state<CompactRun[]>([]);
   /** The one the person talks to: the agent nobody started. Its tier id is 'lead' only in Claude's built-in team (other teams use '<profile>:0'). */
   lead = $derived(this.agentList.find((a) => !a.parentId) ?? null);
   viewAgent = $derived((this.viewAgentId ? this.agents[this.viewAgentId] : null) ?? this.lead);
@@ -509,6 +512,7 @@ export class Store {
         for (const a of m.agents) agents[a.id] = a;
         this.agents = agents;
         this.compact = m.conv.compact ?? null;
+        this.compactHistory = m.conv.compactHistory ?? [];
         this.pending = [...this.pending.filter((p) => p.convId !== m.conv.id), ...m.pending];
         const snap = m as typeof m & { seq?: number; drafts?: Record<string, Draft & { dseq: number }> };
         if (typeof snap.seq === 'number') {
@@ -610,6 +614,7 @@ export class Store {
     this.convId = convId;
     this.viewAgentId = agentId;
     this.agents = {};
+    this.compactHistory = [];
     this.items = {};
     this.drafts = {};
     this.pages = {};
@@ -681,7 +686,10 @@ export class Store {
         return this.v2; // a version 2 tab ignores a state without `protocol`
       }
       case 'compact':
-        if (m.convId === this.convId) this.compact = (m.compact as CompactState | null) ?? null;
+        if (m.convId === this.convId) {
+          this.compact = (m.compact as CompactState | null) ?? null;
+          if (Array.isArray(m.history)) this.compactHistory = m.history as CompactRun[];
+        }
         return true;
       case 'archived':
         if (m.convId === this.convId) for (const a of m.agents as AgentInfo[]) this.agents[a.id] = a;
@@ -777,6 +785,7 @@ export class Store {
     this.convId = null;
     this.viewAgentId = null;
     this.agents = {};
+    this.compactHistory = [];
     this.items = {};
     this.drafts = {};
     this.wanted.clear();
