@@ -50,5 +50,9 @@ before they act:
 ## Managing chats
 
 - Your chats are listed on the left. **Hide chats** and **Show chats** fold the list away.
-- To rename a chat, click its title at the top of the page (**Rename**).
+- To find one, type in **Search chats** at the top of the list, or press **Needs you** or **Working**.
+- To rename a chat, click its title at the top of the page (**Rename**), or choose **Rename** in the
+  **⋯** menu beside it.
 - **Delete chat** asks **Delete?** once more before it removes it.
+- To copy an answer, save a chat as a file (**⋯** → **Export as Markdown**) or move around with the
+  keyboard, see [Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md).

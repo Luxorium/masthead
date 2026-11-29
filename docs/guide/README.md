@@ -15,10 +15,12 @@ you will see on the page.
 6. [Your account, API keys and the terms](accounts-and-terms.md): which account is used, and how to
    use an API key instead of a plan.
 7. [Tidying a long chat](tidying-a-long-chat.md)
-8. [Keeping the computer awake](keeping-awake.md)
-9. [Using Masthead from your phone](phone.md)
-10. [Updating, and where your data is kept](updating-and-your-data.md)
-11. [Troubleshooting](troubleshooting.md)
+8. [Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md):
+   search, Copy, Export as Markdown, the keys.
+9. [Keeping the computer awake](keeping-awake.md)
+10. [Using Masthead from your phone](phone.md)
+11. [Updating, and where your data is kept](updating-and-your-data.md)
+12. [Troubleshooting](troubleshooting.md)
 
 **Good to know**
 

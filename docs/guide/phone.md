@@ -71,6 +71,12 @@ access.":
 **Forget this device** signs this browser out and removes it from the computer's list. Use it on a
 phone or computer that is not yours.
 
+**Copy** under each answer is always shown on a phone (on a computer it shows when you point at the
+answer). A phone has no **?** key, so the keyboard shortcut list is in **Settings → Keyboard
+shortcuts**. **Export as Markdown**, in the **⋯** menu next to the chat's title, works on every allowed
+device, also one that may only read. See
+[Finding chats, copying, exporting and keyboard shortcuts](finding-copying-and-shortcuts.md).
+
 ## Turn it off
 
 Turn off **Allow my other devices to connect**. Masthead removes only its own entry from Tailscale;

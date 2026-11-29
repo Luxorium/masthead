@@ -112,6 +112,16 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/src/lib/TeamPanel.svelte` | [Web Components](Source-Web-Components.md#teampanelsvelte) |  |
 | `web/src/lib/Transcript.svelte` | [Web Components](Source-Web-Components.md#transcriptsvelte) |  |
 | `web/src/lib/UsageMeter.svelte` | [Web Components](Source-Web-Components.md#usagemetersvelte) |  |
+| `web/src/lib/find/ChatMenu.svelte` | [Web Components](Source-Web-Components.md#chatmenusvelte) | [Web Front End](Source-Web-Front-End.md#signed-in-layout) |
+| `web/src/lib/find/ChatSearch.svelte` | [Web Components](Source-Web-Components.md#chatsearchsvelte) | [Sidebar](Source-Web-Components.md#sidebarsvelte) |
+| `web/src/lib/find/CopyAnswer.svelte` | [Web Components](Source-Web-Components.md#copyanswersvelte) | [Transcript items](Source-Web-Components.md#transcript-items) |
+| `web/src/lib/find/FindLayer.svelte` | [Web Components](Source-Web-Components.md#findlayersvelte) | [Accessibility](Source-Web-Front-End.md#accessibility) |
+| `web/src/lib/find/ShortcutsDialog.svelte` | [Web Components](Source-Web-Components.md#shortcutsdialogsvelte) | [SettingsView](Source-Web-Settings-and-Remote.md#settingsviewsvelte) |
+| `web/src/lib/find/clipboard.ts` | [Web Components](Source-Web-Components.md#clipboardts) | [markdown.ts](Source-Web-Front-End.md#rendering-markdown-safely-markdownts) |
+| `web/src/lib/find/exportChat.ts` | [Web Components](Source-Web-Components.md#exportchatts) | [Paged transcripts](Source-Web-Store.md#paged-transcripts) |
+| `web/src/lib/find/filter.ts` | [Web Components](Source-Web-Components.md#filterts) | [Sidebar](Source-Web-Components.md#sidebarsvelte), [Layout (`App.svelte`)](Source-Web-Front-End.md#layout-appsvelte) |
+| `web/src/lib/find/find.svelte.ts` | [Web Components](Source-Web-Components.md#findsveltets) | [Simple and Advanced (`ui.svelte.ts`)](Source-Web-Front-End.md#simple-and-advanced-uisveltets) |
+| `web/src/lib/find/keys.ts` | [Web Components](Source-Web-Components.md#keysts) | [Shortcut rules](Source-Web-Components.md#finding-copying-and-shortcuts-find), [Accessibility](Source-Web-Front-End.md#accessibility) |
 | `web/src/lib/images.ts` | [Web Images](Source-Web-Images.md#imagests) |  |
 | `web/src/lib/images/ImageViewer.svelte` | [Web Images](Source-Web-Images.md#imageviewersvelte) |  |
 | `web/src/lib/images/Thumbs.svelte` | [Web Images](Source-Web-Images.md#thumbssvelte) |  |
@@ -155,6 +165,10 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `web/test/device.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/no-inline-text.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/draft.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
+| `web/test/find-components.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-export.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-filter.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
+| `web/test/find-keys.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `web/test/markdown.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/permission-card.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
 | `web/test/pure.test.ts` | [Web Tests](Source-Web-Tests.md#test-files) |  |
@@ -209,6 +223,7 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/compact-app.test.ts` | [Tests](Source-Tests.md), [Source-App](Source-App.md): [compaction](Source-App.md#compact-and-the-compaction-hooks) | [Remote access](Remote-Access.md) |
 | `test/compact.live.ts` | [Claude Code: test/compact.live.ts](Live-Tests.md#claude-code-testcompactlivets) | [Source-Runtime](Source-Runtime.md#compaction-compact) |
 | `test/ui.e2e.mjs` | [Web tests](Source-Web-Tests.md) | [Tests](Source-Tests.md) |
+| `test/find.e2e.mjs` | [Web tests](Source-Web-Tests.md#browser-test-testuie2emjs) | [Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find) |
 | `test/agent.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |
 | `test/awake-app.test.ts` | [Server tests (`npm test`)](Source-Tests.md#server-tests-npm-test) | [Source-Tests](Source-Tests.md) |

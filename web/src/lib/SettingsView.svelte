@@ -11,6 +11,7 @@
   import RemoteSection from './remote/RemoteSection.svelte';
   import BackendsSection from './settings/BackendsSection.svelte';
   import ProfilesSection from './settings/ProfilesSection.svelte';
+  import { find } from './find/find.svelte.ts';
 
   /** Choices for the longest a helper may work, in minutes; 0 is no limit. */
   const RUN_LIMITS = [0, 15, 30, 60, 120, 240];
@@ -129,6 +130,12 @@
             <option value="dark">{T.settings.themeDark}</option>
           </select>
         </label>
+      </section>
+
+      <section class="group" aria-labelledby="set-keys">
+        <!-- The keyboard shortcut list, also for devices without a "?" key (web/src/lib/find). -->
+        <h2 id="set-keys">{T.find.shortcuts}</h2>
+        <button class="btn" onclick={() => (find.shortcutsOpen = true)}>{T.find.showShortcuts}</button>
       </section>
 
       <section class="group" aria-labelledby="set-about">

@@ -32,6 +32,7 @@ It exports one object, `T` (declared `as const`), and two functions. Entries are
 | `folder` | The folder picker |
 | `wants` | The "wants to …" phrase per tool on approval cards |
 | `errors` | `notConnected` |
+| `find` | Chat search and filters ("Search chats", "Clear search", "Show only", "Needs you", "Working", "No chats match.", "Show all chats", `shown(n)` for the live region), Copy under an answer ("Copy", "Copy this answer", "Copied", "Couldn't copy" and its longer tip), the ⋯ menu ("Chat options", "Rename", "Export as Markdown", "Preparing…", `exported(file)`), `opened(title)` for j and k, the exported file's words (`untitled`, `fileFallback` "chat", Folder, Started, Exported, Helper's chat, the incomplete line, You, Problem:, `mdPictures(n)`), and the shortcut list ("Keyboard shortcuts", "Show keyboard shortcuts", "Use single-key shortcuts" with its help line, the note, and `keys`, an array of `{ key, what }` with `spoken` for ↑). Code-block Copy in `markdown.ts` uses `copied`, `copyFailedShort` and `copy` too ([Finding, copying and shortcuts](Source-Web-Components.md#finding-copying-and-shortcuts-find)). |
 
 Three private helpers: `plural(n, one, many)`; `roleWord(role)`, a device role in the page's words ("everything", "answer approvals and stop work", "read only") for the audit lines; and `when(ts)`, a short local date and time (also exposed as `T.remote.when`).
 
@@ -45,7 +46,7 @@ The plain words follow the plan's table (`docs/plans/0.2.0/web.md` 0.4): "main a
 
 ### Words outside `text.ts`
 
-`web/test/no-inline-text.test.ts` scans the markup of every `.svelte` file (text between tags and the `aria-label`, `title`, `placeholder` and `alt` attributes) and fails on English written inline; only "Masthead" and "Copy" are allowed ([Page tests](Source-Web-Tests.md#test-files)). It does not read scripts, so a few words are still set in TypeScript: `markdown.ts` ("Copy", "Copied" on code blocks), `RemoteSignIn` (its "this device" default), `images.ts` (the upload failure) and `store.send()` (its own not-connected sentence). The jargon test does not see these.
+`web/test/no-inline-text.test.ts` scans the markup of every `.svelte` file (text between tags and the `aria-label`, `title`, `placeholder` and `alt` attributes) and fails on English written inline; only "Masthead" and "Copy" are allowed ([Page tests](Source-Web-Tests.md#test-files)). It does not read scripts, so a few words are still set in TypeScript: `markdown.ts` ("Copy" in the code-block HTML; "Copied" and "Couldn't copy" now come from `T.find`), `RemoteSignIn` (its "this device" default), `images.ts` (the upload failure) and `store.send()` (its own not-connected sentence). The jargon test does not see these.
 
 ### `friendlyError`
 

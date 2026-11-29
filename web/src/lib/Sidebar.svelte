@@ -1,5 +1,7 @@
 <script lang="ts">
   import SettingsMenu from './SettingsMenu.svelte';
+  import ChatSearch from './find/ChatSearch.svelte';
+  import { find } from './find/find.svelte.ts';
   import UsageMeter from './UsageMeter.svelte';
   import { store } from './store.svelte.ts';
   import { T } from './text.ts';
@@ -37,9 +39,13 @@
   </button>
   {/if}
 
+  {#if store.conversations.length > 0}
+    <!-- Search and the Needs you / Working filters (web/src/lib/find): only once there are chats to find. -->
+    <ChatSearch />
+  {/if}
   <div class="label" id="chats-label">{T.shell.chats}</div>
   <nav aria-labelledby="chats-label">
-    {#each store.conversations as c (c.id)}
+    {#each find.shown as c (c.id)}
       <div class="row" class:active={c.id === store.convId}>
         <button class="open" onclick={() => { store.open(c.id); onpick?.(); }} title={c.title}>
           {#if c.busy}<span class="dot running" role="img" aria-label={T.shell.working}></span>{/if}
@@ -53,7 +59,12 @@
         {/if}
       </div>
     {:else}
-      <p class="empty">{T.shell.noChats}</p>
+      {#if store.conversations.length > 0}
+        <p class="empty">{T.find.noMatch}</p>
+        <button class="btn show-all" onclick={() => find.clear()}>{T.find.showAll}</button>
+      {:else}
+        <p class="empty">{T.shell.noChats}</p>
+      {/if}
     {/each}
   </nav>
 
@@ -205,6 +216,10 @@
     padding: 4px 10px;
     color: var(--muted);
     font-size: 13.5px;
+  }
+  .show-all {
+    margin: 0 10px;
+    font-size: 13px;
   }
   .foot {
     display: flex;
