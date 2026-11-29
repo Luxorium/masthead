@@ -576,6 +576,17 @@ export const T = {
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
   },
 
+  /** The message box's menus: `/` for commands, `@` for files. */
+  menus: {
+    commands: 'Commands',
+    files: 'Files in this chat’s folder',
+    looking: 'Looking…',
+    lookingCommands: 'Looking for more commands…',
+    noFiles: 'No matching files',
+    more: 'More files match: keep typing to narrow it down',
+    found: (n: number) => (n === 1 ? '1 suggestion' : `${n} suggestions`),
+  },
+
   errors: {
     notConnected: "Masthead isn't answering. Check that it is running, then try again.",
   },

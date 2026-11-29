@@ -1,0 +1,142 @@
+// The state behind the message box's menus: which one is open, its rows, the highlighted row, and the
+// requests for the agent program's commands and for files (shared/composer.ts). One per message box;
+// the parent remounts the box for each chat and agent, so nothing here outlives its target.
+import type { AgentCommand, CommandsReply, FilesReply } from '../../../../shared/composer.ts';
+import { store } from '../store.svelte.ts';
+import { T } from '../text.ts';
+import { filterCommands, splitPath, triggerAt, type Trigger } from './suggest.ts';
+
+export interface MenuItem {
+  key: string;
+  /** What choosing it puts in the box. */
+  insert: string;
+  label: string;
+  detail: string;
+  hint?: string;
+}
+
+/** Who the box writes to, and Masthead's own commands for them. */
+export interface MenuTarget {
+  convId: string | null;
+  agentId?: string;
+  cwd?: string;
+  profile?: string;
+  own: AgentCommand[];
+}
+
+/** Typing pauses this long before files are searched. */
+const FILE_DELAY_MS = 90;
+/** A list asked for and not answered by then (a dropped connection) is asked again. */
+const ASK_AGAIN_MS = 6_000;
+
+export class ComposerMenus {
+  trigger = $state<Trigger | null>(null);
+  active = $state(0);
+  /** The agent program's commands; null until they arrive. */
+  program = $state<AgentCommand[] | null>(null);
+  files = $state<{ query: string; files: string[]; more: boolean; error?: string } | null>(null);
+  /** Esc closed the menu for the word starting here; it opens again for another word. */
+  private dismissed = $state<{ kind: Trigger['kind']; start: number } | null>(null);
+  private commandsAsked: { key: string; at: number; ref: string } | null = null;
+  private fileRef: string | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private stops: Array<() => void> = [];
+
+  constructor(private target: () => MenuTarget) {
+    this.stops.push(store.listen('commands', (m) => this.gotCommands(m as unknown as CommandsReply)));
+    this.stops.push(store.listen('files', (m) => this.gotFiles(m as unknown as FilesReply)));
+  }
+
+  destroy(): void {
+    for (const stop of this.stops) stop();
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  items = $derived.by((): MenuItem[] => {
+    const t = this.trigger;
+    if (!t) return [];
+    if (t.kind === 'command') {
+      const all = [...this.target().own, ...(this.program ?? [])];
+      return filterCommands(all, t.query).map((c) => ({ key: c.insert, insert: c.insert, label: c.insert, detail: c.description, ...(c.hint ? { hint: c.hint } : {}) }));
+    }
+    return (this.files?.files ?? []).map((path) => {
+      const { name, dir } = splitPath(path);
+      return { key: path, insert: `@${path}`, label: name, detail: dir };
+    });
+  });
+
+  open = $derived(
+    !!this.trigger &&
+      !(this.dismissed && this.dismissed.kind === this.trigger.kind && this.dismissed.start === this.trigger.start) &&
+      (this.items.length > 0 || this.trigger.kind === 'file' || this.program === null),
+  );
+
+  /** One line under the rows: still looking, nothing found, or more than shown. */
+  status = $derived.by((): string => {
+    const t = this.trigger;
+    if (!t) return '';
+    if (t.kind === 'command') return this.program === null ? T.menus.lookingCommands : '';
+    if (!this.files) return T.menus.looking;
+    if (this.files.files.length === 0) return this.files.query === t.query ? T.menus.noFiles : T.menus.looking;
+    return this.files.more ? T.menus.more : '';
+  });
+
+  /** After the text or the caret changed. */
+  update(text: string, caret: number): void {
+    const t = triggerAt(text, caret);
+    if (this.dismissed && (!t || t.kind !== this.dismissed.kind || t.start !== this.dismissed.start)) this.dismissed = null;
+    if (t?.kind !== this.trigger?.kind || t?.query !== this.trigger?.query) this.active = 0;
+    this.trigger = t;
+    if (!t || this.dismissed) return;
+    if (t.kind === 'command') this.askCommands();
+    else this.askFiles(t.query);
+  }
+
+  close(): void {
+    this.trigger = null;
+  }
+
+  dismiss(): void {
+    if (this.trigger) this.dismissed = { kind: this.trigger.kind, start: this.trigger.start };
+  }
+
+  move(by: number): void {
+    const n = this.items.length;
+    if (n) this.active = (this.active + by + n) % n;
+  }
+
+  private askCommands(): void {
+    const { convId, agentId, cwd, profile } = this.target();
+    const key = JSON.stringify([convId, agentId, cwd, profile]);
+    const asked = this.commandsAsked;
+    if (asked && asked.key === key && (this.program !== null || Date.now() - asked.at < ASK_AGAIN_MS)) return;
+    if (asked && asked.key !== key) this.program = null;
+    if (!store.connected) return;
+    const ref = crypto.randomUUID();
+    this.commandsAsked = { key, at: Date.now(), ref };
+    store.request({ t: 'commands', convId, ...(agentId ? { agentId } : {}), ...(convId ? {} : { cwd, ...(profile ? { profile } : {}) }), ref });
+  }
+
+  private gotCommands(m: CommandsReply): void {
+    if (m.ref && m.ref === this.commandsAsked?.ref) this.program = Array.isArray(m.commands) ? m.commands : [];
+  }
+
+  private askFiles(query: string): void {
+    if (this.files && this.files.query === query) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!store.connected) return;
+      const { convId, cwd } = this.target();
+      const ref = crypto.randomUUID();
+      this.fileRef = ref;
+      store.request({ t: 'files', convId, ...(convId ? {} : { cwd }), query, ref });
+    }, FILE_DELAY_MS);
+  }
+
+  private gotFiles(m: FilesReply): void {
+    if (!m.ref || m.ref !== this.fileRef) return;
+    this.files = { query: m.query, files: Array.isArray(m.files) ? m.files : [], more: !!m.more, ...(m.error ? { error: m.error } : {}) };
+    if (this.active >= this.files.files.length) this.active = 0;
+  }
+}

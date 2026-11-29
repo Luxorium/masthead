@@ -10,6 +10,10 @@
   import { shortPath, store } from './store.svelte.ts';
   import { askWords, T } from './text.ts';
   import { ui } from './ui.svelte.ts';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import SuggestMenu from './composer/SuggestMenu.svelte';
+  import { ComposerMenus } from './composer/menus.svelte.ts';
+  import { applyChoice } from './composer/suggest.ts';
 
   const MAX_IMAGES = 8;
   /** Base64 grows by a third; this keeps a full message well under the server's 48 MB socket limit. */
@@ -72,18 +76,61 @@
 
   const totalBytes = () => draft.images.reduce((n, img) => n + img.size, 0);
 
-  /** The one command for now: shown while the person types "/" in a chat with a team, sent as typed. */
-  const slash = $derived(!isNew && !direct && draft.text.startsWith('/') && !draft.text.includes(' ') && T.compact.slashCompact.startsWith(draft.text));
-  function useSlash() {
-    draft.text = `${T.compact.slashCompact} `;
+  // The menus: `/` at the start lists Masthead's own commands (/compact, to the lead of a chat that has
+  // started) and those of the agent's program; `@` lists files in the chat's folder (composer/).
+  const own = $derived(!isNew && !direct ? [{ name: 'compact', insert: T.compact.slashCompact, description: T.compact.slashCompactHelp }] : []);
+  const menus = new ComposerMenus(() => ({
+    convId: store.convId,
+    ...(direct && agent ? { agentId: agent.id } : {}),
+    ...(isNew ? { cwd: store.newCwd, ...(store.newProfile ? { profile: store.newProfile } : {}) } : {}),
+    own,
+  }));
+  onDestroy(() => menus.destroy());
+  const menuId = `menu-${Math.random().toString(36).slice(2, 10)}`;
+
+  function caretMoved() {
+    if (area) menus.update(draft.text, area.selectionStart ?? draft.text.length);
+  }
+  $effect(() => {
+    void draft.text;
+    untrack(caretMoved);
+  });
+
+  async function pick(i: number) {
+    const item = menus.items[i];
+    const t = menus.trigger;
+    if (!item || !t) return;
+    const next = applyChoice(draft.text, t, item.insert);
+    draft.text = next.text;
+    await tick();
     area?.focus();
+    area?.setSelectionRange(next.caret, next.caret);
+    caretMoved();
   }
 
   function onKey(e: KeyboardEvent) {
-    if (slash && (e.key === 'Tab' || (e.key === 'Enter' && draft.text !== T.compact.slashCompact))) {
-      e.preventDefault();
-      useSlash();
-      return;
+    if (menus.open && !e.isComposing) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (menus.items.length) {
+          e.preventDefault();
+          menus.move(e.key === 'ArrowDown' ? 1 : -1);
+          return;
+        }
+      } else if (e.key === 'Escape') {
+        // Leaves what was typed as it is.
+        e.preventDefault();
+        e.stopPropagation();
+        menus.dismiss();
+        return;
+      } else if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) {
+        const item = menus.items[menus.active];
+        // Enter on a command typed out in full sends it; otherwise Enter and Tab choose the highlighted row.
+        if (item && !(e.key === 'Enter' && menus.trigger?.kind === 'command' && draft.text.trim() === item.insert)) {
+          e.preventDefault();
+          void pick(menus.active);
+          return;
+        }
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -212,13 +259,18 @@
     {/if}
   </div>
 {/if}
-{#if slash}
-  <div class="slash" role="listbox" aria-label={T.compact.slashHint}>
-    <button role="option" aria-selected="true" class="slash-item" onclick={useSlash}>
-      <b>{T.compact.slashCompact}</b> <span>{T.compact.slashCompactHelp}</span>
-    </button>
-  </div>
+{#if menus.open && menus.trigger}
+  <SuggestMenu
+    id={menuId}
+    label={menus.trigger.kind === 'command' ? T.menus.commands : T.menus.files}
+    items={menus.items}
+    active={menus.active}
+    status={menus.status}
+    onpick={(i) => void pick(i)}
+    onhover={(i) => (menus.active = i)}
+  />
 {/if}
+<p class="sr-only" aria-live="polite">{menus.open && menus.items.length ? T.menus.found(menus.items.length) : ''}</p>
 <div
   class="composer {direct && agent ? `direct ${tierClass(store.settings, agent.tier)}` : ''}"
   class:dragging
@@ -245,7 +297,22 @@
       void addFiles(e.currentTarget.files ?? []);
       e.currentTarget.value = '';
     }} />
-    <textarea id="message" bind:this={area} bind:value={draft.text} rows="1" {placeholder} onkeydown={onKey} onpaste={onPaste}></textarea>
+    <textarea
+      id="message"
+      bind:this={area}
+      bind:value={draft.text}
+      rows="1"
+      {placeholder}
+      aria-autocomplete="list"
+      aria-controls={menus.open && menus.items.length ? menuId : undefined}
+      aria-activedescendant={menus.open && menus.items[menus.active] ? `${menuId}-${menus.active}` : undefined}
+      onkeydown={onKey}
+      onkeyup={caretMoved}
+      onclick={caretMoved}
+      onfocus={caretMoved}
+      onblur={() => menus.close()}
+      onpaste={onPaste}
+    ></textarea>
     {#if leadBusy && !direct && !draft.text.trim() && draft.images.length === 0}
       <button class="round stop" onclick={() => store.convId && store.send({ t: 'interrupt', convId: store.convId })} title={T.composer.stopTitle} aria-label={T.composer.stop}>■</button>
     {:else}
@@ -303,32 +370,6 @@
     margin: 0 6px 6px;
     font-size: 12.5px;
     color: var(--muted);
-  }
-  .slash {
-    margin: 0 6px 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: 10px;
-    background: var(--raised);
-    box-shadow: var(--shadow);
-    overflow: hidden;
-  }
-  .slash-item {
-    display: block;
-    width: 100%;
-    padding: 8px 12px;
-    text-align: left;
-    font-size: 13.5px;
-  }
-  .slash-item span {
-    color: var(--muted);
-  }
-  .slash-item:hover {
-    background: var(--accent-soft);
-  }
-  @media (pointer: coarse) {
-    .slash-item {
-      min-height: 44px;
-    }
   }
   .composer {
     border: 1px solid var(--border-strong);
