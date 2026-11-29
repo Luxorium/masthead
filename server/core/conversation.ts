@@ -700,11 +700,11 @@ export class Conversation implements AgentHost, TeamActions {
   settings(): Settings {
     return this.host.settings();
   }
-  /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
   /** Whether `text` starts with a command `agent`'s program runs (a path such as /tmp is not one). */
   isCommand(agent: Agent, text: string): boolean {
     return this.host.isCommand?.(this.backendId(agent), this.meta.cwd, text) ?? false;
   }
+  /** The program an agent runs on: its own (fixed when it was created), else its tier's. */
   backendId(agent: Agent): string {
     return agent.info.backend || this.spec(agent.tier).backend;
   }

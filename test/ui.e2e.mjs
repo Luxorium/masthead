@@ -862,6 +862,11 @@ try {
     const refused = await page.locator('.toast', { hasText: /^\/model isn’t available in Masthead\./ }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
     check('menus: a refused command is not sent and says why', refused && (await page.locator('.user .bubble').count()) === bubbles);
     check('menus: the refused text goes back into the box', await page.waitForFunction(() => (document.getElementById('message'))?.value === '/model fake-small', null, { timeout: 5_000 }).then(() => true, () => false));
+    const withPath = '/docs/plan-notes.md needs an update';
+    await mbox.fill(withPath);
+    await mbox.press('Enter');
+    await page.locator('.user .bubble').getByText(withPath, { exact: true }).waitFor({ timeout: 5_000 });
+    check('menus: a message starting with a path is sent as typed', (await mbox.inputValue()) === '');
     // The @ menu: fuzzy search, a tap chooses, Esc leaves the @ as typed.
     await mbox.fill('');
     await mbox.pressSequentially('Read @plan');

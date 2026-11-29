@@ -233,7 +233,7 @@ export class CodexBackend implements Backend {
   /** Its skills for a folder, run by `$name` (./skills.ts). Starts the shared app-server if it is not running. */
   async commands(cwd: string): Promise<BackendCommand[]> {
     const server = await this.ensureServer(this.env);
-    const r: SkillsListResponse = await server.peer.request('skills/list', { cwds: [cwd] } satisfies SkillsListParams);
+    const r: SkillsListResponse = await server.peer.request('skills/list', { cwds: [cwd], forceReload: true } satisfies SkillsListParams);
     return fromSkills(r, cwd);
   }
 

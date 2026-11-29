@@ -139,6 +139,7 @@ describe('the / menu', () => {
   it('a helper written to directly gets its own program’s commands, without /compact', async () => {
     openChat('helper');
     render(Composer);
+    expect(screen.getByRole('textbox', { name: 'Message to Bravo' })).toBe(box());
     await type('/');
     expect(sent.find((m) => m.t === 'commands')).toMatchObject({ convId: 'c', agentId: 'B' });
     reply('commands', { agentId: 'B', commands: [{ name: 'skill', insert: '$skill', description: 'A Codex skill' }] });
@@ -146,6 +147,18 @@ describe('the / menu', () => {
     expect(screen.getAllByRole('option').map((o) => o.querySelector('.label')?.textContent)).toEqual(['$skill']);
     await key('Enter');
     expect(box().value).toBe('$skill ');
+  });
+
+  it('Enter sends a slash-leading path even if a command name matches it fuzzily', async () => {
+    const send = vi.spyOn(store, 'sendMessage').mockImplementation(() => true);
+    vi.spyOn(store, 'canRun', 'get').mockReturnValue(true);
+    render(Composer);
+    await type('/tmp');
+    reply('commands', { agentId: 'L', commands: [{ name: 'template', insert: '/template', description: 'Use a template' }] });
+    await tick();
+    expect(screen.getByRole('option').textContent).toContain('/template');
+    await key('Enter');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('a program with no commands of its own leaves the menu closed for a helper', async () => {
@@ -182,7 +195,7 @@ describe('the @ menu', () => {
     const list = screen.getByRole('listbox', { name: 'Files in this chat’s folder' });
     expect(list.textContent).toContain('main.ts');
     expect(list.textContent).toContain('src');
-    expect(screen.getByText(/More files match/)).toBeTruthy();
+    expect(screen.getByText('More files match: keep typing to narrow it down')).toBeTruthy();
     await key('Enter');
     expect(box().value).toBe('look at @src/main.ts ');
     // A name from disk with a direction-changing character shows it as a mark; the inserted path stays exact.
@@ -213,6 +226,71 @@ describe('the @ menu', () => {
     store.receive({ t: 'files', convId: 'c', query: 'a', files: ['old.txt'], ref: first.ref } as never);
     await tick();
     expect(screen.queryByText('old.txt')).toBeNull();
+  });
+
+  it('clears old choices immediately, rejects replies during debounce, and cancels a superseded timer', async () => {
+    render(Composer);
+    await type('@a');
+    await new Promise((r) => setTimeout(r, 120));
+    const first = sent.find((m) => m.t === 'files')!;
+    reply('files', { query: 'a', files: ['apple.txt'] });
+    await tick();
+    expect(screen.getByRole('option').textContent).toContain('apple.txt');
+    await type('@ab');
+    expect(screen.queryByRole('option')).toBeNull();
+    store.receive({ t: 'files', convId: 'c', query: 'a', files: ['old.txt'], ref: first.ref } as never);
+    await tick();
+    expect(screen.queryByText('old.txt')).toBeNull();
+    // Returning to the cached query must cancel the outstanding debounce for ab.
+    await type('@a');
+    expect(screen.getByRole('option').textContent).toContain('apple.txt');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(sent.filter((m) => m.t === 'files')).toHaveLength(1);
+  });
+
+  it('searches the new chat folder again and rejects answers from the old folder', async () => {
+    store.convId = null;
+    store.newCwd = '/work/one';
+    render(Composer);
+    await type('@a');
+    await new Promise((r) => setTimeout(r, 120));
+    const first = sent.find((m) => m.t === 'files')!;
+    expect(first).toMatchObject({ cwd: '/work/one', query: 'a' });
+    reply('files', { convId: null, query: 'a', files: ['one.txt'] });
+    await tick();
+    expect(screen.getByRole('option').textContent).toContain('one.txt');
+    store.newCwd = '/work/two';
+    await tick();
+    expect(screen.queryByRole('option')).toBeNull();
+    store.receive({ t: 'files', convId: null, query: 'a', files: ['old.txt'], ref: first.ref } as never);
+    await tick();
+    expect(screen.queryByText('old.txt')).toBeNull();
+    await new Promise((r) => setTimeout(r, 120));
+    const second = sent.filter((m) => m.t === 'files').at(-1)!;
+    expect(second).toMatchObject({ cwd: '/work/two', query: 'a' });
+    store.newCwd = '/work/three';
+    await tick();
+    store.receive({ t: 'files', convId: null, query: 'a', files: ['two.txt'], ref: second.ref } as never);
+    await tick();
+    expect(screen.queryByRole('option')).toBeNull();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(sent.filter((m) => m.t === 'files').at(-1)).toMatchObject({ cwd: '/work/three', query: 'a' });
+    reply('files', { convId: null, query: 'a', files: ['three.txt'] });
+    await tick();
+    expect(screen.getByRole('option').textContent).toContain('three.txt');
+  });
+
+  it('names the message box and announces file search status and errors', async () => {
+    render(Composer);
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(box());
+    await type('@a');
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toContain('Looking');
+    await new Promise((r) => setTimeout(r, 120));
+    reply('files', { query: 'a', files: [], error: 'Permission denied' });
+    await tick();
+    expect(screen.getByText('Could not search files: Permission denied')).toBeTruthy();
+    expect(screen.queryByText('No matching files')).toBeNull();
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toContain('Permission denied');
   });
 });
 

@@ -93,7 +93,8 @@
   }
   $effect(() => {
     void draft.text;
-    untrack(caretMoved);
+    if (isNew) void store.newCwd;
+    if (document.activeElement === area) untrack(caretMoved);
   });
 
   async function pick(i: number) {
@@ -124,8 +125,11 @@
         return;
       } else if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) {
         const item = menus.items[menus.active];
-        // Enter on a command typed out in full sends it; otherwise Enter and Tab choose the highlighted row.
-        if (item && !(e.key === 'Enter' && menus.trigger?.kind === 'command' && draft.text.trim() === item.insert)) {
+        const trigger = menus.trigger;
+        // A fuzzy command suggestion must not replace a typed slash-leading word on Send.
+        const choose = e.key === 'Tab' || trigger?.kind === 'file' || !trigger?.query
+          || (menus.navigated && draft.text.trim() !== item?.insert);
+        if (item && choose) {
           e.preventDefault();
           void pick(menus.active);
           return;
@@ -271,7 +275,7 @@
     onhover={(i) => (menus.active = i)}
   />
 {/if}
-<p class="sr-only" aria-live="polite">{menus.open && menus.items.length ? T.menus.found(menus.items.length) : ''}</p>
+<p class="sr-only" aria-live="polite">{menus.open ? T.menus.announcement([menus.items.length ? T.menus.found(menus.items.length) : '', menus.status].filter(Boolean).join('. ')) : ''}</p>
 <div
   class="composer {direct && agent ? `direct ${tierClass(store.settings, agent.tier)}` : ''}"
   class:dragging
@@ -304,6 +308,7 @@
       bind:value={draft.text}
       rows="1"
       {placeholder}
+      aria-label={direct && agent ? T.composer.labelTo(displayName(agent.name)) : T.composer.label}
       aria-autocomplete="list"
       aria-controls={menus.open && menus.items.length ? menuId : undefined}
       aria-activedescendant={menus.open && menus.items[menus.active] ? `${menuId}-${menus.active}` : undefined}

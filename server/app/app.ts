@@ -110,6 +110,9 @@ export class App implements ConversationHost {
   readonly registry: BackendRegistry;
   /** The agent programs' commands for the message box's `/` menu, and the check on sent ones. */
   readonly commands = new ComposerCommands();
+  /** Keep writes to one chat in order while a command's program is being checked. */
+  private pendingSends = new Map<string | Client, Promise<void>>();
+  private shuttingDown = false;
 
   /**
    * `settingsFile` is where changes to the settings are written. Tests pass their own file so they
@@ -216,7 +219,6 @@ export class App implements ConversationHost {
     return this.registry.get(backendId ?? findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
   }
 
-  /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
   /** Whether `text` starts with a command program `backendId` runs in `cwd` (ConversationHost; app/composer.ts). */
   isCommand(backendId: string, cwd: string, text: string): boolean {
     // The backend that runs it (the registry may stand one in for another, e.g. the test program).
@@ -224,6 +226,7 @@ export class App implements ConversationHost {
     return !!backend && this.commands.isCommand(backend.id, cwd, text);
   }
 
+  /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
   backendProblem(backendId: string): string | undefined {
     return this.registry.get(backendId) ? undefined : this.registry.unavailableReason(backendId);
   }
@@ -433,6 +436,7 @@ export class App implements ConversationHost {
   }
 
   shutdown(): void {
+    this.shuttingDown = true;
     this.awake?.stop();
     // First, so stopping each agent below does not stop the programs keepAgentProcesses keeps.
     this.scopes?.shutdown();
@@ -526,6 +530,10 @@ export class App implements ConversationHost {
 
   /** Handles one message from a browser tab. Anything malformed is answered with an error, never thrown. */
   handle(client: Client, raw: unknown): void {
+    const fail = (error: unknown) => {
+      const ref = (raw as { ref?: unknown } | null)?.ref;
+      this.hub.error(client, error, typeof ref === 'string' ? ref.slice(0, 80) : undefined);
+    };
     try {
       const msg = raw as Record<string, unknown> | null;
       if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') throw new Error('Malformed message.');
@@ -541,10 +549,26 @@ export class App implements ConversationHost {
       }
       if (this.remoteMessage(client, msg)) return;
       if (this.composerMessage(client, msg)) return;
-      this.dispatch(client, raw as ClientMsg);
+      if (msg.t !== 'send') {
+        this.dispatch(client, raw as ClientMsg);
+        return;
+      }
+      const key = typeof msg.convId === 'string' ? msg.convId : client;
+      const send = () => {
+        if (this.shuttingDown) return;
+        this.hub.admit(client, msg as { t: string; convId?: unknown });
+        return this.dispatch(client, raw as ClientMsg);
+      };
+      const previous = this.pendingSends.get(key);
+      const result = previous ? previous.then(send) : this.dispatch(client, raw as ClientMsg);
+      if (result) {
+        const pending = result.catch(fail).finally(() => {
+          if (this.pendingSends.get(key) === pending) this.pendingSends.delete(key);
+        });
+        this.pendingSends.set(key, pending);
+      }
     } catch (e) {
-      const ref = (raw as { ref?: unknown } | null)?.ref;
-      this.hub.error(client, e, typeof ref === 'string' ? ref.slice(0, 80) : undefined);
+      fail(e);
     }
   }
 
@@ -584,8 +608,10 @@ export class App implements ConversationHost {
     return true;
   }
 
-  /** A message that starts with a command the team rules do not pass is refused with one line (core/commands.ts). */
-  private refuseCommand(backend: Backend | undefined, cwd: string, text: string): void {
+  /** Wait for discovery when needed; refuse a gated command with one line before sending anything. */
+  private checkCommand(backend: Backend | undefined, cwd: string, text: string): Promise<unknown> | undefined {
+    const pending = this.commands.prepare(backend, cwd, text);
+    if (pending) return pending;
     const why = this.commands.refusal(backend, cwd, text);
     if (why) throw new ClientError('refused', why);
   }
@@ -725,7 +751,7 @@ export class App implements ConversationHost {
     return conv;
   }
 
-  private dispatch(client: Client, msg: ClientMsg): void {
+  private dispatch(client: Client, msg: ClientMsg): void | Promise<void> {
     if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') throw new Error('Malformed message.');
     switch (msg.t) {
       case 'hello':
@@ -758,11 +784,18 @@ export class App implements ConversationHost {
         return;
       }
       case 'send': {
+        if (this.shuttingDown) return;
         const text = typeof msg.text === 'string' ? msg.text : '';
         let images = this.checkImages(msg.images);
         const sentRefs = (msg as { blobs?: unknown }).blobs;
         if (!text.trim() && images.length === 0 && !(Array.isArray(sentRefs) && sentRefs.length)) throw new Error('The message is empty.');
         if (text.length > MAX_TEXT) throw new ClientError('too_large', 'The message is too long.');
+        const resumeSend = () => {
+          if (this.shuttingDown) return;
+          this.hub.admit(client, msg);
+          return this.dispatch(client, msg);
+        };
+        const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
         let conv: Conversation;
         let firstRefs: BlobRef[] | undefined;
         if (msg.convId === null || msg.convId === undefined) {
@@ -774,8 +807,10 @@ export class App implements ConversationHost {
           if (typeof wanted === 'string' && profile !== wanted) throw new ClientError('not_found', `There is no team profile "${wanted.slice(0, 40)}".`);
           // The lead's backend must be usable before a conversation starts on it.
           const leadBackend = (profiles.find((p) => p.id === profile) ?? profiles[0])?.tiers[0]?.backend ?? 'claude-code';
-          if (!this.registry.get(leadBackend)) throw new Error(leadBackend === 'claude-code' ? (this.claude.error ?? 'Claude Code was not found.') : this.registry.unavailableReason(leadBackend));
-          this.refuseCommand(this.registry.get(leadBackend), cwd, text);
+          const backend = this.registry.get(leadBackend);
+          if (!backend) throw new Error(leadBackend === 'claude-code' ? (this.claude.error ?? 'Claude Code was not found.') : this.registry.unavailableReason(leadBackend));
+          const pending = this.checkCommand(backend, cwd, text);
+          if (pending) return pending.then(resumeSend);
           conv = Conversation.create(this, cwd, profile);
           this.conversations.set(conv.meta.id, conv);
           if (cwd !== this.currentSettings.defaultCwd) this.updateSettings({ ...this.currentSettings, defaultCwd: cwd });
@@ -792,7 +827,10 @@ export class App implements ConversationHost {
           // `/compact` on its own to the lead is Masthead's own (below); anything else that names a command is checked first.
           const target = typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : conv.lead;
           const pictures = images.length > 0 || (Array.isArray(sentRefs) && sentRefs.length > 0);
-          if (target && !(target === conv.lead && !pictures && /^\/compact(\s|$)/.test(text.trim()))) this.refuseCommand(conv.backend(target), conv.meta.cwd, text);
+          if (target && !(target === conv.lead && !pictures && compact)) {
+            const pending = this.checkCommand(conv.backend(target), conv.meta.cwd, text);
+            if (pending) return pending.then(resumeSend);
+          }
           // Pictures uploaded beforehand (POST /blob), plus any still sent inline: all become files of
           // this conversation, go on the person's item, and reach the agent as image content.
           const uploaded = this.checkRefs(conv.meta.id, sentRefs, images.length);
@@ -810,7 +848,6 @@ export class App implements ConversationHost {
         // The stored refs go on the person's item; `images` (base64) is what the agent receives.
         // `/compact` (optionally with words) to the main assistant is not chat: it starts tidying the team.
         const toLead = typeof msg.agentId !== 'string' || msg.agentId === conv.lead.id;
-        const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
         if (toLead && compact && images.length === 0 && msg.convId) {
           conv.startCompact((compact[1] ?? '').trim());
           return;

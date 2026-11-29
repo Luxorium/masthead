@@ -110,7 +110,7 @@ The person can type to any agent directly (`userSend()` with an `agentId`); the 
 
 ## Commands typed in the message box
 
-0.3.0, `server/core/commands.ts`. The person can type an agent program's own command or skill in the message box. Because every start, message and effort change goes through Masthead's team, a message that names one is checked on the server before it is sent (`App.refuseCommand()` in `send`, for the program of the agent it goes to; [Source-App](Source-App.md#refusecommandbackend-cwd-text)). A refused message is not sent: the tab gets a `refused` error with one line, "/name isn’t available in Masthead. " and the reason, and the page puts the text back in the box. The `/` menu offers only what passes ([the menu](#the-menu-menucommands)).
+0.3.0, `server/core/commands.ts`. The person can type an agent program's own command or skill in the message box. Because every start, message and effort change goes through Masthead's team, a message that names one is checked on the server before it is sent (`App.checkCommand()` in `send`, for the program of the agent it goes to; [Source-App](Source-App.md#checkcommandbackend-cwd-text)). A refused message is not sent: the tab gets a `refused` error with one line, "/name isn’t available in Masthead. " and the reason, and the page puts the text back in the box. The `/` menu offers only what passes ([the menu](#the-menu-menucommands)).
 
 **How a program runs commands** (`prefixOf()`): Claude Code (and the fake) runs `/name` when it is the first word of the message; Codex runs a skill named as `$name` anywhere in the text (Codex 0.172, seen live; `/name` is only text to it). Any other program runs none. The name must be followed by a space or the end, so a path such as `/home/me/x` is not a command.
 
@@ -141,7 +141,7 @@ Codex's own (`system`) skills at the time are refused when named with `$`: `crea
 
 **Built-ins not in either list.** The program's list marks its own commands (`builtin`), so any other built-in, such as one a later Claude Code adds, is refused until it is vetted, with the "not yet vetted" reason. The names above still refuse when the list is not known yet.
 
-**When the list is not known yet.** `ComposerCommands.refusal()` decides at once from this folder's list, else the program's latest list from any folder, else only the names in `REFUSE` (an unknown name then passes), and asks for the folder's list for next time. Opening the `/` menu asks for it too. So before any list has come back, the person's own command named like a `REFUSE` entry (their own `/new`) is refused once.
+**When the list is due for discovery.** If the message may name a command, `ComposerCommands.prepare()` waits up to ten seconds for a list from the target program in this folder. Subsequent sends to the chat stay in order. If discovery fails, the last successful list supplies built-ins only and the fixed `REFUSE` names still apply. Unknown names go through as ordinary text. Opening the `/` menu can start the same discovery before sending.
 
 **Only the person's messages are checked.** A message from another agent reaches a Claude Code agent inside an `<agent-message>` envelope, so it never starts with a command. Codex runs a `$name` anywhere in the text, and messages, tasks and reports between agents are not checked, so an agent could name a Codex skill in a message to a Codex agent (read from the code, not tried).
 
@@ -151,7 +151,7 @@ Claude Code runs a command only when it is the very first thing in the message. 
 text starts with a name the agent's program runs (`startsWithCommand(backendId, text, list)`: the
 leading `/name` resolves in the program's list for the folder; before the list is known, only the
 built-ins in `ALLOW` count), Masthead puts nothing in front of it: the "sent while answering" line,
-the tidy hint, the restart note (`Conversation.userSend`) and the effort note (`Agent.userMessage`)
+the tidy hint, the restart note (`Conversation.userSend`), the post-compaction note and the effort note (`Agent.userMessage`)
 wait for the next message. The conversation asks the app (`ConversationHost.isCommand`, answered by
 `ComposerCommands.isCommand` from the lists it already has; no new ask).
 

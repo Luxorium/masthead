@@ -116,10 +116,15 @@ function refusal(prefix: string, name: string, why: Why): string {
   return `${prefix}${name} isn’t available in Masthead. ${REASONS[why]}`;
 }
 
+function knownRefusal(backendId: string, name: string): Why | undefined {
+  const rules = REFUSE[backendId];
+  return rules && Object.hasOwn(rules, name) ? rules[name] : undefined;
+}
+
 /** Why one named command may not be sent, or null. */
 function verdict(backendId: string, prefix: '/' | '$', name: string, rest: string, list: readonly BackendCommand[] | null): string | null {
   const n = name.toLowerCase();
-  const fixed = REFUSE[backendId]?.[n];
+  const fixed = knownRefusal(backendId, n);
   const row = list ? resolveCommand(name, list) : undefined;
   if (row && !row.builtin) return null; // the person's own: it runs instead of any built-in of this name
   if (row ? allowedBuiltin(backendId, row) : (ALLOW[backendId] ?? []).includes(n)) {
@@ -128,7 +133,7 @@ function verdict(backendId: string, prefix: '/' | '$', name: string, rest: strin
     return null;
   }
   // /compact is Masthead's own word for tidying the team, whichever program runs the agent.
-  if (row) return refusal(prefix, name, row.name.toLowerCase() === 'compact' ? 'compact' : (REFUSE[backendId]?.[row.name.toLowerCase()] ?? fixed ?? 'unvetted'));
+  if (row) return refusal(prefix, name, row.name.toLowerCase() === 'compact' ? 'compact' : (knownRefusal(backendId, row.name.toLowerCase()) ?? fixed ?? 'unvetted'));
   return fixed ? refusal(prefix, name, fixed) : null; // unknown: the program says so itself
 }
 

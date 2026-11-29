@@ -752,6 +752,8 @@ export const T = {
     looking: 'Looking…',
     lookingCommands: 'Looking for more commands…',
     noFiles: 'No matching files',
+    fileError: (reason: string) => `Could not search files: ${reason}`,
+    announcement: (status: string) => `Suggestions: ${status}`,
     more: 'More files match: keep typing to narrow it down',
     found: (n: number) => (n === 1 ? '1 suggestion' : `${n} suggestions`),
   },

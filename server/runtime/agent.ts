@@ -340,16 +340,17 @@ export class Agent {
   }
 
   private userMessage(content: Content): Msg {
+    // The program recognizes a command only as the message's first word.
+    const first = typeof content === 'string' ? content : content.find((p) => p.type === 'text')?.text ?? '';
+    const command = this.host.isCommand?.(this, first);
     // After a compaction, once: who it is and what it owes (the summary may have dropped it).
-    if (this.compactNote) {
+    if (this.compactNote && !command) {
       const note = this.compactNote;
       this.compactNote = null;
       content = typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: `${note}\n\n` }, ...content];
     }
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
-    // Not in front of a command (/name): the program runs it only as the message's first word.
-    const first = typeof content === 'string' ? content : content.find((p) => p.type === 'text')?.text ?? '';
-    if (this.toldEffort !== null && this.toldEffort !== this.info.effort && !this.host.isCommand?.(this, first)) {
+    if (this.toldEffort !== null && this.toldEffort !== this.info.effort && !command) {
       this.toldEffort = this.info.effort;
       const head = effortHeader(this.info.effort);
       content = typeof content === 'string' ? head + content : [{ type: 'text', text: head }, ...content];

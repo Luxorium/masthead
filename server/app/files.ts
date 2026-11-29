@@ -8,7 +8,7 @@
  */
 import { execFile } from 'node:child_process';
 import { lstat, readdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { MAX_FILE_QUERY, MAX_FILE_RESULTS } from '../../shared/composer.js';
 
 /** At most this many names are listed from one folder. */
@@ -140,12 +140,13 @@ export function fuzzyScore(query: string, path: string): number | null {
 async function inside(root: string, rel: string): Promise<boolean> {
   const full = join(root, ...rel.split('/'));
   try {
-    const st = await lstat(full);
-    if (st.isFile()) return true;
-    if (!st.isSymbolicLink()) return false;
+    // A cached or Git-indexed entry may now have a directory link in its path. Check the
+    // parent too, even if the final component itself looks like a regular file.
+    const parent = dirname(full);
+    if (relative(parent, await realpath(parent))) return false;
     const real = await realpath(full);
     const r = relative(root, real);
-    if (!r || r.startsWith('..') || isAbsolute(r)) return false;
+    if (!r || r === '..' || r.startsWith(`..${sep}`) || isAbsolute(r)) return false;
     return (await lstat(real)).isFile();
   } catch {
     return false;
@@ -171,9 +172,10 @@ export async function searchFiles(root: string, query: string, limit = MAX_FILE_
   // Check only what is offered: a file still exists, and a link points inside the folder.
   let checked = 0;
   for (const s of scored) {
-    if (files.length >= limit || checked++ >= limit * 4) break;
+    if (files.length >= limit || checked >= limit * 4) break;
+    checked++;
     if (s.path.split('/').includes('..') || isAbsolute(s.path)) continue;
     if (await inside(real, s.path)) files.push(s.path);
   }
-  return { files, more: listing.partial || scored.length > files.length };
+  return { files, more: listing.partial || scored.length > checked };
 }

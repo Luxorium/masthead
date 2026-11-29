@@ -44,8 +44,8 @@ To find the list, Masthead starts Claude Code briefly in the chat's folder and s
 it costs nothing. It runs none of your hooks and starts none of your connected services, so commands
 from connected services are not in the list. They still work when you type them.
 
-A skill or command you add while a chat is running shows in the list at once, but an agent that is
-already running learns of it only when it next starts. Until then it may say it does not know it.
+A skill or command you add while a chat is running appears after the list refreshes. An agent
+that is already running learns of it when it next starts. Until then it may say it does not know it.
 
 ### On Codex
 
@@ -95,7 +95,9 @@ Esc closes the list and leaves the `@` text as you typed it.
 Which files: those in the chat's folder and the folders inside it (for a new chat, the folder chosen
 under the box). In a project kept with git, files that git ignores are left out. Elsewhere, folders
 such as `node_modules`, `.git`, `dist` and `build` are skipped. Masthead only looks at the names: it
-never opens a file, and never lists anything outside the folder.
+never opens a file, and never lists anything outside the folder. Type a relative path such as
+`@docs/plan.md` to search by path. The folder sets the scope of suggestions. Agent permissions
+still control other file access.
 
 What the agent does with it:
 

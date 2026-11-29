@@ -1105,3 +1105,19 @@ test('agent: nothing goes in front of a command of its program; the effort note 
   await ticks();
   assert.match(text(2), /^"?\(Your thinking effort is now low\.\)\\n\/tmp is full/, 'a path is ordinary text: the note goes in front');
 });
+
+test('agent: the post-compaction note waits for the next ordinary message', async () => {
+  const { host, turns, wait, backend } = onFake();
+  (host as { isCommand?: (a: unknown, t: string) => boolean }).isCommand = (_a, t) => t === '/greet';
+  const lead = new Agent({ ...info('alpha'), parentId: null }, host);
+  lead.deliver('Reply with exactly the word FIRST');
+  await wait(() => turns.length === 1);
+  assert.deepEqual(await lead.compact({ note: 'Remember your task.' }), { ok: true });
+  lead.deliver('/greet');
+  await wait(() => turns.length === 2);
+  lead.deliver('/tmp looks full');
+  await wait(() => turns.length === 3);
+  const received = backend.sessions[0]!.received;
+  assert.equal(received[1]!.content, '/greet');
+  assert.equal(received[2]!.content, 'Remember your task.\n\n/tmp looks full');
+});

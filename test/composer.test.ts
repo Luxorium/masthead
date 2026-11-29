@@ -3,7 +3,7 @@
 // search staying inside the chat's folder (app/files.ts), and the App answering both, refusing commands.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -82,7 +82,7 @@ test('commands: with no list yet, the built-in names still refuse what must not 
   for (const text of ['/model x', '/effort max', '/fast', '/login', '/logout', '/permissions', '/resume', '/rewind', '/branch', '/agents', '/schedule', '/ide', '/doctor', '/theme', '/new', '/heapdump', '/config', '/mcp']) {
     assert.ok(commandRefusal('claude-code', text, null), text);
   }
-  for (const text of ['/greet', '/my-command x', 'hello /model', '/home/me/notes.txt is broken', 'no command', '']) assert.equal(commandRefusal('claude-code', text, null), null, text);
+  for (const text of ['/greet', '/my-command x', 'hello /model', '/home/me/notes.txt is broken', '/constructor', 'no command', '']) assert.equal(commandRefusal('claude-code', text, null), null, text);
 });
 
 test('commands: a person’s command that shares a built-in’s alias runs instead of it (sdk.d.ts SlashCommand.builtin)', () => {
@@ -199,14 +199,26 @@ test('commands: a program’s list is kept a minute per folder; a failure is ask
   assert.deepEqual(await c.menu(undefined, '/a'), []);
 });
 
-test('commands: the check decides at once from the folder’s list, else the program’s latest, else the built-in names', async () => {
-  const c = new ComposerCommands();
-  const b = stubBackend('claude-code', [CLAUDE_LIST]);
-  assert.match(c.refusal(b, '/a', '/new') ?? '', /session/, 'no list yet: refused by name');
-  await tick(5);
-  assert.equal(b.asked, 1, 'and the list is asked for');
+test('commands: checking waits for a fresh list for the folder; fallback shares only built-ins', async () => {
+  let now = 1_000_000;
+  const c = new ComposerCommands(() => now);
+  const b = stubBackend('claude-code', [CLAUDE_LIST, CLAUDE_LIST.filter((command) => command.name !== 'new')]);
+  assert.equal(c.prepare(b, '/a', 'plain words'), undefined);
+  assert.equal(c.prepare(b, '/a', '/tmp/notes.md'), undefined);
+  const first = c.prepare(b, '/a', '/new');
+  assert.ok(first, 'discovery is needed with no fresh list');
+  assert.equal(c.prepare(b, '/a', '/greet'), first, 'another command shares the pending discovery');
+  await first;
+  assert.equal(b.asked, 1);
   assert.equal(c.refusal(b, '/a', '/new'), null, 'the folder’s list knows the person’s /new');
-  assert.match(c.refusal(b, '/other', '/brand-new-builtin') ?? '', /only a few/, 'another folder uses the latest list');
+  assert.equal(c.prepare(b, '/a', '/new'), undefined, 'a fresh list is checked synchronously');
+  assert.match(c.refusal(b, '/other', '/brand-new-builtin') ?? '', /only a few/, 'another folder can use the latest built-ins');
+  assert.match(c.refusal(b, '/other', '/new') ?? '', /session/, 'another folder does not inherit the person’s /new');
+  assert.equal(c.isCommand(b.id, '/other', '/greet'), false);
+  now += 61_000;
+  await c.prepare(b, '/a', '/new');
+  assert.equal(b.asked, 2, 'sending a command refreshes an expired list even with the menu closed');
+  assert.match(c.refusal(b, '/a', '/new') ?? '', /session/);
   assert.equal(c.refusal(b, '/a', 'plain words'), null);
   assert.equal(c.refusal(undefined, '/a', '/model'), null);
 });
@@ -278,6 +290,17 @@ test('files: names only: a file that cannot be read is still listed; results are
   }
 });
 
+test('files: a directory moved out of the chat is no longer offered from a cached listing', async () => {
+  clearFileCache();
+  const outside = mkdtempSync(join(tmpdir(), 'mh-out-'));
+  const root = folder();
+  assert.deepEqual(await searchFiles(root, 'store'), { files: ['src/lib/store.ts'], more: false });
+  const moved = join(outside, 'src');
+  renameSync(join(root, 'src'), moved);
+  symlinkSync(moved, join(root, 'src'), 'junction');
+  assert.deepEqual(await searchFiles(root, 'store'), { files: [], more: false });
+});
+
 let hasGit = true;
 try {
   execFileSync('git', ['--version'], { stdio: 'ignore' });
@@ -323,10 +346,8 @@ async function setup() {
 }
 
 test('app: a message starting with a refused command is not sent and says why; the person’s own pass', async () => {
-  const { app, client, got, store, dir } = await setup();
+  const { app, client, got, store } = await setup();
   // The test program has no built-in names of its own in core/commands.ts: its list says which are built in.
-  app.handle(client, { t: 'commands', convId: null, cwd: dir, ref: 'c0' });
-  await tick(30);
   app.handle(client, { t: 'send', convId: null, text: '/model fake-small', ref: 'r0' });
   await tick(50);
   const refusedNew = got.find((m) => m.t === 'error' && m.ref === 'r0');
@@ -410,8 +431,6 @@ test('app: a read device that asks is refused by the gate, and nothing is listed
 
 test('commands: a message that starts with a command reaches the program unchanged, notes wait for the next one', async () => {
   const { app, client, got, dir } = await setup();
-  app.handle(client, { t: 'commands', convId: null, cwd: dir, ref: 'warm' });
-  await tick(20);
   app.handle(client, { t: 'send', convId: null, cwd: dir, text: 'Count slowly to three', ref: 'a' });
   await tick(20);
   const convId = (got.find((m) => m.t === 'created') as { convId: string }).convId;
@@ -424,6 +443,7 @@ test('commands: a message that starts with a command reaches the program unchang
   const registry = app.registry as unknown as { get(id: string): { sessions: Array<{ received: Array<{ content: unknown }> }> } };
   const sessions = registry.get('fake').sessions;
   const texts = sessions.flatMap((s) => s.received.map((r) => (typeof r.content === 'string' ? r.content : JSON.stringify(r.content))));
+  assert.deepEqual(texts.map((t) => t.split('\n').at(-1)), ['Count slowly to three', '/greet please', 'plain words', '/tmp looks full'], 'the command check preserves send order');
   assert.ok(texts.includes('/greet please'), JSON.stringify(texts));
   assert.ok(texts.some((t) => t !== 'plain words' && t.endsWith('plain words')), 'an ordinary message in the same moment does get the line in front');
   assert.ok(texts.some((t) => t !== '/tmp looks full' && t.endsWith('/tmp looks full')), 'so does text that starts with a path: it is not a command');
