@@ -100,7 +100,7 @@ def run(argv):
     attributes_initialized = False
     reader = None
     input_thread = None
-    in_write = out_read = None
+    in_read = in_write = out_read = out_write = None
     exit_code = 1
     stop = threading.Event()
     input_closed = threading.Event()
@@ -110,19 +110,17 @@ def run(argv):
         handles.extend((in_read, in_write))
         out_read, out_write = pipe()
         handles.extend((out_read, out_write))
+        print("ConPTY: creating pseudoconsole", file=sys.stderr, flush=True)
         result = CreatePseudoConsole(COORD(110, 36), in_read, out_write, 0, ctypes.byref(console))
         if result < 0:
             raise OSError("CreatePseudoConsole failed: 0x%08x" % (result & 0xffffffff))
-        # ConPTY owns its references; the bridge must not keep these pipe ends open.
-        CloseHandle(in_read)
-        CloseHandle(out_write)
-        handles.remove(in_read)
-        handles.remove(out_write)
+        print("ConPTY: pseudoconsole created", file=sys.stderr, flush=True)
 
         def copy_output():
             try:
                 buf = ctypes.create_string_buffer(65536)
                 count = wintypes.DWORD()
+                first_read = True
                 while True:
                     if not ReadFile(out_read, buf, len(buf), ctypes.byref(count), None):
                         error = ctypes.get_last_error()
@@ -131,6 +129,9 @@ def run(argv):
                         break
                     if not count.value:
                         break
+                    if first_read:
+                        print("ConPTY: received first output", file=sys.stderr, flush=True)
+                        first_read = False
                     data = buf.raw[:count.value]
                     offset = 0
                     while offset < len(data):
@@ -160,8 +161,15 @@ def run(argv):
         command = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         check(CreateProcessW(None, command, None, None, False, 0x00080000, None, None,
                              ctypes.byref(startup), ctypes.byref(process)))
+        print("ConPTY: client process created", file=sys.stderr, flush=True)
         CloseHandle(process.hThread)
         process.hThread = None
+        # Retain the ConPTY-side ends until the client has attached, then release
+        # our copies so EOF can propagate. See Creating a Pseudoconsole Session.
+        CloseHandle(in_read)
+        CloseHandle(out_write)
+        handles.remove(in_read)
+        handles.remove(out_write)
 
         def copy_input():
             try:
@@ -208,6 +216,11 @@ def run(argv):
             CloseHandle(process.hThread)
         if attributes_initialized:
             DeleteProcThreadAttributeList(attributes)
+        # On startup failure release any retained ConPTY-side ends before closing it.
+        for handle in (in_read, out_write):
+            if handle in handles:
+                CloseHandle(handle)
+                handles.remove(handle)
         if console:
             # Keep reading while ConPTY closes: ClosePseudoConsole can wait for output.
             # A stalled consumer must not make this test bridge hang indefinitely.

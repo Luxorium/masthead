@@ -59,14 +59,15 @@ if (windows) {
 
 let key = '';
 const children = [];
-function run(args, pty = false) {
-  const command = [...launch, ...args];
+function run(args, pty = false, entry = launch) {
+  const command = [...entry, ...args];
   if (pty) command.unshift(python, join(import.meta.dirname, windows ? 'terminal-conpty.py' : 'terminal-pty.py'));
   const proc = spawn(command[0], command.slice(1), {
     cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   const handle = {
-    proc, output: '', done: false, code: null,
+    proc, pty, label: `${pty ? 'terminal ' : ''}${args[0] ?? '(bare)'}`,
+    output: '', stderr: '', done: false, code: null,
     send(text) { proc.stdin.write(text); },
     read(since = 0) { return stripVTControlCharacters(this.output.slice(since)); },
     async sees(pattern, since = 0) {
@@ -77,10 +78,9 @@ function run(args, pty = false) {
       assert.equal(this.code, 0, 'command exited with an error');
     },
   };
-  for (const stream of [proc.stdout, proc.stderr]) {
-    stream.setEncoding('utf8').on('data', (text) => { handle.output += text; });
-  }
-  proc.once('error', (err) => { handle.output += err.message; });
+  proc.stdout.setEncoding('utf8').on('data', (text) => { handle.output += text; });
+  proc.stderr.setEncoding('utf8').on('data', (text) => { handle.stderr += text; });
+  proc.once('error', (err) => { handle.stderr += err.message; });
   proc.once('close', (code) => { handle.done = true; handle.code = code; });
   proc.stdin.on('error', () => {}); // An earlier exit appears in the captured output and status.
   children.push(handle);
@@ -120,11 +120,15 @@ async function startService() {
   key = readFileSync(join(data, 'secret'), 'utf8').trim();
 }
 
-async function stopService() {
+async function requestShutdown() {
   const r = await fetch(`${base}/api/shutdown`, {
     method: 'POST', headers: { 'x-masthead': '1', 'x-masthead-key': key }, signal: AbortSignal.timeout(1500),
   });
   assert.equal(r.ok, true, 'authenticated service shutdown');
+}
+
+async function stopService() {
+  await requestShutdown();
   await service.exited();
 }
 
@@ -147,12 +151,16 @@ async function guiEntry(args, usePty) {
   assert.ok(newArgs.length === 1 && !newArgs[0].includes(key), 'opener receives just the sign-in file path');
   assert.equal(statSync(newArgs[0]).mode & 0o777, 0o600);
   assert.ok(readFileSync(newArgs[0], 'utf8').includes(`${base}/#key=${key}`), 'private file contains the sign-in URL');
-  assert.ok(!opener.output.includes(key), 'the opening command does not print the key when the opener works');
+  assert.ok(!(opener.output + opener.stderr).includes(key), 'the opening command does not print the key when the opener works');
 }
 
 async function checkWindows() {
+  // A separate child identifies ConPTY startup failures before Masthead opens a socket.
+  const probe = run(['-e', 'console.log("ConPTY probe", !!process.stdin.isTTY, !!process.stdout.isTTY)'], true, [process.execPath]);
+  await probe.sees(/ConPTY probe true true/);
+  await probe.exited();
   const terminal = run([], true);
-  await terminal.sees(/masthead> /);
+  await terminal.sees(/masthead>/);
   terminal.send('Windows PTY witness\r');
   await terminal.sees(/Fake reply: Windows PTY witness/);
   terminal.send('/quit\r');
@@ -285,25 +293,44 @@ try {
   const safe = (text) => key ? text.replaceAll(key, '[test key]') : text;
   console.error(safe(String(error.stack ?? error)));
   for (const child of children) {
+    console.error(`${child.label} (pid ${child.proc.pid ?? 'unknown'}, ${child.done ? 'exit ' + child.code : 'still open'})`);
     if (child.output) console.error(safe(child.read()).slice(-5000));
+    if (child.stderr) console.error(safe(child.stderr).slice(-2000));
+    if (windows && child.pty) console.error('PTY output (escaped):', JSON.stringify(safe(child.output).slice(-2000)));
   }
 } finally {
   await web?.close();
-  await Promise.all(children.filter((p) => !p.done).map(async (child) => {
+  let shutdown = false;
+  if (service && key && !service.done) {
+    shutdown = await requestShutdown().then(() => true, () => false);
+  }
+  const cleanup = await Promise.allSettled(children.filter((p) => !p.done).map(async (child) => {
+    const killTree = () => spawnSync(join(system32, 'taskkill.exe'), ['/PID', String(child.proc.pid), '/T', '/F'], {
+      stdio: 'ignore', timeout: 3000, windowsHide: true,
+    });
+    // Kill the failing ConPTY's tree before EOF lets its bridge detach.
+    if (windows && child.pty && !passed && child.proc.pid) killTree();
     child.proc.stdin.end();
-    if (child === service) child.proc.kill('SIGTERM');
+    if (child === service && !shutdown) child.proc.kill('SIGTERM');
     try {
       await until(() => child.done, 'cleanup', undefined, 7000);
     } catch {
-      if (windows && child.proc.pid) {
-        spawnSync(join(system32, 'taskkill.exe'), ['/PID', String(child.proc.pid), '/T', '/F'], {
-          stdio: 'ignore', timeout: 3000, windowsHide: true,
-        });
-      }
+      if (windows && child.proc.pid) killTree();
       if (!child.done) child.proc.kill('SIGKILL');
       await until(() => child.done, 'forced cleanup', undefined, 2000);
     }
   }));
-  rmSync(tmp, { recursive: true, force: true });
+  for (const result of cleanup) {
+    if (result.status === 'rejected') {
+      console.error(result.reason);
+      passed = false;
+    }
+  }
+  try {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    console.error('Could not remove temporary test directory:', error.message);
+    passed = false;
+  }
 }
 process.exitCode = passed ? 0 : 1;
