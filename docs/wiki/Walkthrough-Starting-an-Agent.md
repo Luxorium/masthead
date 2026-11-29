@@ -28,8 +28,8 @@ sequenceDiagram
     N->>N: status queued (published)
     S-->>N: granted later by pump()
   end
-  N->>R: backendFor() → host.backend(tier)
-  R-->>N: the Backend for the tier's `backend` id
+  N->>R: backendFor() → host.backend(tier, backendId)
+  R-->>N: the Backend for the agent's own `backend` id
   N->>B: backend.open(spec, events); send(seed)
   B-->>N: sessionStarted, turns…, turnEnded
   N->>C: turnEnded → machine TurnEnded → done, report effect
@@ -52,10 +52,10 @@ See [Backend interface](Backend-Interface.md) and [server/backends/claude/](Sour
 ### 2. `Conversation.spawn()` (`conversation.ts`, line 745)
 
 - `childTierOf(settings, parent.tier)` (`shared/protocol.ts`, line 68) gives the tier below the parent's in its profile (`lead` → `opus` on the Claude profile; `codex:0` → `codex:1` on the Codex one). None: "Error: … agents cannot start other agents."
-- The child tier's `max` is 0: "Error: … agents are switched off in the settings. Do this work yourself." At 200 agents (`MAX_AGENTS`): an error suggesting `send_message`. An empty task: an error. Tier names in these texts come from `label()`: the profile's label or the model's name.
+- The child tier's `max` is 0: "Error: … agents are switched off in the settings. Do this work yourself." Its program cannot be used now (0.3.0, `host.backendProblem()`): "Error: … agents cannot start: <reason> Do this work yourself." At 200 agents (`MAX_AGENTS`): an error suggesting `send_message`. An empty task: an error. Tier names in these texts come from `label()`: the profile's label or the model's name.
 - **Name:** the next phonetic name not in use (`agentName(this.agents.size)`, then onward), here `bravo`. **Title:** whitespace collapsed, at most 60 characters.
 - **Effort:** with automatic effort on, `capEffort(effort ?? 'low', ceiling)`, where the ceiling is the tier's effort in the profile; off, the tier's effort.
-- **Info:** `newInfo()`: status `queued`, `parentId` = the lead, the model from the tier's spec, the task clipped to 400 characters as a preview.
+- **Info:** `newInfo()`: status `queued`, `parentId` = the lead, the model and `backend` from the tier's spec (both kept if the tier changes later), the task clipped to 400 characters as a preview.
 - `new Agent(info, this, { owesReport: true, seed: task })` (line 763): the full task is the **seed**, the first message of its new session.
 - **Machine:** `this.states.set(agent.id, initial(false))` (line 764): phase `queued`, `owesReport: true` (`server/core/machine.ts`, `initial()`, line 115). This is the state of machine row 1 ("Spawned → queued, owes a report", `case 'Spawned'`, line 242); `spawn()` sets it directly rather than sending a `Spawned` event. See [State machine](State-Machine.md).
 - `willQueue` = the tier's running count ≥ its max, or anything already queued (`scheduler.running()`/`queued()`).
@@ -68,7 +68,7 @@ See [Backend interface](Backend-Interface.md) and [server/backends/claude/](Sour
 
 ### 4. The backend, chosen by tier
 
-`launch()` calls `backendFor()` (line 333) → `host.backend(this)` → `Conversation.backend()` (`conversation.ts`, line 433) → `App.backend(tier)` (`server/app/app.ts`, line 101): `this.registry.get(findTier(settings, tier)?.backend ?? 'claude-code')`. `BackendRegistry.get()` (`server/backends/registry.ts`, line 90) returns the fake backend for everything when it was selected on purpose (`MASTHEAD_BACKEND=fake` with `MASTHEAD_ALLOW_FAKE=1`), nothing when that backend was detected as unavailable, else the backend. With no backend, the slot is released and the agent fails with "No agent backend is available…".
+`launch()` calls `backendFor()` (line 333) → `host.backend(this)` → `Conversation.backend()` (`conversation.ts`, line 674) → `App.backend(tier, backendId)` (`server/app/app.ts`, line 174): `this.registry.get(backendId ?? findTier(settings, tier)?.backend ?? 'claude-code')`, where `backendId` is the agent's own program (`AgentInfo.backend`, fixed when `spawn()` created it from the tier; 0.3.0). `BackendRegistry.get()` (`server/backends/registry.ts`, line 101) returns nothing when that backend was detected as unavailable, else the backend; when the fake was selected on purpose (`MASTHEAD_BACKEND=fake` with `MASTHEAD_ALLOW_FAKE=1`) it returns the fake for every id that has no fake of its own. With no backend, the slot is released and the agent fails with the program's reason (`Agent.noBackend()`), or "No agent backend is available…".
 
 ### 5. Opening the session
 

@@ -28,14 +28,16 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 
 | Method | Does |
 |---|---|
-| `backend(tier)` | The backend of the tier's profile entry (`findTier()`, default `claude-code`), if the registry has a usable one. |
+| `backend(tier, backendId?)` | The backend `backendId` (an agent's own program, since 0.3.0), else the one the tier's profile entry names (`findTier()`, default `claude-code`), if the registry has a usable one (`registry.get()`). |
+| `backendProblem(backendId)` | Why that program cannot be used now: undefined when `registry.get()` has it, else `registry.unavailableReason()`. Used for `spawn()`, `message()` and launch failures (0.3.0). |
+| `backendLabel(backendId)` | `registry.label()`: the program's name for `list_agents` in a mixed team. |
 | `backendsDetected()` | Adds generated team profiles (`withBuiltInProfiles()` with `registry.generatedProfiles()`, e.g. a Codex team when Codex is usable); calls `updateSettings()` only if that changed anything. |
 | `settings()`, `claudePath()` | Current values. |
 | `agentChanged(conv, agent)` | Broadcast `{t:'agent'}`; schedule a save; if the conversation's `busy()` differs from the last recorded value, record it, call `keepAwake()` and broadcast the `{t:'conversations'}` list. |
 | `itemChanged(conv, agent, item)` | Ignored if the conversation is no longer the one registered under its id (it was deleted and its processes are winding down). Otherwise append the item to disk (through `safely('transcript')`) and broadcast `{t:'item'}`. |
 | `draftChanged(conv, agent, draft)` | Broadcast `{t:'draft'}` (never saved). The Hub turns it into deltas for version 2 tabs. |
 | `metaChanged(conv)` | Schedule a save; broadcast the list. |
-| `rateLimit(notice)` | Keep it as the latest notice of its `type` (sent to later tabs in `AppState.usage`); broadcast `{t:'rate_limit'}`. |
+| `rateLimit(notice)` | Keep it as the latest notice of its program and window (`usageKey()`; sent to later tabs in `AppState.usage`), rewrite `usage.json` when there is a usage file, and broadcast `{t:'rate_limit'}`. The runtime sets `notice.backend`. |
 | `askPermission(conv, agent, ask)` | Create a `PermissionRequest` (kind `question` or `permission`; `canAlways` only for a permission the backend says can be remembered), keep it in `pending`, broadcast it, and return a promise settled by the person's answer, by the ask's abort signal ("The request was cancelled."), or by cancellation. Settling removes it and broadcasts `permission_resolved`. See [Permissions and questions](Permissions-and-Questions.md). |
 | `cancelPermissions(agentId)` | Deny every pending request from that agent ("The agent was stopped."). |
 | `restartReason()` | Why the server was last restarted, when known: the constructor's `restartReason` option, which `server/main.ts` fills with `lastStopNotice(takeLastStop())` (`server/service/laststop.ts`: "Masthead was restarted because the computer ran out of memory.", else null). A restored conversation shows it once when it was active in the last 6 hours or the restart cut something off in it (`afterRestart()`). |
@@ -155,6 +157,8 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 
 ## Exported helpers
 
+- `usageKey(n)`: `<backend>|<type>`, where a usage notice is kept: one per program and window, since two programs may both have, say, a five-hour window (0.3.0; before, by `type` only). The page has its own copy in `web/src/lib/state/pure.ts`.
+- `loadUsage(file, now?)`: the notices of a `usage.json` (`{ version: 1, notices }`) whose window has not reset yet; a missing, unreadable or other-version file gives none. A notice saved before 0.3.0 has no `backend`: one with a `:` in its `type` (Codex's `<limit>:<span>`) gets `codex`, any other `claude-code`. The constructor loads it into the usage map. See [Storage on disk](Storage-on-Disk.md#usage-notices-and-scratch-folders-021).
 - `DRIVES` = `'drives:'`: the folder picker's name for the Windows drive list (not a path any folder can have).
 - `expandHome(path, home, platform?)`: replaces a leading `~` (followed by the end or `/`, and on Windows also `\`) with `home`.
 - `windowsDrives(exists)`: the roots `A:\` to `Z:\` for which `exists()` is true.
