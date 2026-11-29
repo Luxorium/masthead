@@ -2,7 +2,7 @@
 // Claude Code, who may give which answer, and a deny's note, on a Claude Code-like and a Codex-like fake
 // (the second's decline carries no reason), with a helper asking. Temporary folders only.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +15,7 @@ import { answerFor, declineMessage, DECLINED, noteMessage, readNote, REFUSED_CHO
 import { defaultSettings, loadSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
 import { MAX_DENY_NOTE, type AgentInfo, type ClientMsg, type Item, type PermissionRequest, type ServerMsg, type Settings, type TeamProfile, type TierSpec } from '../shared/protocol.ts';
+import { copyV021Fixture } from './workdir.ts';
 
 // ---- Claude Code's suggestions, in plain words ----
 
@@ -248,9 +249,8 @@ test('approvals (app): a 0.2.1 page still allows, denies and uses its "Allow for
 });
 
 test('approvals (0.2.1 data): a chat written by 0.2.1 offers "don\'t ask again" in plain words and takes a deny note; it is saved in the same format', async () => {
-  const fixtures = join(import.meta.dirname, 'fixtures', 'v0.2.1');
   const dir = mkdtempSync(join(tmpdir(), 'mh-approvals-v021-'));
-  cpSync(fixtures, dir, { recursive: true });
+  copyV021Fixture(dir);
   const ids = JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as Record<'claude', string>;
   const claude = new FakeBackend({ id: 'claude-code', label: 'Claude Code', stepMs: 1 });
   const codex = new FakeBackend({ id: 'codex', label: 'Codex', stepMs: 1, caps: { declineReason: false } });

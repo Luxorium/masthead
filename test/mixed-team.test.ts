@@ -3,7 +3,7 @@
 // conversation and runtime. Also loads data written by Masthead 0.2.1 (test/fixtures/v0.2.1, made by
 // 0.2.1's own code on its fake backend). Temporary folders only.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -14,6 +14,7 @@ import type { BackendInfo, ToolDef } from '../server/backends/types.ts';
 import { defaultSettings, loadSettings, sanitizeSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
 import type { AgentInfo, CompactRun, Item, ServerMsg, Settings, TeamProfile, TierSpec } from '../shared/protocol.ts';
+import { copyV021Fixture } from './workdir.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'v0.2.1');
 
@@ -360,7 +361,7 @@ test('mixed team: usage notices say which program sent them, and both programs\'
 
 test('0.2.1 data: chats, settings and usage written by 0.2.1 load, and each agent gets the program it ran on', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mh-v021-'));
-  cpSync(FIXTURES, dir, { recursive: true });
+  const cwd = copyV021Fixture(dir);
   const ids = JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as Record<'claude' | 'codex' | 'deleted' | 'mixed', string>;
   const settings = loadSettings(join(dir, 'settings.json'));
   // The hand-made mixed team 0.2.1 could hold but not edit is kept as it was.
@@ -396,6 +397,7 @@ test('0.2.1 data: chats, settings and usage written by 0.2.1 load, and each agen
   const end = Date.now() + 3000;
   while (!f.codex.sessions.some((x) => x.spec.resume === undefined) && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
   assert.ok(f.codex.sessions.length >= 1 && f.codex.sessions.every((x) => x.spec.model === 'gpt-6-luna'));
+  assert.ok(f.codex.sessions.every((x) => x.spec.cwd === cwd));
   assert.equal(f.claude.sessions.length, 0);
   app.shutdown();
   // Saved in the same format (2), now with each agent's program; 0.2.x ignores the field.
@@ -409,7 +411,7 @@ test('back from 0.2.x: a lead 0.2.x moved to another program follows its level a
   // A chat started on 0.3.0 with Claude Code (each agent's `backend` saved), then under 0.2.x its team was
   // switched to Codex and the chat used: 0.2.x keeps `backend` but gave the lead the level's Codex model.
   const dir = mkdtempSync(join(tmpdir(), 'mh-back-'));
-  cpSync(FIXTURES, dir, { recursive: true });
+  copyV021Fixture(dir);
   const ids = JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as Record<'claude' | 'mixed', string>;
   const convFile = join(dir, 'conversations', ids.claude, 'conversation.json');
   const stored = JSON.parse(readFileSync(convFile, 'utf8')) as { agents: Array<{ info: AgentInfo; sessionId: string | null }> };

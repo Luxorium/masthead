@@ -1,7 +1,7 @@
 // The lead's questions to the person (ask_person, docs/plans/0.3.0/answer-choices.md): the tool, the
 // card, answering, closing, the notes the lead gets, a restart, the roles, and loading 0.2.1 data.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,7 @@ import type { Conversation } from '../server/core/conversation.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
 import { isAskTool, type Item, type PermissionRequest, type TeamProfile, type TierSpec } from '../shared/protocol.ts';
+import { copyV021Fixture } from './workdir.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, f: () => boolean, ms = 5000): Promise<void> {
@@ -257,7 +258,7 @@ test('ask: a read device cannot answer, an approve device can; every tab and cha
 
 test('ask: a real 0.2.1 conversation loads unchanged and can ask', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mh-ask-'));
-  cpSync(join(import.meta.dirname, 'fixtures', 'v0.2.1'), dir, { recursive: true });
+  copyV021Fixture(dir);
   // The fixture is shared with test/mixed-team.test.ts; this test uses its "question" conversation.
   const id = (JSON.parse(readFileSync(join(dir, 'ids.json'), 'utf8')) as { question: string }).question;
   const { app, convs, pending, items, say, lastText } = setup(dir);
