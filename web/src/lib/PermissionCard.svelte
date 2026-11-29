@@ -10,6 +10,8 @@
   import { displayName, isAskTool, type PermissionRequest } from '../../../shared/protocol.ts';
   import { store } from './store.svelte.ts';
   import { toolLine } from './tools.ts';
+  import DiffView from './transcript/DiffView.svelte';
+  import { fileChanges } from './diff.ts';
 
   let { request }: { request: PermissionRequest } = $props();
 
@@ -31,6 +33,17 @@
   });
 
   const line = $derived(toolLine(request.toolName, request.input));
+  /** A file change drawn as a diff. Codex's apply_patch may also ask to write anywhere in a folder. */
+  const files = $derived(request.kind === 'permission' ? fileChanges(request.toolName, request.input) : null);
+  const grantRoot = $derived.by(() => {
+    const root = files ? (request.input as Record<string, unknown>).grantRoot : undefined;
+    return typeof root === 'string' && root ? root : undefined;
+  });
+  /** A command's working folder, when the program gives one (Codex does). */
+  const cwd = $derived.by(() => {
+    const dir = (request.input as Record<string, unknown> | null)?.cwd;
+    return typeof dir === 'string' && dir ? dir : undefined;
+  });
   const wants = $derived(
     request.toolName !== 'other' && typeof T.wants[request.toolName] === 'string'
       ? (T.wants[request.toolName] as string)
@@ -171,6 +184,12 @@
     </div>
     {#if isCommand}
       <pre class="detail">{detail}</pre>
+      {#if cwd}<div class="cwd mono">{T.diff.inFolder(cwd)}</div>{/if}
+    {:else if files}
+      <!-- Scrolls inside the card, so Allow and Deny stay in view; focusable so the keyboard can scroll it. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling region must take focus to be scrolled by keyboard) -->
+      <div class="changes" role="region" aria-label={T.diff.region} tabindex="0"><DiffView {files} tense="asked" limit={24} /></div>
+      {#if grantRoot}<p class="desc">{T.diff.grantRoot(grantRoot)}</p>{/if}
     {:else}
       {#if line.target && !request.title}<div class="target mono">{line.target}</div>{/if}
       <button class="more" onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
@@ -237,6 +256,21 @@
     font: 12.5px/1.5 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .cwd {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .changes {
+    margin-top: 8px;
+    max-height: min(40vh, 360px);
+    max-height: min(40dvh, 360px);
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
   }
   .more {
     margin-top: 4px;

@@ -29,6 +29,12 @@
   box. Choose **Allow**, **Allow for this session** or **Deny**.
 - **It may ask you to choose.** See [When the main assistant asks you](#when-the-main-assistant-asks-you)
   below. Chats waiting for you are marked **Needs your answer** in the chat list.
+- **You can see what it changed.** When an agent edits or writes a file, its line in the chat says
+  so, for example **Edited src/app.ts (+14 −1)** or **Wrote notes.md (38 lines)**. Click the line to
+  see the change: removed lines are marked **−** and added lines **+** (and coloured). A card asking
+  to change a file shows the same view, so you can read the change before you press **Allow**. A
+  long change shows its first lines and a **Show all … lines** button. A command shows as the
+  command itself, with the folder it runs in when the agent program says.
 - **It may bring in helpers.** See [Helpers and the team](helpers-and-team.md).
 - **To stop**, press the **■ Stop** button, which takes the place of **↑** while the main
   assistant is working and the box is empty. **Stop all** also stops every helper.

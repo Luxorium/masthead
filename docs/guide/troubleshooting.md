@@ -78,6 +78,24 @@ answered is sent again once. If the system recorded why (for example it ran out 
 chat says so. If it was memory, close what the agents left open and run `masthead doctor` (see
 **Service memory** above).
 
+### "Codex stopped unexpectedly"
+
+All Codex agents share one Codex program that Masthead runs in the background. If it ends without
+Masthead asking (another program stopped it, or the computer ran out of memory), Masthead starts it
+again within a few seconds:
+
+- An agent that was working gets this notice, and is asked to carry on where it was. For a helper,
+  the main chat shows the same line with the helper's name. Something it
+  had sent shortly before may be sent to it again, with a note to check before repeating work.
+- A permission card that was open goes away; the agent asks again if it still needs to.
+- Agents that were not working are told nothing; they pick up again the next time they are needed.
+
+"Codex stopped again while this agent was working" means it stopped a second time during the same
+piece of work: the agent is not asked to carry on twice, so send it a message to carry on. "Kept
+stopping when Masthead started it again" means Codex stopped three times within two minutes, so
+Masthead stopped trying; check that `codex` works in a terminal, then send a message to try again.
+Scripts that stop programs by name (for example `pkill -f codex`) also stop Masthead's Codex.
+
 ### "Masthead needs Claude Code to work"
 
 Masthead could not find Claude Code, or Claude Code is not signed in.

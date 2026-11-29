@@ -74,8 +74,10 @@ Closing the browser tab does not stop anything.
 
 ## Usage
 
-Under the chat list, **Usage** shows (**not reported yet** until an agent has run) how much of your plan you have used (for example
-**This session (5 hours)** and **This week, all models** for Claude; Codex limits are named by their
-length, such as **5 hours** or **This week**). When both Claude Code and Codex have reported, each
-program's limits are listed under its name. Near the limit a banner says **You are
-close to your Claude usage limit.** (or **your Codex usage limit**). At the limit, helpers pause and carry on when it resets.
+Under the chat list, **Usage** shows how much of your plan you have used: the limit closest to being
+reached, such as **80% used** (**not reported yet** until an agent has run). Click it to see every
+limit (for example **This session (5 hours)** and **This week, all models** for Claude; Codex limits
+are named by their length, such as **5 hours** or **This week**). When both Claude Code and Codex
+have reported, the line says whose limit it is, such as **Codex: 80% used**, and each program's
+limits are listed under its name. Near the limit a banner says **You are close to your Claude usage
+limit.** (or **your Codex usage limit**). At the limit, helpers pause and carry on when it resets.

@@ -85,6 +85,8 @@ The runtime then starts fresh, **once**: it forgets the session id and seed, add
 
 ## 8. Process lost
 
+Codex agents share one app-server, and its end is mostly handled inside the Codex backend: a working agent's turn is carried on once after a restart (the runtime sees one turn and an info notice), an idle agent is told nothing and its thread reopens when next used. Only a second end during the carried-on turn, or a restart that keeps failing, reaches the runtime as `exited`, and then as below. See [When the app-server ends unexpectedly](Source-Backend-Codex.md#when-the-app-server-ends-unexpectedly).
+
 If the session ends without Masthead asking (`closing` is false) and it is not a missing session, the runtime clears `unanswered` and the run text (after holding messages if it was the usage limit) and calls `host.processLost(agent, failure or 'The agent process ended unexpectedly.', usageLimit?)`. A failed `open()` and a refused slot come the same way. The conversation cancels the agent's open approvals and feeds `ProcessLost` to the machine: an error notice, the slot released, then a pause at the usage limit, or for a sub-agent a failure reported to its parent, or for the lead `waiting`/`idle`.
 
 ## 9. Stop, end, dispose

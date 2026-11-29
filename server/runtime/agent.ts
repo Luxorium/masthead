@@ -49,6 +49,11 @@ export interface AgentHost {
    * should now end it as usual.
    */
   backgroundIdle?(agent: Agent): void;
+  /**
+   * A notice from a helper's backend (Codex was started again under it): the person also sees it in the
+   * main chat, with the helper's name.
+   */
+  helperNotice?(agent: Agent, text: string): void;
   /** Stores an image from a tool result; optional until the blob store is wired. */
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
@@ -538,6 +543,14 @@ export class Agent {
       askPermission: (ask) => this.host.askPermission(this, ask),
       compacted: () => this.addItem({ kind: 'notice', level: 'info', text: 'Earlier context was summarized to free up space.' }),
       activity: (text) => this.setActivity(text),
+      notice: (text) => {
+        this.addItem({ kind: 'notice', level: 'info', text });
+        if (!this.isLead) this.host.helperNotice?.(this, text);
+      },
+      turnCounted: () => {
+        this.info.usage.turns += 1;
+        this.host.agentChanged(this);
+      },
     };
   }
 
