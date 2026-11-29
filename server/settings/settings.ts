@@ -49,6 +49,16 @@ export function claudeProfile(): TeamProfile {
   };
 }
 
+// Real use 0.2.1: at most 40 per pair in 10 min and 78 per chat in a minute; defaults are over twice that.
+/** Default for `messageRateLimit`: messages between agents in one chat in a minute (server/core/guard.ts). */
+export const MESSAGE_RATE_LIMIT = 200;
+/** Default for `messageLoopLimit`: messages between the same two agents in 10 minutes. */
+export const MESSAGE_LOOP_LIMIT = 100;
+/** The most either message limit may be set to. */
+export const MESSAGE_LIMIT_MAX = 10_000;
+/** Default for `backgroundWaitMinutes`: 0, no limit. */
+export const BACKGROUND_WAIT_MINUTES = 0;
+
 export function defaultSettings(): Settings {
   return withCompat({
     version: 2,
@@ -64,6 +74,10 @@ export function defaultSettings(): Settings {
     keepAwake: true,
     autoCompact: true,
     defaultCwd: HOME,
+    messageRateLimit: MESSAGE_RATE_LIMIT,
+    messageLoopLimit: MESSAGE_LOOP_LIMIT,
+    backgroundWaitMinutes: BACKGROUND_WAIT_MINUTES,
+    parkWhileWaiting: true,
   });
 }
 
@@ -219,6 +233,12 @@ export function sanitizeSettings(raw: unknown, base: Settings = defaultSettings(
   if (typeof r.autoCompact === 'boolean') d.autoCompact = r.autoCompact;
   if (typeof d.autoCompact !== 'boolean') d.autoCompact = true;
   d.maxRunMinutes = clampInt(r.maxRunMinutes, 0, 24 * 60, d.maxRunMinutes);
+  // 0.3.0 fields: optional, so settings written before them (0.2.x) get the defaults.
+  d.messageRateLimit = clampInt(r.messageRateLimit, 0, MESSAGE_LIMIT_MAX, clampInt(d.messageRateLimit, 0, MESSAGE_LIMIT_MAX, MESSAGE_RATE_LIMIT));
+  d.messageLoopLimit = clampInt(r.messageLoopLimit, 0, MESSAGE_LIMIT_MAX, clampInt(d.messageLoopLimit, 0, MESSAGE_LIMIT_MAX, MESSAGE_LOOP_LIMIT));
+  d.backgroundWaitMinutes = clampInt(r.backgroundWaitMinutes, 0, 24 * 60, clampInt(d.backgroundWaitMinutes, 0, 24 * 60, BACKGROUND_WAIT_MINUTES));
+  if (typeof r.parkWhileWaiting === 'boolean') d.parkWhileWaiting = r.parkWhileWaiting;
+  if (typeof d.parkWhileWaiting !== 'boolean') d.parkWhileWaiting = true;
   if (absoluteFolder(r.defaultCwd)) d.defaultCwd = r.defaultCwd;
   return withCompat(d);
 }

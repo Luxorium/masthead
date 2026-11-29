@@ -29,7 +29,9 @@ import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
-import { rememberTeam } from '../settings/settings.js';
+import { MESSAGE_LOOP_LIMIT, MESSAGE_RATE_LIMIT, rememberTeam } from '../settings/settings.js';
+import { MessageGuard } from './guard.js';
+import { WAIT_MAX_SECONDS, Waits, waitText, type Wake } from './wait.js';
 
 /** What a conversation needs from the app around it. */
 export interface ConversationHost {
@@ -110,6 +112,8 @@ export interface Clock {
   active?(): number;
   /** Calls `fn` every `ms` until the returned function is called. */
   every(ms: number, fn: () => void): () => void;
+  /** Calls `fn` once after `ms` unless the returned function is called first (for `wait_for_news`); setTimeout if left out. */
+  after?(ms: number, fn: () => void): () => void;
 }
 
 /**
@@ -151,8 +155,18 @@ const REAL_CLOCK: Clock = {
 
 /** How often paused agents and the run-time limit are checked. */
 const TICK_MS = 30_000;
-/** How long a sub-agent may wait on background commands alone before it is finished anyway. */
-const BACKGROUND_WAIT_MS = 10 * 60_000;
+/**
+ * After this long waiting on its own background commands alone, a helper's parent is told once (a
+ * message, so it can act: message the helper, or stop it). The helper is ended only when the person set
+ * `backgroundWaitMinutes` (0, the default, never ends it).
+ */
+export const BACKGROUND_TELL_MS = 10 * 60_000;
+
+/** The person's limit on waiting for background work alone, in ms; 0 = none (settings.backgroundWaitMinutes). */
+function backgroundCapMs(s: Settings): number {
+  const m = (s as { backgroundWaitMinutes?: unknown }).backgroundWaitMinutes;
+  return typeof m === 'number' && Number.isFinite(m) && m > 0 ? Math.trunc(m) * 60_000 : 0;
+}
 
 /** From Agent: when the limit resets, and whether closing the process at the limit ended background commands. */
 type UsageLimit = { resetsAt?: number; backgroundStopped?: boolean };
@@ -185,7 +199,8 @@ const QUIET: ReadonlySet<Effect['type']> = new Set(['report', 'childEndedQuietly
 const SHUTDOWN: ReadonlySet<Effect['type']> = new Set(['report', 'childEndedQuietly', 'stopChildren', 'notice']);
 
 const MAX_AGENTS = 200;
-const MAX_AGENT_MESSAGES = 1000;
+/** 0.2.x refused messages between agents past this; the count is still kept (saved), never enforced (see guard.ts). */
+const MAX_AGENT_MESSAGES = 1_000_000;
 const TASK_PREVIEW = 400;
 
 function slug(name: string): string {
@@ -232,6 +247,28 @@ export class Conversation implements AgentHost, TeamActions {
 
   private readonly sleepWatcher = (from: number, to: number) => this.wokeFromSleep(from, to);
 
+  /** Loops and floods of messages between agents (server/core/guard.ts); its trips are saved in meta. */
+  private readonly guard = new MessageGuard({
+    limits: () => {
+      const s = this.host.settings();
+      return { rate: s.messageRateLimit ?? MESSAGE_RATE_LIMIT, loop: s.messageLoopLimit ?? MESSAGE_LOOP_LIMIT };
+    },
+    now: () => this.now(),
+    load: () => this.meta.messageGuard,
+    save: (g) => {
+      this.meta.messageGuard = g;
+      this.host.metaChanged(this);
+    },
+  });
+
+  /** A message between agents may go (and is counted), or the refusal the sender reads; a new trip tells the person. */
+  private guardMessage(from: Agent, to: Agent): string | null {
+    const g = this.guard.check(from.name, to.name);
+    if (g.ok) return null;
+    if (g.tripped && g.notice) this.lead.addItem({ kind: 'notice', level: 'error', text: g.notice });
+    return g.text;
+  }
+
   private constructor(
     readonly meta: ConversationMeta,
     private host: ConversationHost,
@@ -272,7 +309,7 @@ export class Conversation implements AgentHost, TeamActions {
   static restore(host: ConversationHost, stored: StoredConversation): Conversation {
     const conv = new Conversation(stored.meta, host);
     for (const a of stored.agents) {
-      const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
+      const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined, waitUntil: undefined, parked: undefined };
       // A lead saved mid-turn: the server died under it (a clean stop records it in meta.leadCut instead).
       if (info.parentId === null && (info.status === 'running' || info.status === 'queued')) conv.meta.leadCut = true;
       if (info.status === 'queued' || info.status === 'running' || info.status === 'waiting') {
@@ -571,6 +608,8 @@ export class Conversation implements AgentHost, TeamActions {
     }
     this.apply(target, { type: 'Input', from: 'person' });
     target.deliver(Agent.imageContent(content, images));
+    this.waits.wake(target.id, { kind: 'person' });
+    target.personWrote();
     this.touch();
   }
 
@@ -622,6 +661,7 @@ export class Conversation implements AgentHost, TeamActions {
   /** Ends every process when the app shuts down. */
   shutdown(): void {
     sleepWatchers.delete(this.sleepWatcher);
+    for (const a of this.agents.values()) this.endWait(a);
     this.stopTimer?.();
     this.stopTimer = null;
     for (const a of this.agents.values()) {
@@ -653,7 +693,7 @@ export class Conversation implements AgentHost, TeamActions {
     return this.host.backend?.(agent.tier);
   }
   /** What the agent's backend supports, for the tools (effort levels); all four when no backend is known. */
-  caps(agent: Agent): { efforts: Effort[] } {
+  caps(agent: Agent): { efforts: Effort[]; background?: boolean } {
     return this.backend(agent)?.caps ?? { efforts: [...EFFORTS] };
   }
   /** Agents of this tier run without the person's connected services (for spawn_agent's description). */
@@ -702,6 +742,7 @@ export class Conversation implements AgentHost, TeamActions {
   }
 
   turnEnded(agent: Agent, outcome: TurnOutcome): void {
+    this.endWait(agent); // a wait never outlives its turn
     this.touch();
     // Turn ends come only once nothing it was sent is unanswered: the person's messages are answered too.
     this.personPending.delete(agent.id);
@@ -718,26 +759,59 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Helpers whose parent was told their report waits on a background command, this run. */
   private toldWaiting = new Set<string>();
+  /** Helpers whose parent was sent the one message that their background command is still running, this run. */
+  private toldBackgroundLong = new Set<string>();
   /** Agents with a message from the person that no finished turn has answered yet (see userSend). */
   private personPending = new Set<string>();
 
   /**
    * A helper that finished its turn but still has background commands running owes its report until
-   * they end (up to BACKGROUND_WAIT_MS). Its parent sees that once, in its transcript (no turn).
+   * they end (or the limit the person set). Its parent sees that once, in its transcript (no turn).
    */
   private tellReportWaits(agent: Agent, st: AgentState): void {
     if (this.isLead(agent) || !st.owesReport || !backgroundOnly(st) || this.toldWaiting.has(agent.id)) return;
     const parent = this.parent(agent);
     if (!parent) return;
     this.toldWaiting.add(agent.id);
-    parent.addItem({ kind: 'notice', level: 'info', text: `"${agent.name}" has finished its turn but is waiting on a background command; its report comes when that ends (at most ${BACKGROUND_WAIT_MS / 60_000} minutes).` });
+    const cap = backgroundCapMs(this.host.settings());
+    parent.addItem({ kind: 'notice', level: 'info', text: `"${agent.name}" has finished its turn but is waiting on a background command; its report comes when that ends${cap ? ` (at most ${cap / 60_000} minutes)` : ''}.` });
+  }
+
+  /**
+   * A helper has waited BACKGROUND_TELL_MS on its own background commands alone: its parent is told once,
+   * as a message it reads, what it can do. Never again for the same piece of work (each message costs the
+   * parent a turn); list_agents and the Team panel show how long it has been.
+   */
+  private tellBackgroundLong(agent: Agent): void {
+    const st = this.states.get(agent.id);
+    const since = st?.holds.backgroundSince;
+    if (!st || since === undefined || !st.owesReport || this.toldBackgroundLong.has(agent.id)) return;
+    if (this.active() - since < BACKGROUND_TELL_MS) return;
+    const parent = this.parent(agent);
+    if (!parent || !(this.isLead(parent) || parent.live)) return;
+    this.toldBackgroundLong.add(agent.id);
+    const minutes = Math.round((this.active() - since) / 60_000);
+    const cap = backgroundCapMs(this.host.settings());
+    const ends = cap ? ` Masthead ends it after ${cap / 60_000} minutes of this.` : '';
+    parent.addItem({ kind: 'notice', level: 'info', text: `Told ${parent.name}: "${agent.name}" has waited ${minutes} minutes on a background command.` });
+    this.deliverTo(
+      parent,
+      `"${agent.name}" ended its turn ${minutes} minutes ago, but a background command it started is still running; its report comes when the command ends.${ends} To have it report sooner, message it; if the command is no longer needed, stop it with stop_agent.`,
+      'masthead',
+    );
   }
 
   processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void {
+    this.endWait(agent);
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
     this.apply(agent, { type: 'ProcessLost', error: message, usageLimit });
+  }
+
+  /** One of the agent's background commands ended: its `wait_for_news`, if any, ends early. */
+  backgroundEnded(agent: Agent): void {
+    this.waits.wake(agent.id, { kind: 'background' });
   }
 
   /** Background commands ended and no new turn followed: move the agent on if nothing else holds it. */
@@ -786,7 +860,10 @@ export class Conversation implements AgentHost, TeamActions {
    */
   private apply(agent: Agent, ev: Event, opts: { busy?: boolean; inTurn?: boolean; drop?: ReadonlySet<Effect['type']> } = {}): Effect[] {
     // Woken or sent more work: a new piece of work, whose report may wait on a background command again.
-    if (ev.type === 'Woken' || ev.type === 'Input') this.toldWaiting.delete(agent.id);
+    if (ev.type === 'Woken' || ev.type === 'Input') {
+      this.toldWaiting.delete(agent.id);
+      this.toldBackgroundLong.delete(agent.id);
+    }
     const prev = this.st(agent);
     prev.holds.children = this.liveChildren(agent).length;
     prev.holds.background = this.hasBackgroundWork(agent) ? 1 : 0;
@@ -804,6 +881,7 @@ export class Conversation implements AgentHost, TeamActions {
     this.show(agent, state, ev.type !== 'Status');
     for (const f of effects) if (!opts.drop?.has(f.type)) this.exec(agent, f, state);
     if (!this.stopTimer) this.ensureTimer();
+    this.maybePark(agent);
     return effects;
   }
 
@@ -830,7 +908,10 @@ export class Conversation implements AgentHost, TeamActions {
         agent.addItem({ kind: 'notice', level: f.level ?? 'info', text: f.text });
         return;
       case 'end':
+        this.waits.forget(agent.id);
+        this.clearWaitUntil(agent);
         this.toldWaiting.delete(agent.id);
+        this.toldBackgroundLong.delete(agent.id);
         agent.end(f.kind, f.error);
         // Nobody can wait for its answer any more.
         this.releaseWaitsOn(agent);
@@ -882,14 +963,15 @@ export class Conversation implements AgentHost, TeamActions {
     }
   }
 
-  /** Delivers a message from an agent or from Masthead; held while the recipient is paused at a usage limit. */
-  private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead'): void {
+  /** Delivers a message from an agent or from Masthead; held while the recipient is paused at a usage limit. A `wait_for_news` it is in ends. */
+  private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead', wake: Wake = { kind: 'note' }): void {
     this.apply(agent, { type: 'Input', from });
     if (this.st(agent).holds.pause) {
       const list = this.held.get(agent.id) ?? [];
       list.push(content);
       this.held.set(agent.id, list);
     } else agent.deliver(content);
+    this.waits.wake(agent.id, wake);
   }
 
   /** A sub-agent under `agent` ended without a report: if `agent` was only waiting on it, move it on. */
@@ -901,7 +983,7 @@ export class Conversation implements AgentHost, TeamActions {
     const canReceive = this.isLead(parent) || parent.live;
     if (!canReceive) return;
     parent.addItem({ kind: 'inbound', via: 'report', from: child.name, text: text.trim() || '(no report text)', status: child.status });
-    this.deliverTo(parent, reportEnvelope(child.name, child.tier, status, text), 'agent');
+    this.deliverTo(parent, reportEnvelope(child.name, child.tier, status, text), 'agent', { kind: 'report', from: child.name });
   }
 
   private hasBackgroundWork(agent: Agent): boolean {
@@ -934,13 +1016,16 @@ export class Conversation implements AgentHost, TeamActions {
     if (!this.stopTimer && this.needsTimer()) this.stopTimer = (this.host.clock ?? REAL_CLOCK).every(TICK_MS, () => this.tick());
   }
 
-  /** Every 30 s: resume agents whose usage limit has reset, the background cap, and the run-time limit. */
+  /** Every 30 s: resume agents whose usage limit has reset, the background cap and notice, and the run-time limit. */
   tick(): void {
-    const maxRunMs = this.host.settings().maxRunMinutes * 60_000;
+    const settings = this.host.settings();
+    const maxRunMs = settings.maxRunMinutes * 60_000;
+    const capMs = backgroundCapMs(settings);
     for (const a of [...this.agents.values()]) {
       if (!this.states.has(a.id)) continue;
       // Already in a turn (the person woke it): the pause just ends; a note would cost an extra turn.
-      this.apply(a, { type: 'Tick', maxRunMs, backgroundCapMs: BACKGROUND_WAIT_MS }, { inTurn: a.status === 'running' && a.busy });
+      this.apply(a, { type: 'Tick', maxRunMs, backgroundCapMs: capMs }, { inTurn: a.status === 'running' && a.busy });
+      this.tellBackgroundLong(a);
     }
     if (!this.needsTimer()) {
       this.stopTimer?.();
@@ -982,6 +1067,91 @@ export class Conversation implements AgentHost, TeamActions {
 
   private waitersOn(r: Agent): Agent[] {
     return [...this.agents.values()].filter((a) => this.states.get(a.id)?.holds.answer?.from === r.id);
+  }
+
+  // ---- the wait tool and parking (docs/plans/0.3.0/waiting-and-limits.md) ----
+
+  private readonly waits = new Waits((ms, fn) => this.after(ms, fn));
+
+  private after(ms: number, fn: () => void): () => void {
+    const c = this.host.clock;
+    if (c?.after) return c.after(ms, fn);
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return () => clearTimeout(t);
+  }
+
+  /** The longest `wait_for_news` for this agent's backend (every backend Masthead knows holds WAIT_MAX_SECONDS). */
+  waitMax(_agent: Agent): number {
+    return WAIT_MAX_SECONDS;
+  }
+
+  /**
+   * The wait tool (`wait_for_news`): up to `seconds`, ending early when something reaches the agent (wake). Counted like an
+   * approval card (the run clock stops); a helper with no background work parks meanwhile, and takes its
+   * slot back before the call returns, so it never works without one.
+   */
+  async wait(agent: Agent, seconds: number): Promise<string> {
+    const secs = Math.max(1, Math.min(this.waitMax(agent), Math.trunc(Number.isFinite(seconds) ? seconds : 1)));
+    if (this.waits.waiting(agent.id)) return 'Error: you are already waiting.';
+    if (!agent.live) return 'The wait was cancelled.';
+    const early = this.waits.since(agent.id, agent.stepSince);
+    if (early) return waitText(early, 0, true);
+    this.apply(agent, { type: 'WaitStarted' });
+    agent.info.waitUntil = this.now() + secs * 1000;
+    agent.info.activitySince = Date.now();
+    this.host.agentChanged(this, agent);
+    if (this.parkingOn() && !this.isLead(agent) && !this.hasBackgroundWork(agent) && this.st(agent).holds.approvals === 0) agent.park();
+    const end = await this.waits.start(agent.id, secs * 1000);
+    // Inside a blocking call is a safe place to wait for a slot: the model is not in the middle of anything.
+    const placed = end === 'cancelled' ? false : await agent.reclaimPlace();
+    this.endWait(agent);
+    return placed ? waitText(end, secs) : waitText('cancelled', secs);
+  }
+
+  /** The agent's wait is over, whichever way: the machine and the page stop showing it. */
+  private endWait(agent: Agent): void {
+    const pending = this.waits.cancel(agent.id);
+    if (agent.info.waitUntil === undefined && !pending) return;
+    if ((this.states.get(agent.id)?.holds.waits ?? 0) > 0) this.apply(agent, { type: 'WaitEnded' });
+    this.clearWaitUntil(agent);
+  }
+
+  private clearWaitUntil(agent: Agent): void {
+    if (agent.info.waitUntil === undefined) return;
+    agent.info.waitUntil = undefined;
+    agent.info.activitySince = Date.now();
+    this.host.agentChanged(this, agent);
+  }
+
+  /** Waiting helpers give their slot back (setting parkWhileWaiting, on unless false). */
+  private parkingOn(): boolean {
+    return this.host.settings().parkWhileWaiting !== false;
+  }
+
+  /**
+   * A helper that is only waiting between turns, on its helpers or an answer, with nothing it could start by
+   * itself (no background work, no pause, nothing unanswered), gives its slot back (Agent.park).
+   */
+  private maybePark(agent: Agent): void {
+    if (!this.parkingOn() || this.isLead(agent) || agent.parked || !agent.hasProcess || agent.busy) return;
+    const st = this.states.get(agent.id);
+    if (!st || st.phase !== 'waiting' || st.archived) return;
+    const h = st.holds;
+    if (h.pause || h.background > 0 || this.hasBackgroundWork(agent) || h.approvals > 0) return;
+    if (h.children === 0 && !h.answer) return;
+    agent.park();
+  }
+
+  /** For list_agents: working places of the tier the viewer starts, across all chats. */
+  private placesLine(viewer: Agent): string | null {
+    const child = this.nextTier(viewer.tier);
+    const cap = child ? this.spec(child).max : 0;
+    if (!child || cap <= 0) return null;
+    const s = this.scheduler;
+    const queued = s.queued(child);
+    const parked = s.parked(child);
+    return `Places for ${this.label(child)} agents: ${s.running(child)} of ${cap} working${queued ? `, ${queued} queued` : ''}${parked ? `, ${parked} waiting without one` : ''} (all chats).`;
   }
 
   // ---- archived helpers and team compaction (docs/plans/0.2.0/compact.md) ----
@@ -1030,6 +1200,11 @@ export class Conversation implements AgentHost, TeamActions {
   setAutoCompact(on: boolean): void {
     this.meta.autoCompact = on ? undefined : false;
     this.host.metaChanged(this);
+  }
+
+  /** The person pressed "Allow more" on the message guard's card: the tripped limits double for this chat. */
+  allowMoreMessages(): void {
+    this.guard.allowMore();
   }
 
   /** Helpers finished so far, archived ones included (the cool-down counts these). */
@@ -1252,6 +1427,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (a.status === 'running' || a.status === 'queued' || (a.busy && !this.isLead(a))) return { name, why: 'still working' };
     const compact = (a as { compact?: () => Promise<{ ok: boolean; error?: string }> }).compact;
     const r = compact ? await compact.call(a).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) })) : { ok: false, error: 'this agent program cannot compact its memory' };
+    this.maybePark(a); // it took its slot back to compact; still only waiting, it gives it up again
     return r.ok ? undefined : { name, why: r.error ?? 'compaction failed' };
   }
 
@@ -1395,8 +1571,9 @@ export class Conversation implements AgentHost, TeamActions {
     if (this.archivedAgent(target)) return `Error: "${target.name}" is archived and cannot be woken. Read its chat with read_archive.`;
     if (!target.live && this.st(target).stoppedByPerson) return `Error: the person stopped "${target.name}"; only they can wake it.`;
     if (this.tierOff(target)) return `Error: ${this.label(target.tier)} agents are switched off in the settings, so "${target.name}" cannot be woken.`;
-    if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
-    this.agentMessages++;
+    const refused = this.guardMessage(from, target);
+    if (refused) return refused;
+    if (this.agentMessages < MAX_AGENT_MESSAGES) this.agentMessages++;
     const wasLive = target.live;
     const statusBefore = target.status;
     const parent = this.parent(target);
@@ -1414,7 +1591,7 @@ export class Conversation implements AgentHost, TeamActions {
       target.addItem({ kind: 'notice', level: 'info', text: `"${from.name}" is waiting for an answer to this. You can also answer it yourself by messaging ${from.name} directly.` });
     }
     // A message from the parent is answered by the report; anyone else needs send_message.
-    this.deliverTo(target, messageEnvelope(from.name, from.tier, text, waits ? 'wait' : parent !== from ? 'reply' : undefined), 'agent');
+    this.deliverTo(target, messageEnvelope(from.name, from.tier, text, waits ? 'wait' : parent !== from ? 'reply' : undefined), 'agent', { kind: 'message', from: from.name });
     this.touch();
     const state = this.isLead(target) ? 'the lead' : wasLive ? statusBefore : `was ${statusBefore}, now resuming`;
     const where = reportsTo && reportsTo !== from ? ` Its report goes to "${reportsTo.name}"; it answers you only with send_message.` : '';
@@ -1442,6 +1619,8 @@ export class Conversation implements AgentHost, TeamActions {
       if (st.holds.pause) state = `paused until ${clockTime(st.holds.pause.until)} (usage limit)`;
       const bg = st.holds.backgroundSince;
       if (bg !== undefined) state = `waiting on a background command for ${duration(awake - bg)}`;
+      if (a.info.waitUntil !== undefined) state = `waiting (wait_for_news) until ${clockTime(a.info.waitUntil)}`;
+      if (a.info.parked) state += ', not holding a working place';
       if (cutOffByRestart(a)) state = 'stopped by a restart before it finished';
       if (a.status === 'running' && a.info.activity) state += `: ${a.info.activity}`;
       const facts = [state];
@@ -1455,7 +1634,8 @@ export class Conversation implements AgentHost, TeamActions {
       return `- ${a.name}${you}: ${this.label(a.tier)}, ${facts.join(', ')}${task}`;
     });
     if (archived) lines.push(`${archived} archived helper${archived > 1 ? 's' : ''}: read ${archived > 1 ? 'their chats' : 'its chat'} with read_archive.`);
-    return lines.join('\n');
+    const places = this.placesLine(viewer);
+    return (places ? [places, ...lines] : lines).join('\n');
   }
 
   stop(caller: Agent, name: string): string {
@@ -1488,12 +1668,13 @@ export class Conversation implements AgentHost, TeamActions {
     if (!(this.isLead(parent) || parent.live)) {
       return `Error: "${parent.name}" is no longer running, so nobody can approve this. Stay at ${current}.`;
     }
-    if (this.agentMessages >= MAX_AGENT_MESSAGES) return 'Error: this conversation has reached its limit of messages between agents.';
+    const refused = this.guardMessage(agent, parent);
+    if (refused) return refused;
     const text = `Effort request: "${agent.name}" asks to go from ${current} to ${level} effort.\nReason: ${reason}\nApprove with set_agent_effort (name "${agent.name}", level "${level}"), choose another level, or decline with send_message.`;
-    this.agentMessages++;
+    if (this.agentMessages < MAX_AGENT_MESSAGES) this.agentMessages++;
     this.host.metaChanged(this); // the counter is saved
     parent.addItem({ kind: 'inbound', via: 'message', from: agent.name, text });
-    this.deliverTo(parent, messageEnvelope(agent.name, agent.tier, text), 'agent');
+    this.deliverTo(parent, messageEnvelope(agent.name, agent.tier, text), 'agent', { kind: 'message', from: agent.name });
     agent.addItem({ kind: 'notice', level: 'info', text: `Asked "${parent.name}" for ${level} effort: ${reason}` });
     return `Asked "${parent.name}" to raise you from ${current} to ${level}. Keep working at ${current}; if approved, the change applies by itself.`;
   }

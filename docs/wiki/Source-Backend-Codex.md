@@ -18,7 +18,9 @@
 What a Codex agent cannot do that a Claude Code agent can, all from `index.ts` (header comment and `CODEX_CAPS`):
 
 - **Effort cannot change while an agent works.** `setEffort()` stores the level, and it is sent with the next `turn/start` (`liveEffort: false`).
-- **No background tasks.** Codex runs a detached command as an ordinary one and never wakes the agent when it ends (`background: false`).
+- **No background tasks.** Codex runs a detached command as an ordinary one and never wakes the agent when it ends (`background: false`). So the wait tool (`wait_for_news`) has no background clause in its description here, and no background command wakes a wait ([Team tools](#team-tools-dynamictools)).
+- **No `yieldTool`.** A person's message during a long shell call is not moved to the background (`Agent.personWrote()` needs `yieldTool`; nothing changes on Codex).
+- **Codex's own `clock.sleep`.** Codex has an interruptible sleep of its own, which ends early when new input arrives (live-checked with codex-cli 0.172.0). Masthead does not see it: an agent in it shows as working, does not park, and its run clock keeps running.
 - **`max` and `ultra` are never sent.** They are left out of every model's levels (`NEVER`).
 - **Codex's own extras are off:** its sub-agents (`features.multi_agent`, `multi_agent_v2`, and the catalogue rebuild below), image generation and goals. The team rules hold only if Masthead starts every agent.
 - **Compaction runs as a turn of its own.** Codex sends no `thread/compacted` notice for it, so the first turn to start after the request is taken as the compaction and reported only as compacted ([Compaction](#compaction-compact)).
@@ -122,6 +124,8 @@ Codex gives current models a `multi_agent_version`, and that field, not a featur
 - Every `ToolDef` in `spec.tools` goes into `thread/start.dynamicTools` as `{type: 'function', name, description, inputSchema}`, with the **bare tool name** (no namespace).
 - Codex calls one with the server request `item/tool/call {threadId, tool, namespace, arguments}`. The request is routed by `threadId` to the session that owns the thread, so the caller is the agent whose `ToolDef` runs; nothing in the arguments identifies it.
 - `toolCall()` (`index.ts:846`) runs `tool.run(arguments)` and answers `{contentItems: [{type: 'inputText', text}], success}`; `success` is false when the text starts with `Error:`, when the tool throws (text `Error: <message>`), or when no tool has that name (text `Error: no tool named <name>`). No approval is asked for team tools.
+- **Name clash with Codex's own `wait`.** Codex has a top-level `wait` tool for its exec cells. It shadows a dynamic tool of the same name: a call to a dynamic `wait` fails with "failed to parse function arguments: missing field cell_id" (live-checked with codex-cli 0.172.0). That is why Masthead's tool is called `wait_for_news`.
+- **No Masthead timeout.** Masthead sets none on a dynamic tool. `TEAM_TOOL_TIMEOUT_MS` (20 minutes) is read only by the Claude Code backend (`server/backends/claude/mcp.ts`). Measured with codex-cli 0.172.0 (dynamicTools, no timeout of Masthead's): a blocking team-tool call of 900 s returned normally: started 3.8 s, returned 903.9 s, turn ended normally. `wait_for_news` uses this path ([Backend interface](Backend-Interface.md#team-tools-and-long-calls-030)).
 
 ## Approvals and questions
 

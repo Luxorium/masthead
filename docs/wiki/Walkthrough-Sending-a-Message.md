@@ -1,6 +1,6 @@
 # Walkthrough: sending a message
 
-This follows the person typing a message to the lead (`alpha`), from the browser through the server to the agent's backend and back to every tab that shows the conversation. It describes version 0.2.0 (branch `next`), with Claude Code as the example backend. Line numbers are file-relative and were checked on 2026-11-27; the code was still changing, so search for the function name if a line has moved.
+This follows the person typing a message to the lead (`alpha`), from the browser through the server to the agent's backend and back to every tab that shows the conversation. It describes version 0.2.0 (branch `next`), with Claude Code as the example backend, and the 0.3.0 steps (waits, parking, the message guard) as checked against the 0.3.0 source on 2026-11-28. Line numbers were checked on 2026-11-27 and have moved in places (for example `Conversation.userSend()` is now at line 571): search for the function name.
 
 ## The path
 
@@ -57,12 +57,15 @@ sequenceDiagram
    - For the lead, a one-time note about agents cut off by a restart is put in front of the text (`restartNote()`), only when the restart came more than 6 hours after the last activity; otherwise the lead was already told in a turn of its own (see [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart)).
    - If the target is paused at a usage limit, messages held for it are delivered first, in order.
    - `apply(target, {type:'Input', from:'person'})` (`case 'Input'`, line 252, rows 4–6): marks `personWoke` on a paused agent and returns a `send` effect, which `exec()` ignores because the caller delivers the content itself.
-   - `target.deliver(Agent.imageContent(content, images))`, then `touch()` (new `updatedAt`, list broadcast, save scheduled).
+   - `target.deliver(Agent.imageContent(content, images))`.
+   - `this.waits.wake(target.id, { kind: 'person' })` (line 611) ends a wait the target is in (the wait tool, `wait_for_news`): the call returns "The person wrote to you." (0.3.0; a waiting agent's run clock is stopped, see [State machine](State-Machine.md#the-run-clock)). Then `target.personWrote()` moves a shell call that has run for 10 s or more to the background, if the backend can ([Claude Code backend](Source-Backend-Claude.md#long-tool-calls-and-backgrounding-030)).
+   - `touch()` (new `updatedAt`, list broadcast, save scheduled).
    Every `apply()` (line 534) runs `step()` and carries out its effects; see [State machine](State-Machine.md).
 5. **`Agent.deliver()`** (`server/runtime/agent.ts`, line 249). Each message gets a fresh id recorded in `unanswered`; messages held from a usage-limit stop go first.
    - If settings changed in a way that needs a new process (`stale`) and the agent is between turns: close the session gracefully, put the messages in `backlog`, `ensureProcess()`.
    - If a session is open (the usual case for the lead after its first message): `session.send(id, content)` for each, and the status becomes `running`.
    - Otherwise: `backlog`, then `ensureProcess()` (line 293) → `scheduler.acquire()` (the lead's tier is never limited) → `launch()` (line 341) → `backendFor()` → `backend.open(spec, events)` (line 375), then the backlog is sent into the new session. The start path is described step by step in [Walkthrough: an agent starting another](Walkthrough-Starting-an-Agent.md).
+   - If the agent is parked (it gave its working place while it waited, [Slot scheduling](Slot-Scheduling.md#parking)), the content goes to the backlog and `reclaimPlace()` (`server/runtime/agent.ts` line 951) asks for a place. The chat shows the agent as `queued` until a place is granted. Then `flushBacklog()` (line 998) sends the backlog the usual way, as after a compaction. Nothing is sent to the session before that.
 6. **`ClaudeSession.send()`** (`server/backends/claude/session.ts`, line 260) pushes an SDK user message (`uuid` = the id) into the `Channel` that the session's `query()` reads as its streaming prompt. Claude Code takes it into the running turn or starts a new one. Other backends do the same through the [Backend interface](Backend-Interface.md) (Codex steers a running turn or starts the next).
 7. **Events back.** `consume()` (line 300) feeds each SDK message to `handle()` (line 317), which turns it into neutral `SessionEvents`:
    - `system`/`init` → `turnStarted()`, `sessionStarted(id)` (the runtime saves the session id);
@@ -80,6 +83,17 @@ sequenceDiagram
 
 The same path with `agentId` set: the page sends it when a sub-agent's chat is open. `userSend()` targets that agent; the person's message ends a wait it was in and wakes it if it had finished (`Woken` row 26: back to `queued`, so it needs a slot in its tier again and may queue). Because the person woke it (`parentCanReceive: false`), it does not owe its parent a new report.
 
+## A message from one agent to another (0.3.0)
+
+The same delivery serves a message from an agent (`send_message`), with the message guard in front of it. Its steps:
+
+1. `Conversation.message(from, to, text, wait)` (`server/core/conversation.ts` line 1567) checks the target: it exists, is not archived, was not stopped by the person, and its tier is on.
+2. `guardMessage(from, target)` (line 265) asks the message guard, `MessageGuard.check(from.name, to.name)` (`server/core/guard.ts` line 142). A refused message is not delivered: the sender's tool returns the refusal as an `Error:` text. The message is counted only if it passes, and a new trip also puts an error notice in the lead's chat. The person's card shows the trips and the Allow more button (`web/src/lib/transcript/GuardCard.svelte`). The rules and the refusal texts are on [Team rules](Team-Rules.md#message-guard). An effort request to a parent (`setOwnEffort()`) goes through the same check.
+3. `deliverTo(target, envelope, 'agent', { kind: 'message', from })` (line 967) applies `Input` to the target, then `deliver()` (step 5 above). Then `Waits.wake(target.id, …)` ends a wait the target is in, and `wait_for_news` returns `A message from "<name>" arrived.` (`server/core/wait.ts`, `waitText()`). A message that arrived after the target's current step began is caught earlier: `Conversation.wait()` returns at once with the same text plus ` before you called wait_for_news.`
+4. A parked target takes the route in step 5: backlog, `reclaimPlace()`, then the message is sent when the place is granted.
+
+Reports do not pass the guard: `report()` calls `deliverTo()` with `{ kind: 'report', from }` and never calls `guardMessage()` ([Report coming back](Walkthrough-Report-Coming-Back.md)). The person's own messages do not either: `userSend()` wakes with `kind: 'person'` and does not call the guard.
+
 ## Related pages
 
-[State machine](State-Machine.md) · [server/runtime/agent.ts](Source-Runtime.md) · [Backend interface](Backend-Interface.md) · [server/backends/claude/](Source-Backend-Claude.md) · [server/app/clients.ts](Source-Clients.md) · [Browser/server protocol](Browser-Server-Protocol.md) · [Walkthrough: an agent starting another](Walkthrough-Starting-an-Agent.md)
+[Slot scheduling](Slot-Scheduling.md) · [Team rules](Team-Rules.md) · [State machine](State-Machine.md) · [server/runtime/agent.ts](Source-Runtime.md) · [Backend interface](Backend-Interface.md) · [server/backends/claude/](Source-Backend-Claude.md) · [server/app/clients.ts](Source-Clients.md) · [Browser/server protocol](Browser-Server-Protocol.md) · [Walkthrough: an agent starting another](Walkthrough-Starting-an-Agent.md)

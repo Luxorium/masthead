@@ -24,18 +24,46 @@ export function childPath(parent: string, name: string): string {
   return parent.endsWith(sep) ? parent + name : `${parent}${sep}${name}`;
 }
 
+/** A time of day for "until …" lines (a usage pause, a wait): "14:05" or "2:05 PM", as the person's system writes it. */
+export function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** Inside `wait_for_news` (0.3.0): it waits on purpose, so it reads as waiting, never as working. */
+export function waitsOnPurpose(a: AgentInfo): boolean {
+  return !!a.waitUntil && (a.status === 'running' || a.status === 'waiting');
+}
+
+/**
+ * Whether the agent holds one of its level's working places: working, or waiting without having given
+ * its place back (`parked`, 0.3.0). The same count as the server's limits.
+ */
+export function holdsPlace(a: Pick<AgentInfo, 'status' | 'parked'>): boolean {
+  return a.status === 'running' || (a.status === 'waiting' && !a.parked);
+}
+
+/** The status dot's class: the status, except that an agent waiting on purpose shows the waiting dot. */
+export function dotClass(a: AgentInfo): string {
+  return waitsOnPurpose(a) ? 'waiting' : a.status;
+}
+
 /**
  * The words for what an agent is doing, wherever the page shows one (the team outline, the chat's status line). A new
- * sub-state of a status belongs here, as one line.
+ * sub-state of a status belongs here, as one line. `helpers`: how many helpers it started are still live
+ * (named only while it waits on purpose).
  */
-export function statusWords(a: AgentInfo): string {
-  if (a.pausedUntil) return T.status.paused(new Date(a.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-  if (a.status === 'waiting' && a.waitingFor) return T.status.waitingFor(displayName(a.waitingFor));
+export function statusWords(a: AgentInfo, helpers = 0): string {
+  if (a.pausedUntil) return T.status.paused(clockTime(a.pausedUntil));
+  if (waitsOnPurpose(a)) return parked(a, helpers > 0 ? T.status.waitHelpersUntil(helpers, clockTime(a.waitUntil!)) : T.status.waitUntil(clockTime(a.waitUntil!)));
+  if (a.status === 'waiting' && a.waitingFor) return parked(a, T.status.waitingFor(displayName(a.waitingFor)));
   if (a.status === 'running') return a.activity ?? T.status.running;
   if (a.status === 'failed') return a.error ? T.status.failedWith(shortReason(a.error)) : T.status.failed;
   if (a.status === 'stopped' && a.error) return T.status.stoppedWith(shortReason(a.error));
-  return STATUS_LABEL[a.status];
+  return parked(a, STATUS_LABEL[a.status]);
 }
+
+/** Adds "place freed" to a waiting agent that gave its working place back. */
+const parked = (a: AgentInfo, words: string) => (a.status === 'waiting' && a.parked ? `${words}${T.progress.sep}${T.status.parked}` : words);
 
 /**
  * Why an agent ended, in a few words: the server's known reasons are named plainly, anything else is

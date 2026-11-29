@@ -57,10 +57,10 @@ async function portFor(cmd: string): Promise<number> {
 
 const url = (p: number) => `http://127.0.0.1:${p}`;
 
-async function health(p: number): Promise<{ version: string; pid: number } | null> {
+async function health(p: number): Promise<{ version: string; pid: number; agents?: { open: number; parked: number } } | null> {
   try {
     const res = await fetch(`${url(p)}/api/health`, { signal: AbortSignal.timeout(1500) });
-    const body = (await res.json()) as { name?: string; version: string; pid: number };
+    const body = (await res.json()) as { name?: string; version: string; pid: number; agents?: { open: number; parked: number } };
     return body.name === 'masthead' ? body : null;
   } catch {
     return null;
@@ -171,6 +171,7 @@ async function doctorCommand(p: number): Promise<void> {
     isPrivate: (file) => isPrivate(file),
     ...(process.platform === 'linux' ? { serviceUsage: () => serviceUsage(systemDeps().run), tmp: () => tmpInfo() } : {}),
     totalMemory: totalmem(),
+    agentPrograms: async () => (await health(p))?.agents ?? null,
     awakeTool: () => {
       const c = awakeCommand(process.platform, process.pid);
       return { cmd: c?.cmd ?? null, found: c ? onPath(c.cmd, process.env, process.platform, existsSync) : false };

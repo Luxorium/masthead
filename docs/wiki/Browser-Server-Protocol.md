@@ -62,7 +62,7 @@ sequenceDiagram
 
 Per conversation, the `Hub` keeps a ring of recent version 2 events (`record()`): each gets the next `seq` for that conversation. The ring holds at most 500 events (`RING_SIZE`) and stops growing past 8 MiB (`RING_BYTES`); older events drop off the front.
 
-Which events are per-conversation (`convOf()`): `agent`, `item`, `draft` (and the `Hub`'s own `draft_end`) and `permission_request`. These get a `seq` and go only to version 2 tabs subscribed to that conversation. Everything else (`conversations`, `deleted`, `settings`, `rate_limit`, `permission_resolved`, `backends`, and the team-compaction events `compact` and `archived`) is list-level and goes to every version 1 and 2 tab. `remote` goes only to local tabs (`Hub.publishLocal()`).
+Which events are per-conversation (`convOf()`): `agent`, `item`, `draft` (and the `Hub`'s own `draft_end`) and `permission_request`. These get a `seq` and go only to version 2 tabs subscribed to that conversation. Everything else (`conversations`, `deleted`, `settings`, `rate_limit`, `permission_resolved`, `backends`, and the team-compaction events `compact` and `archived`) is list-level and goes to every version 1 and 2 tab. `remote` goes only to local tabs (`Hub.publishLocal()`), and `slots` only to version 2 tabs (`Hub.publishV2()`).
 
 `{t:'subscribe', convId, since?, epoch?}` (`Hub.intercept()`):
 
@@ -139,6 +139,7 @@ Messages handled by `App.dispatch()`:
 | `restore_agent` | `convId`, `agentId` | `Conversation.restoreAgent(agentId)`: the archived helper rejoins the team (an id that is not archived is ignored). | `agent`, `conversations`. |
 | `archive_items` | `convId`, `agentId`, `before?`, `limit?` | Like `items`, for an archived agent only; any other agent is `not_found` ("That agent is not archived here."). | `archive_items {convId, agentId, items, cursor?, more?}` to this tab (no `draft`). |
 | `auto_compact` | `convId`, `on` | `Conversation.setAutoCompact(on)`: switches automatic tidying off (`meta.autoCompact: false`) or back to the setting for this conversation only. A non-boolean `on` is `invalid` ("Say on or off."). | `conversations`. |
+| `allow_messages` | `convId` | `Conversation.allowMoreMessages()` (0.3.0): the message guard clears every trip of this chat and doubles the factor of each limit that tripped (`guard.allowMore()`, `server/core/guard.ts` line 226; the factor goes 2, 4 … 64). The change is saved, so the list is sent again. Who may send it: see the role table below. | `conversations`. |
 | `dirs` | `path` | Lists sub-folders for the folder picker (default home; `~` expands; hidden folders left out; symbolic links to folders included; on Windows, a `drives:` list above a drive root). | `dirs` to this tab. |
 
 Messages handled by `App.remoteMessage()`:
@@ -152,9 +153,11 @@ Messages handled by `App.remoteMessage()`:
 | `check_backends` | Local browser, `full` and `approve` devices | Runs backend detection again; then a `backends` event to every tab. |
 | `forget_me` | Remote devices only | The device removes itself. |
 
-The role table is `allowedMessage()` in `server/remote/authorise.ts`: `read` may send `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`; `approve` adds `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel`; `full` may send everything except the local-only messages. So for team compaction: any device may read archived chats; an `approve` device may answer the card or cancel; only the local browser and `full` devices may `restore_agent`, switch `auto_compact`, or start a compaction (typing `/compact` is a `send`).
+The role table is `allowedMessage()` in `server/remote/authorise.ts`: `read` may send `hello`, `open`, `items`, `subscribe`, `unsubscribe`, `draft_sync`, `item_full`, `archive_items`; `approve` adds `permission`, `interrupt`, `stop_agent`, `stop_all`, `check_backends`, `compact_answer`, `compact_cancel`, `allow_messages`; `full` may send everything except the local-only messages. So for team compaction: any device may read archived chats; an `approve` device may answer the card or cancel; only the local browser and `full` devices may `restore_agent`, switch `auto_compact`, or start a compaction (typing `/compact` is a `send`).
 
-A version 2 tab must also be subscribed to the conversation before sending `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent` or `auto_compact` (`Hub.admit()`; otherwise `refused`, "Subscribe to that conversation first."). Golf's [Security model](Security-Model.md) explains the roles.
+A version 2 tab must also be subscribed to the conversation before sending `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent`, `auto_compact` or `allow_messages` (`Hub.admit()`; otherwise `refused`, "Subscribe to that conversation first.").
+
+For the message guard's card (0.3.0), every device may read the conversation and so see the card. The `Allow more` button sends `allow_messages`, which the local browser, `full` and `approve` devices may send (the same devices as `compact_answer`). A read-only device is refused with "This device may not do that.". Golf's [Security model](Security-Model.md) explains the roles.
 
 Any other `t` gets "Unknown request." (code `invalid`).
 
@@ -168,7 +171,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `created` | `convId`, `ref?` | Reply to a `send` that started a conversation. |
 | `deleted` | `convId` | A conversation was deleted. |
 | `items` | `convId`, `agentId`, `items`, `draft`, `cursor?`, `more?` | Reply to `items`. |
-| `agent` | `agent: AgentInfo` (+ `seq` for v2) | Any change to an agent: status, effort, usage, activity, `waitingFor`, `pausedUntil`. |
+| `agent` | `agent: AgentInfo` (+ `seq` for v2) | Any change to an agent: status, effort, usage, activity, `waitingFor`, `pausedUntil`, `waitUntil`, `parked`. |
 | `item` | `convId`, `agentId`, `item` (+ `seq`, `truncated?` for v2) | A transcript item was added or updated; an update has the same `id` and replaces the earlier one. |
 | `draft` | v1: `draft: Draft \| null`. v2: `dseq`, `kind`, `append` or `text` (+ `seq`) | The text or thinking being written now. |
 | `draft_end` | `convId`, `agentId`, `itemId?` (+ `seq`) | Version 2 only: the draft ended. |
@@ -178,6 +181,7 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `settings` | `settings` | Settings changed. |
 | `rate_limit` | `notice: RateLimitNotice` | A backend reported the usage-limit state; the latest per `type` is kept for `state.usage`. |
 | `backends` | `backends` | After `check_backends`. |
+| `slots` | `tiers`, `queue` | Version 2 tabs only, when the working places or the queue change (see [Places and the queue](#places-and-the-queue-slots-030)). |
 | `remote` | `remote` | Local tabs only: the remote-access state changed. |
 | `remote_audit` | `entries` | Reply to `remote_audit`. |
 | `resync` | `convId` | Version 2: the events since `since` cannot be replayed; a snapshot follows. |
@@ -187,6 +191,22 @@ Any other `t` gets "Unknown request." (code `invalid`).
 | `archive_items` | `convId`, `agentId`, `items`, `cursor?`, `more?` | Reply to `archive_items`. |
 | `dirs` | `path`, `parent`, `entries`, `error?` | Reply to `dirs`. |
 | `error` | `message`, `code?`, `ref?` | Something the tab sent failed (below). |
+
+### Places and the queue: `slots` (0.3.0)
+
+`{ t: 'slots', tiers: SlotTierV2[], queue: QueuedAgentV2[] }` (types in `shared/protocol-v2.ts`, lines 46 and 59; the message is in `ServerMsgV2`, line 144).
+
+- `SlotTierV2`: `tier`; `limit`, how many may work at once (-1 for the lead's unlimited level); `working`; `queued`; `parked`, the agents waiting without a place ([Slot scheduling](Slot-Scheduling.md#parking)).
+- `QueuedAgentV2`: `convId`, `agentId`, `tier`, `since` (when it started waiting for a place, ms since 1970), and `resume` (present when it had a place and gave it back while waiting). The queue is in the order the scheduler hands places out: resumers first, then by sequence.
+- Sent by `App.slotsChanged()` (`server/app/app.ts` line 433). A scheduler change (`scheduler.onChange`) schedules one message `SLOTS_MS` (250 ms, line 72) later; changes that come meanwhile share it. A version 2 tab also gets one when it says `hello`, after its `state` (`App.greeted`, line 428). Version 1 tabs never get it.
+- Levels with nobody working, queued or parked are left out (`Scheduler.snapshot()`, `server/core/scheduler.ts` line 197).
+- It has no `seq`: it is not a conversation event. The protocol version is unchanged (2). The page keeps it as `store.slots` (`web/src/lib/store.svelte.ts`, line 689) and shows it in the Team panel's "Waiting for a place" section (`web/src/lib/team/QueueSection.svelte`).
+
+### Fields added in 0.3.0
+
+- `AgentInfo.waitUntil` (optional, ms since 1970): the agent is inside its wait tool (`wait_for_news`) until about this time. The page reads it as waiting, not working. Cleared when the wait ends. Sent in `agent` messages and in the `agents` of a `conversation` snapshot.
+- `AgentInfo.parked` (optional, `true`): the agent waits without one of its level's working places and asks for one back before it works again. Cleared when it has a place. Sent in the same messages.
+- `ConversationMeta.messageGuard` (optional, `MessageGuardState`, `shared/protocol.ts` line 348): the message guard's trips and allowances for this chat. Shape on [Storage on disk](Storage-on-Disk.md#message-guard-new-in-030). Sent with the conversation: in `conv` of a `conversation` snapshot and in each `conversations` list.
 
 ## Errors
 
@@ -200,7 +220,7 @@ Codes (`ErrorCode` in `shared/protocol-v2.ts`):
 | Code | Meaning |
 |---|---|
 | `protocol` | Wrong or missing protocol version: a remote device sent something before saying hello with protocol 2; a tab sent a version 2 message (`subscribe`, `unsubscribe`, `draft_sync`, `item_full`) before saying hello with protocol 2; or `hello` named a protocol other than 2. |
-| `refused` | Not allowed: the device's role does not permit the message ("This device may not do that."), a version 2 tab asked for a conversation it has not subscribed to (`open`, `items`, `item_full`, `draft_sync`, `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent`, `auto_compact`: "Subscribe to that conversation first."), a remote-access change was refused (with Tailscale's reason and, if needed, the command to run), or the local browser sent `forget_me`. |
+| `refused` | Not allowed: the device's role does not permit the message ("This device may not do that."), a version 2 tab asked for a conversation it has not subscribed to (`open`, `items`, `item_full`, `draft_sync`, `archive_items`, `compact_answer`, `compact_cancel`, `restore_agent`, `auto_compact`, `allow_messages`: "Subscribe to that conversation first."), a remote-access change was refused (with Tailscale's reason and, if needed, the command to run), or the local browser sent `forget_me`. |
 | `not_found` | The conversation, agent, item, picture or team profile does not exist here (also a picture ref from another conversation, and remote access on a server that does not offer it). |
 | `too_large` | Over a limit: message text (400,000 characters), image count (8), one image over 5 MB, images over 30 MB together. |
 | `invalid` | Malformed JSON or message, unknown request, or a bad field ("The message is empty.", "Unsupported image.", "Bad image list.", a folder that is not a folder, "Allow or deny."). |

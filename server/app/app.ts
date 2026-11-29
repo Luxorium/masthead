@@ -29,7 +29,7 @@ import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { RemoteAccess } from '../remote/access.js';
 import { ClientError, Hub, type Client } from './clients.js';
-import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
+import type { BackendStatusV2, QueuedAgentV2, SlotTierV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
 export type { Client } from './clients.js';
@@ -68,6 +68,8 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TOTAL_IMAGE_BYTES = 30 * 1024 * 1024;
 const MAX_TEXT = 400_000;
 const SAVE_DELAY_MS = 400;
+/** The page's queue (`slots`) is sent at most this often. */
+const SLOTS_MS = 250;
 
 /**
  * The whole application behind the web page: settings, conversations, the slot scheduler and the
@@ -119,6 +121,7 @@ export class App implements ConversationHost {
     this.store = opts.store ?? new Store();
     // Limits come from whichever profile the tier belongs to.
     this.scheduler = new Scheduler((tier) => tierLimit(this.currentSettings, tier));
+    this.scheduler.onChange(() => this.slotsChanged());
     for (const stored of this.store.loadAll()) {
       const conv = Conversation.restore(this, stored);
       this.conversations.set(conv.meta.id, conv);
@@ -291,6 +294,19 @@ export class App implements ConversationHost {
   }
 
   /** How many conversations have agents working. */
+  /** Agent programs open now, and how many of them wait without a working place (parked), for the doctor. */
+  agentPrograms(): { open: number; parked: number } {
+    let open = 0;
+    let parked = 0;
+    for (const c of this.conversations.values()) {
+      for (const a of c.agents.values()) {
+        if (a.hasProcess) open++;
+        if (a.parked) parked++;
+      }
+    }
+    return { open, parked };
+  }
+
   workingCount(): number {
     let n = 0;
     for (const c of this.conversations.values()) if (c.busy()) n++;
@@ -336,6 +352,9 @@ export class App implements ConversationHost {
 
   shutdown(): void {
     this.awake?.stop();
+    this.scheduler.onChange(null);
+    if (this.slotsTimer) clearTimeout(this.slotsTimer);
+    this.slotsTimer = null;
     for (const p of [...this.pending.values()]) p.resolve({ decision: 'deny', message: 'Masthead is shutting down.' });
     for (const conv of this.conversations.values()) conv.shutdown();
     this.flush();
@@ -406,7 +425,32 @@ export class App implements ConversationHost {
       return this.store.loadItems(convId, agentId).find((i) => i.id === itemId) ?? null;
     },
     state: (client) => this.state(client),
+    greeted: (client) => client.send(this.slotsMessage() as unknown as ServerMsg),
   });
+
+  /** Working places and the queue changed: every version 2 tab hears of it, at most every SLOTS_MS. */
+  private slotsTimer: NodeJS.Timeout | null = null;
+  private slotsChanged(): void {
+    if (this.slotsTimer) return;
+    this.slotsTimer = setTimeout(() => {
+      this.slotsTimer = null;
+      this.hub.publishV2(this.slotsMessage());
+    }, SLOTS_MS);
+    this.slotsTimer.unref?.();
+  }
+
+  /** The scheduler's places across every chat, with each queued agent's chat (protocol-v2 `slots`). */
+  private slotsMessage(): { t: 'slots'; tiers: SlotTierV2[]; queue: QueuedAgentV2[] } {
+    const snap = this.scheduler.snapshot();
+    const convOf = new Map<string, string>();
+    for (const c of this.conversations.values()) for (const id of c.agents.keys()) convOf.set(id, c.meta.id);
+    const queue: QueuedAgentV2[] = [];
+    for (const w of snap.queue) {
+      const convId = convOf.get(w.id);
+      if (convId) queue.push({ convId, agentId: w.id, tier: w.tier, since: w.since, ...(w.resume ? { resume: true } : {}) });
+    }
+    return { t: 'slots', tiers: snap.tiers, queue };
+  }
 
   private broadcast(msg: ServerMsg): void {
     this.hub.publish(msg);
@@ -505,6 +549,10 @@ export class App implements ConversationHost {
         // Tidy this conversation's team automatically, or not (the setting's default is on).
         if (typeof msg.on !== 'boolean') throw new ClientError('invalid', 'Say on or off.');
         this.conv(msg.convId).setAutoCompact(msg.on);
+        return true;
+      case 'allow_messages':
+        // Allow more on the message guard's card (approve and full devices; the gate refuses read-only ones).
+        this.conv(msg.convId).allowMoreMessages();
         return true;
       case 'compact_cancel':
         this.conv(msg.convId).cancelCompact();

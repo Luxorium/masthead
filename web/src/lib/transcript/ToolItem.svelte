@@ -15,6 +15,8 @@
     if (open && clipped && store.viewAgent) store.fetchFull(store.viewAgent.id, item.id);
   }
   const line = $derived(toolLine(item.name, item.input, !item.done));
+  /** The wait tool (0.3.0) waits on purpose: its line shows the waiting dot, not the working one. */
+  const waits = $derived(item.name === 'mcp__masthead__wait_for_news');
 
   function pretty(value: unknown): string {
     if (typeof value === 'string') return value;
@@ -28,7 +30,7 @@
 
 <div class="tool" class:err={item.isError}>
   <button class="tool-line" onclick={toggle} aria-expanded={open}>
-    {#if !item.done}<span class="dot running"></span>{/if}
+    {#if !item.done}<span class="dot {waits ? 'waiting' : 'running'}"></span>{/if}
     <span class="verb">{line.verb}</span>
     {#if line.target}<span class="target mono">{line.target}</span>{/if}
     {#if item.isError}<span class="failed">{T.transcript.failed}</span>{/if}

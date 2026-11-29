@@ -29,6 +29,8 @@ export interface HubHost {
   snapshot(convId: string): { conv: ConversationMeta; agents: AgentInfo[]; pending: PermissionRequest[]; lastItemIds: Record<string, string> } | null;
   fullItem(convId: string, agentId: string, itemId: string): Item | null;
   state(client: Client): AppState;
+  /** A version 2 tab has just been sent its state (App follows with what goes to every tab, e.g. `slots`). */
+  greeted?(client: Client): void;
 }
 
 interface Session {
@@ -148,7 +150,7 @@ export class Hub {
     const s = this.sessions.get(client);
     if (s?.version === 0 && msg.t !== 'hello') throw new ClientError('protocol', 'Say hello with protocol 2 first.');
     if (!allowedMessage(client.role ?? 'local', msg.t)) throw new ClientError('refused', 'This device may not do that.');
-    if (s?.version === 2 && ['open', 'items', 'item_full', 'draft_sync', 'archive_items', 'compact_answer', 'compact_cancel', 'restore_agent', 'auto_compact'].includes(msg.t) && !s.subscribed.has(String(msg.convId ?? ''))) {
+    if (s?.version === 2 && ['open', 'items', 'item_full', 'draft_sync', 'archive_items', 'compact_answer', 'compact_cancel', 'restore_agent', 'auto_compact', 'allow_messages'].includes(msg.t) && !s.subscribed.has(String(msg.convId ?? ''))) {
       throw new ClientError('refused', 'Subscribe to that conversation first.');
     }
   }
@@ -244,6 +246,11 @@ export class Hub {
     this.sendTo(convId, v2, msg);
   }
 
+  /** To every version 2 tab, local or remote (events for no conversation that a 0.1.x page never had, e.g. `slots`). */
+  publishV2(msg: Record<string, unknown>): void {
+    for (const [client, s] of this.sessions) if (s.version === 2) client.send(msg);
+  }
+
   /** Only to the local browser's tabs (remote access management): never to a remote device. */
   publishLocal(msg: Record<string, unknown>): void {
     for (const client of this.sessions.keys()) if (!client.role) client.send(msg);
@@ -289,6 +296,7 @@ export class Hub {
         s.version = 2;
         s.caps = new Set((Array.isArray(raw.caps) ? raw.caps : []).filter((c): c is Capability => typeof c === 'string'));
         client.send(this.stateV2(client));
+        this.host.greeted?.(client);
         return true;
       }
       case 'subscribe': {

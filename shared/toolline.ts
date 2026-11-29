@@ -65,6 +65,10 @@ export function toolLine(name: string, input: unknown, live = false): ToolLine {
       return { verb: v('Stopped helper', 'Stopping helper'), target: str(i.name) };
     case 'mcp__masthead__set_effort':
       return { verb: v('Asked for more thinking time:', 'Asking for more thinking time:'), target: thinking(str(i.level)) };
+    case 'mcp__masthead__wait_for_news': {
+      const n = typeof i.seconds === 'number' ? Math.round(i.seconds) : undefined;
+      return { verb: v('Waited', 'Waiting'), target: n === undefined ? undefined : n >= 120 ? `up to ${Math.round(n / 60)} min` : `up to ${n} s` };
+    }
     case 'mcp__masthead__set_agent_effort':
       return { verb: v(`Set ${str(i.name) ?? 'a helper'}'s thinking time to`, `Setting ${str(i.name) ?? 'a helper'}'s thinking time to`), target: thinking(str(i.level)) ?? '?' };
   }

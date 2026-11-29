@@ -5,6 +5,7 @@
   import PermissionCard from './lib/PermissionCard.svelte';
   import SettingsView from './lib/SettingsView.svelte';
   import CompactCard from './lib/team/CompactCard.svelte';
+  import GuardCard from './lib/transcript/GuardCard.svelte';
   import CompactProgress from './lib/team/CompactProgress.svelte';
   import DeviceRequestCard from './lib/remote/DeviceRequestCard.svelte';
   import RemoteSignIn from './lib/remote/RemoteSignIn.svelte';
@@ -211,6 +212,8 @@
             <PermissionCard {request} />
           {/each}
           <CompactCard />
+          <!-- Messages between agents held back (meta.messageGuard), with Allow more. -->
+          <GuardCard />
           <CompactProgress />
           {#if store.viewAgent?.archived}
             <!-- An archived helper: its chat reads, but it cannot be given work until restored. -->

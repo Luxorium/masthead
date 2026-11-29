@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, type Check, type DoctorDeps } from '../server/doctor.ts';
+import { doctor, doctorExitCode, programsLine, formatChecks, sdkBinaryPackage, systemDoctorFs, type Check, type DoctorDeps } from '../server/doctor.ts';
 import type { ServiceManager, ServiceStatus } from '../server/service/types.ts';
 import { VERSION } from '../shared/protocol.ts';
 
@@ -183,4 +183,19 @@ test('doctor: says whether the computer can be kept awake, as a warning at most'
   assert.ok(none.warn);
   assert.equal(doctorExitCode(await doctor(deps({ awakeTool: () => ({ cmd: 'caffeinate', found: false }) }))), 0);
   assert.equal(byName(await doctor(deps()), 'Keep awake'), undefined, 'not checked when no probe is given');
+});
+
+test('doctor: open agent programs, parked ones included, on the memory line or a line of their own', async () => {
+  assert.equal(programsLine({ open: 4, parked: 2 }), '4 agent programs open (2 waiting without a working place)');
+  assert.equal(programsLine({ open: 1, parked: 0 }), '1 agent program open');
+  assert.equal(programsLine(null), '');
+  const total = 8 * 1024 ** 3;
+  const high = await doctor(deps({ serviceUsage: () => ({ memoryBytes: 6 * 1024 ** 3, children: 9 }), totalMemory: total, agentPrograms: async () => ({ open: 6, parked: 3 }) }));
+  const mem = high.find((c) => c.name === 'Service memory')!;
+  assert.match(mem.detail, /9 child processes \(agents' tools and browsers\); 6 agent programs open \(3 waiting without a working place\): high/);
+  assert.match(mem.fix ?? '', /Waiting helpers give their place to others/);
+  const elsewhere = await doctor(deps({ platform: 'darwin', agentPrograms: async () => ({ open: 2, parked: 1 }) }));
+  assert.equal(elsewhere.find((c) => c.name === 'Agent programs')?.detail, '2 agent programs open (1 waiting without a working place)');
+  const off = await doctor(deps({ agentPrograms: async () => null }));
+  assert.equal(off.some((c) => c.name === 'Agent programs'), false, 'no server running: no line');
 });

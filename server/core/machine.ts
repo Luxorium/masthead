@@ -21,12 +21,14 @@ export interface Holds {
   answer?: { from: string; reminded: boolean };
   /** Background commands its backend reports as running. */
   background: number;
-  /** Since when it has waited on background work alone (sub-agents; for the cap). */
+  /** Since when it has waited on background work alone (sub-agents; for the cap and the parent's notice). */
   backgroundSince?: number;
   /** Paused at a usage limit. */
   pause?: { until: number; personWoke: boolean; backgroundStopped: boolean };
   /** Approval cards open (only while running); the run-time clock stops meanwhile. */
   approvals: number;
+  /** Inside `wait_for_news` (only while running); the run-time clock stops meanwhile, as for approvals. */
+  waits?: number;
 }
 
 export interface AgentState {
@@ -64,10 +66,14 @@ export type Event =
   | { type: 'ChildEnded'; reported: boolean }
   | { type: 'Background'; active: number }
   | { type: 'BackgroundIdle' }
+  /** `backgroundCapMs` 0: never end an agent for waiting on background work (the default since 0.3.0). */
   | { type: 'Tick'; maxRunMs: number; backgroundCapMs: number }
   | { type: 'Stop'; by: StopBy; why: string }
   | { type: 'ApprovalOpened' }
   | { type: 'ApprovalClosed' }
+  /** It called the wait tool (`wait_for_news`), or the wait ended. */
+  | { type: 'WaitStarted' }
+  | { type: 'WaitEnded' }
   | { type: 'Woken'; by: 'person' | 'agent'; parentCanReceive: boolean }
   | { type: 'Restored' }
   /** A team compaction archives this finished helper. */
@@ -146,13 +152,14 @@ export function backgroundOnly(s: AgentState): boolean {
   return !s.lead && s.phase === 'waiting' && h.background > 0 && h.children === 0 && !h.answer && !h.pause;
 }
 
-export type WaitReason = 'paused' | 'approval' | 'answer' | 'children' | 'background';
+export type WaitReason = 'paused' | 'approval' | 'wait' | 'answer' | 'children' | 'background';
 
 /** The one reason shown to people and in list_agents, by priority. */
 export function waitReason(s: AgentState): WaitReason | undefined {
   const h = s.holds;
   if (h.pause) return 'paused';
   if (s.phase === 'running' && h.approvals > 0) return 'approval';
+  if (s.phase === 'running' && (h.waits ?? 0) > 0) return 'wait';
   if (s.phase !== 'waiting') return undefined;
   if (h.answer) return 'answer';
   if (h.children > 0) return 'children';
@@ -266,6 +273,7 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
       if (!s.holds.pause && (s.phase === 'idle' || s.phase === 'waiting' || s.phase === 'queued')) s.phase = 'running';
       break;
     case 'TurnEnded': {
+      delete s.holds.waits; // a wait never outlives its turn
       if (ev.interrupted) fx.push({ type: 'notice', text: 'Stopped.' });
       else if (ev.error) fx.push({ type: 'notice', text: ev.error, level: 'error' });
       if (ev.usageLimit && !ev.interrupted && pause(ev.usageLimit)) break; // row 11
@@ -292,6 +300,7 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
       break;
     }
     case 'ProcessLost':
+      delete s.holds.waits;
       fx.push({ type: 'notice', text: ev.error, level: 'error' }, { type: 'releaseSlot' });
       if (ev.usageLimit && pause(ev.usageLimit)) break;
       if (!ev.usageLimit) {
@@ -377,7 +386,7 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
         fx.push(owed ? { type: 'report', status: 'stopped', text: why } : { type: 'childEndedQuietly' });
         break;
       }
-      if (backgroundOnly(s) && s.holds.backgroundSince !== undefined && ctx.now - s.holds.backgroundSince >= ev.backgroundCapMs) {
+      if (ev.backgroundCapMs > 0 && backgroundOnly(s) && s.holds.backgroundSince !== undefined && ctx.now - s.holds.backgroundSince >= ev.backgroundCapMs) {
         // row 22
         fx.push({ type: 'notice', text: BACKGROUND_CLOSED });
         finish('done', `${ctx.lastText}${ctx.lastText ? '\n\n' : ''}${BACKGROUND_CLOSED}`);
@@ -410,6 +419,13 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
       break;
     case 'ApprovalClosed':
       s.holds.approvals = Math.max(0, s.holds.approvals - 1);
+      break;
+    case 'WaitStarted':
+      if (live(s)) s.holds.waits = (s.holds.waits ?? 0) + 1;
+      break;
+    case 'WaitEnded':
+      if (s.holds.waits) s.holds.waits -= 1;
+      if (!s.holds.waits) delete s.holds.waits;
       break;
     case 'Woken': // row 26
       if (ev.by === 'person') s.stoppedByPerson = false;
@@ -472,7 +488,10 @@ export function step(prev: AgentState, ev: Event, ctx: Ctx): { state: AgentState
   const nowLive = live(s);
   if (nowLive && (!wasLive || s.liveSince === undefined)) s.liveSince = ctx.now;
   if (!nowLive) s.liveSince = undefined;
-  const clockOn = s.phase === 'running' && s.holds.approvals === 0;
+  // The run clock (one rule, docs/wiki/State-Machine.md "The run clock"): only a turn in progress counts,
+  // never time on an approval card or inside wait_for_news (holds.waits); a parked agent is between turns
+  // or inside wait_for_news, so its clock never runs.
+  const clockOn = s.phase === 'running' && s.holds.approvals === 0 && !s.holds.waits;
   if (clockOn && s.run.since === undefined) s.run.since = ctx.now;
   else if (!clockOn && s.run.since !== undefined) {
     s.run.ms += ctx.now - s.run.since;

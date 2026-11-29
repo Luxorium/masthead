@@ -286,6 +286,14 @@ export class ClaudeSession implements Session {
     }
   }
 
+  /** Query.backgroundTasks(toolUseId) (sdk.d.ts): the foreground Bash call goes on in the background. Live-checked with 2.1.332. */
+  async yieldTool(toolId: string): Promise<boolean> {
+    if (!this.q || this.closeRequested) return false;
+    const q = this.q as Query & { backgroundTasks?: (toolUseId?: string) => Promise<boolean> };
+    if (typeof q.backgroundTasks !== 'function') return false;
+    return (await q.backgroundTasks(toolId)) === true;
+  }
+
   setEffort(effort: Effort): Promise<void> {
     return this.q ? this.q.applyFlagSettings({ effortLevel: effort }) : Promise.resolve();
   }

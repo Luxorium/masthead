@@ -72,6 +72,12 @@ export interface BackendCaps {
 /** A JSON Schema object describing a tool's input. */
 export type JSONSchema = Record<string, unknown>;
 
+/**
+ * How long one team tool call may block (`wait_for_news` holds up to 900 s). Backends that bound tool
+ * calls get at least this, so a limit the person set for their own tools cannot cut a wait short.
+ */
+export const TEAM_TOOL_TIMEOUT_MS = 20 * 60_000;
+
 /** One team tool, bound to the agent whose session it is given to: run() closes over that agent. */
 export interface ToolDef {
   name: string;
@@ -126,6 +132,11 @@ export interface Session {
   /** graceful: end the input and let the backend finish; now: end the process at once. */
   close(how: 'graceful' | 'now'): void;
   contextUsage?(): Promise<{ used: number; max: number }>;
+  /**
+   * Moves one running foreground tool call (by its toolStarted id) to the background: it keeps running,
+   * the call returns at once and the turn goes on. Resolves false (or rejects) when it cannot.
+   */
+  yieldTool?(toolId: string): Promise<boolean>;
   /**
    * Compacts the session's memory (only if caps.compact). Called between turns with nothing pending;
    * resolves when it has finished, rejects on failure. It is not a turn: no turnStarted/turnEnded/text.

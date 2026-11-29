@@ -60,6 +60,31 @@ Other settings that shape the team:
 - **Longest a helper may work**: a helper still working after this long is stopped, and the one
   that started it is told. **No limit** turns this off.
 
+## When helpers wait for a place
+
+Each level lets only so many helpers work at once, across all your chats (**Helpers at a time**).
+The others wait their turn (**Waiting its turn**).
+
+- While helpers of this chat wait, the Team panel shows **Waiting for a place** above the outline:
+  for each level, the helpers waiting in this chat in the order they will start, how many more wait
+  in other chats, and how many work across all chats (for example **3 of 4 working across all
+  chats**).
+- The **−** and **+** there change **Helpers at a time (all chats)** for that level. The change
+  applies to every chat that uses the team. On another device they show only if it was allowed
+  **everything** (see [Using Masthead from your phone](phone.md)).
+- **Waiting helpers give their place to others** (Settings, with **Show team controls** on): a
+  helper that is only waiting, for example for its own helpers, lets another helper of its level
+  work meanwhile, and gets its place back before it carries on. Its line in the Team panel then ends
+  with **place freed**. It is on by default. Off, a waiting helper keeps its place: choose off on a
+  computer short on memory, because on can mean up to twice as many agent programs open at once.
+- Agents can wait for something outside the team (a build, a deploy, a set time) with a wait
+  (`wait_for_news`) that ends as soon as a message, a report or you reach them; the Team panel shows **Waiting · until
+  14:05**.
+- A helper whose own background command is still running (a server, a long build) is no longer cut
+  off after 10 minutes. It waits until the command ends; after 10 minutes the one that started it is
+  told and can message or stop it. To end such helpers after a while anyway, set **Longest wait on a
+  background command** in the settings (with **Show team controls** on).
+
 ## Stopping
 
 - The **■ Stop** button next to the message box stops the reply that is running now.

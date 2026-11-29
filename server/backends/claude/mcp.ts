@@ -1,7 +1,7 @@
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { VERSION } from '../../../shared/protocol.js';
-import type { JSONSchema, ToolDef } from '../types.js';
+import { TEAM_TOOL_TIMEOUT_MS, type JSONSchema, type ToolDef } from '../types.js';
 
 /** The MCP server name Masthead's tools appear under: the model sees them as mcp__masthead__<name>. */
 export const MCP_NAME = 'masthead';
@@ -57,5 +57,7 @@ export function mcpServer(defs: ToolDef[]): McpSdkServerConfigWithInstance {
       return { content: [{ type: 'text' as const, text }], isError: text.startsWith('Error:') };
     }),
   );
-  return createSdkMcpServer({ name: MCP_NAME, version: VERSION, alwaysLoad: true, tools });
+  // `timeout` overrides a MCP_TOOL_TIMEOUT the person may have set for their own servers (sdk.d.ts), so
+  // the wait tool is never cut short; without either, the SDK bounds nothing.
+  return createSdkMcpServer({ name: MCP_NAME, version: VERSION, alwaysLoad: true, tools, timeout: TEAM_TOOL_TIMEOUT_MS });
 }

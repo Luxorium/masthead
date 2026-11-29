@@ -16,6 +16,7 @@
   import { T } from '../text.ts';
   import { tierClass } from '../tiers.ts';
   import { toolLine } from '../tools.ts';
+  import { dotClass } from '../words.ts';
   import { ui } from '../ui.svelte.ts';
   import Expander from './Expander.svelte';
   import { outlineRows, outlineTree, type OutlineNode, type OutlineRow } from './outline.ts';
@@ -44,6 +45,8 @@
   const keyOf = (r: OutlineRow) => (r.kind === 'agent' ? r.agent.id : r.key);
   const isLive = (a: AgentInfo) => a.status === 'queued' || a.status === 'running' || a.status === 'waiting';
   const ended = (a: AgentInfo) => a.status === 'done' || a.status === 'stopped';
+  /** What the row says it is doing; an agent waiting on purpose (the wait tool) names its live helpers. */
+  const doing = (a: AgentInfo) => statusWords(a, a.waitUntil ? store.childrenOf(a.id).filter(isLive).length : 0);
 
   /** The row that holds the keyboard focus (one tab stop for the whole tree). */
   let current = $state<string | null>(null);
@@ -201,7 +204,7 @@
       aria-level={node.depth}
       aria-expanded={node.hasChildren ? node.expanded : undefined}
       aria-selected={store.viewAgent?.id === a.id}
-      aria-label={`${displayName(a.name)}, ${modelLabel(a.model)}${a.title ? `, ${a.title}` : ''}: ${statusWords(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
+      aria-label={`${displayName(a.name)}, ${modelLabel(a.model)}${a.title ? `, ${a.title}` : ''}: ${doing(a)}${showsTime(a) && progress.span(a.id) ? `${T.progress.sep}${progress.span(a.id)}` : ''}`}
       tabindex={focusKey === a.id ? 0 : -1}
       data-key={a.id}
       onfocus={(e) => {
@@ -237,7 +240,7 @@
           {:else}
             <span class="twisty-space" aria-hidden="true"></span>
           {/if}
-          <span class="dot {a.status}" aria-hidden="true"></span>
+          <span class="dot {dotClass(a)}" aria-hidden="true"></span>
           <span class="name">{displayName(a.name)}</span>
           <span class="tier-badge {tierClass(store.settings, a.tier)}">{modelLabel(a.model)}</span>
           <span class="title">{a.title || (!a.parentId ? T.team.mainAssistant : '')}</span>
@@ -247,7 +250,7 @@
             </span>
           {/if}
         </div>
-        <div class="doing"><span class="act">{statusWords(a)}</span>{#if showsTime(a)}<AgentSpan agentId={a.id} />{/if}</div>
+        <div class="doing"><span class="act">{doing(a)}</span>{#if showsTime(a)}<AgentSpan agentId={a.id} />{/if}</div>
         {#if previewId === a.id}
           {@const lines = previewLines(a)}
           {@const draft = store.drafts[a.id]}

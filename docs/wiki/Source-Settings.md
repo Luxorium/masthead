@@ -54,9 +54,18 @@ Returns a new copy of the built-in Claude team profile: id `claude` (`CLAUDE_PRO
 
 Every tier has `backend: 'claude-code'` and a label from `modelLabel(model)` ("Opus 5.5" and so on).
 
+### Limit constants
+
+- `MESSAGE_RATE_LIMIT` = `200`: the default for `messageRateLimit` (messages between agents in one chat in a minute, checked by `server/core/guard.ts`).
+- `MESSAGE_LOOP_LIMIT` = `100`: the default for `messageLoopLimit` (messages between the same two agents in 10 minutes).
+- `MESSAGE_LIMIT_MAX` = `10_000`: the most either message limit may be set to.
+- `BACKGROUND_WAIT_MINUTES` = `0`: the default for `backgroundWaitMinutes` (no limit).
+
+The default message numbers come from real use of 0.2.1: at most 40 messages per pair in 10 minutes and 78 per chat in a minute, so the defaults are over twice that.
+
 ### `defaultSettings()`
 
-The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
+The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`, `messageRateLimit: 200` (`MESSAGE_RATE_LIMIT`), `messageLoopLimit: 100` (`MESSAGE_LOOP_LIMIT`), `backgroundWaitMinutes: 0` (`BACKGROUND_WAIT_MINUTES`), `parkWhileWaiting: true`. The function passes the result through `withCompat()`, which fills in `tiers`.
 
 ### `clampInt(v, lo, hi, fallback)` (internal)
 
@@ -119,7 +128,8 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
 6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
-7. Return `withCompat(d)`.
+7. The 0.3.0 fields. `messageRateLimit` and `messageLoopLimit` are clamped to 0–10,000, and `backgroundWaitMinutes` to 0–1440. `parkWhileWaiting` must be a boolean. A field that is missing or malformed keeps its value from `base`; one that `base` lacks too (a `base` made before the fields existed) gets its default. Loading a file uses the defaults as `base`, so a 0.2.x file gets `200`, `100`, `0` and `true`. A page patch keeps the current value. On the Settings page the four sit under Advanced ("Show team controls").
+8. Return `withCompat(d)`.
 
 ### `SETTINGS_FORMAT`
 

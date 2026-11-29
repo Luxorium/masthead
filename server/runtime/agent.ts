@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
   capEffort,
+  displayName,
   findTier,
   type AgentInfo,
   type AgentStatus,
@@ -46,6 +47,8 @@ export interface AgentHost {
    * should now end it as usual.
    */
   backgroundIdle?(agent: Agent): void;
+  /** One of the agent's background commands ended (the set shrank): a `wait_for_news` ends early. */
+  backgroundEnded?(agent: Agent): void;
   /** Stores an image from a tool result; optional until the blob store is wired. */
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
@@ -94,6 +97,8 @@ const FULL_ANSWER_CHARS = 400;
  * empty background_tasks_changed within 0.1 s.
  */
 export const BACKGROUND_GRACE_MS = 3_000;
+/** The backends' names for a shell call that can be moved to the background (Claude Code's Bash and PowerShell). */
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 export function clip(text: string, limit: number): string {
   return text.length <= limit ? text : `${text.slice(0, limit)}\n… (${text.length - limit} more characters not shown)`;
@@ -173,6 +178,8 @@ export class Agent {
    * A property so tests can shorten it.
    */
   static unansweredGraceMs = 60_000;
+  /** A shell call older than this is moved to the background when the person writes (Session.yieldTool). A property so tests can shorten it. */
+  static yieldShellAfterMs = 10_000;
   /** Between the first sign of a turn (init, stream, assistant) and its result. */
   private inTurn = false;
   /** The autoEffort setting the current process's tools were built with. */
@@ -196,6 +203,12 @@ export class Agent {
   private lastLimit: UsageLimit | null = null;
   /** Whether older turn texts of the current run were dropped (see addRunText). */
   private runTextsCut = false;
+  /** When the model's current step began (a turn started, or a tool returned): wall clock, for `wait_for_news`. */
+  private stepAt = 0;
+  /** Gave its slot back while only waiting (see park()); asks for it again before it works. */
+  private parkedNow = false;
+  /** A request for the slot back, while one is under way. */
+  private reclaiming: Promise<boolean> | null = null;
 
   constructor(
     readonly info: AgentInfo,
@@ -238,6 +251,14 @@ export class Agent {
   get hasBackgroundWork(): boolean {
     return this.background.size > 0;
   }
+  /** When the model's current step began (wall clock): anything delivered later has not been read yet. */
+  get stepSince(): number {
+    return this.stepAt;
+  }
+  /** Waiting without holding its slot (see park()). */
+  get parked(): boolean {
+    return this.parkedNow;
+  }
   /** True while something it was sent has not been answered by a finished turn. */
   get busy(): boolean {
     return this.unanswered.size > 0 || this.starting;
@@ -271,6 +292,14 @@ export class Agent {
     if (this.compactRun) {
       // Compacting: the message waits until it has finished (compact() sends it then).
       this.backlog.push(this.userMessage(content));
+      return;
+    }
+    if (this.parkedNow) {
+      // It gave its slot back while waiting: the message waits until it has one again, then goes the usual way.
+      this.backlog.push(this.userMessage(content));
+      void this.reclaimPlace().then((ok) => {
+        if (ok) this.flushBacklog();
+      });
       return;
     }
     this.limited = false;
@@ -422,6 +451,7 @@ export class Agent {
     this.inTurn = false;
     this.clearBackground();
     this.closing = false;
+    this.unparkLocal();
 
     const tmpDir = this.host.scratchDir?.(this);
     let session: Session;
@@ -481,6 +511,7 @@ export class Agent {
         this.setActivity(describeTool(name, t.input));
       },
       toolFinished: (t) => {
+        this.stepAt = Date.now(); // the model's next step starts with this result
         const item = this.openTools.get(t.id);
         if (!item) return;
         this.openTools.delete(t.id);
@@ -572,6 +603,7 @@ export class Agent {
     }
     this.session = null;
     this.afterTurn = [];
+    this.unparkLocal();
     this.costBefore = this.info.usage.costUsd;
     this.setDraft(null, true);
     this.closeOpenTools();
@@ -752,6 +784,9 @@ export class Agent {
     // The backend also starts turns by itself, for instance when a background command finishes.
     // Not while the conversation has paused the agent at the usage limit: that state is its own.
     if ((this.info.status === 'idle' || this.info.status === 'waiting') && this.info.pausedUntil === undefined) this.setStatus('running');
+    if (!this.inTurn) this.stepAt = Date.now();
+    // A turn the backend started by itself while parked (Masthead cannot hold it back): take a slot again.
+    if (this.parkedNow && !this.reclaiming) void this.reclaimPlace({ quiet: true });
     this.inTurn = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
@@ -760,7 +795,9 @@ export class Agent {
 
   private backgroundChanged(ids: string[]): void {
     const had = this.background.size > 0;
+    const ended = [...this.background].some((id) => !ids.includes(id));
     this.background = new Set(ids);
+    if (ended) this.host.backgroundEnded?.(this);
     const has = this.background.size > 0;
     if (had !== has) this.host.agentChanged(this);
     if (had && !has) this.checkIdleSoon();
@@ -859,6 +896,7 @@ export class Agent {
   end(status: 'done' | 'failed' | 'stopped', error?: string): void {
     this.host.scheduler.cancel(this.tier, this.id);
     this.generation++;
+    this.unparkLocal();
     this.starting = false;
     this.closing = true;
     this.backlog = [];
@@ -879,6 +917,7 @@ export class Agent {
   dispose(): void {
     this.host.scheduler.cancel(this.tier, this.id);
     this.generation++;
+    this.unparkLocal();
     this.starting = false;
     this.closing = true;
     this.backlog = [];
@@ -889,6 +928,101 @@ export class Agent {
     this.clearBackground();
     this.session?.close('now');
     this.host.scheduler.release(this.tier, this.id);
+  }
+
+  /**
+   * Gives the slot back while the agent only waits (between turns for its helpers or an answer, or inside
+   * `wait_for_news`), keeping its process. The conversation decides when; the scheduler may refuse (its tier's
+   * parked cap). Every later delivery, and the end of a `wait_for_news`, asks for the slot back first.
+   */
+  park(): boolean {
+    if (this.isLead || !this.session || this.closing || this.starting || this.parkedNow || this.compactRun) return false;
+    if (!this.host.scheduler.park(this.tier, this.id)) return false;
+    this.parkedNow = true;
+    this.info.parked = true;
+    this.host.agentChanged(this);
+    return true;
+  }
+
+  /**
+   * Resolves true once the agent holds its slot again (at once if it was not parked), false if it was
+   * ended or its tier switched off meanwhile. Shows `queued` while it waits, unless `quiet`.
+   */
+  reclaimPlace(opts: { quiet?: boolean } = {}): Promise<boolean> {
+    if (!this.parkedNow) return Promise.resolve(true);
+    if (this.reclaiming) return this.reclaiming;
+    const generation = this.generation;
+    let granted = false;
+    let shown: AgentStatus | null = null;
+    const owner = this.info.parentId ?? this.info.convId;
+    const run = this.host.scheduler.acquire(this.tier, this.id, owner).then(
+      () => {
+        granted = true;
+        if (this.reclaiming === run) this.reclaiming = null;
+        if (generation !== this.generation) {
+          // Ended while it waited: give back what was granted unless something newer holds it.
+          if (!this.starting && !this.session) this.host.scheduler.release(this.tier, this.id);
+          return false;
+        }
+        this.unparkLocal();
+        if (shown !== null && this.info.status === 'queued') this.setStatus(shown === 'waiting' ? 'waiting' : 'running');
+        return true;
+      },
+      (e) => {
+        if (this.reclaiming === run) this.reclaiming = null;
+        if (generation === this.generation && !(e instanceof SlotCancelled)) this.host.processLost(this, String(e));
+        return false;
+      },
+    );
+    this.reclaiming = run;
+    if (!opts.quiet) {
+      queueMicrotask(() => {
+        if (!granted && this.reclaiming === run && generation === this.generation && this.live) {
+          shown = this.info.status;
+          this.setStatus('queued');
+        }
+      });
+    }
+    return run;
+  }
+
+  /** Not parked any more (it has its slot again, or it has no process or slot to speak of). */
+  private unparkLocal(): void {
+    if (!this.parkedNow && this.info.parked === undefined) return;
+    this.parkedNow = false;
+    this.info.parked = undefined;
+    this.host.agentChanged(this);
+  }
+
+  /** Sends what waited for the slot, the usual way (as after a compaction). */
+  private flushBacklog(): void {
+    if (this.backlog.length === 0 || this.parkedNow) return;
+    const waiting = this.backlog.splice(0);
+    for (const m of waiting) this.unanswered.delete(m.id);
+    for (const m of waiting) this.deliver(m.content);
+  }
+
+  /**
+   * The person wrote to this agent while it may be deep in a shell call, which keeps any message from the
+   * model until it returns. A shell call running for Agent.yieldShellAfterMs or more is moved to the
+   * background (Session.yieldTool, Claude Code's Ctrl+B): it keeps running and the model reads the message
+   * at its next step. A backend without it, or one that refuses, changes nothing: the message waits as before.
+   */
+  personWrote(): void {
+    const session = this.session;
+    if (!session?.yieldTool || !this.inTurn || this.closing) return;
+    const now = Date.now();
+    for (const [id, item] of this.openTools) {
+      if (!SHELL_TOOLS.has(item.name) || now - item.ts < Agent.yieldShellAfterMs) continue;
+      Promise.resolve()
+        .then(() => session.yieldTool!(id))
+        .then(
+          (moved) => {
+            if (moved && this.session === session) this.addItem({ kind: 'notice', level: 'info', text: `Moved the running command to the background so ${displayName(this.name)} could read your message.` });
+          },
+          () => {},
+        );
+    }
   }
 
   /** Changes how hard the agent thinks from its next request on. */
@@ -974,6 +1108,8 @@ export class Agent {
   }
 
   private async runCompaction(): Promise<{ ok: boolean; error?: string }> {
+    // Compacting is work: a parked agent takes its slot back first (quietly: the status stays as it is).
+    if (this.parkedNow && !(await this.reclaimPlace({ quiet: true }))) return { ok: false, error: 'It was stopped while waiting for a free place.' };
     const hadProcess = !!this.session && !this.closing;
     if (!hadProcess) {
       // Fail at once when no session can be started, instead of reporting a lost process later.

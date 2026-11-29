@@ -1,6 +1,6 @@
 # Team rules
 
-This page lists the rules of a Masthead team in 0.2.0 and where each one is enforced. The rules live in the `Conversation` class (`server/core/conversation.ts`), which implements the `TeamActions` interface the agents' tools call (`server/core/tools.ts`). Every change to an agent's life cycle goes through the state machine in `server/core/machine.ts`; [State machine](State-Machine.md) explains it. Two groups of rules have their own pages: [Slot scheduling](Slot-Scheduling.md) and [Thinking effort](Thinking-Effort.md).
+This page lists the rules of a Masthead team in 0.3.0 and where each one is enforced. The rules live in the `Conversation` class (`server/core/conversation.ts`), which implements the `TeamActions` interface the agents' tools call (`server/core/tools.ts`). Every change to an agent's life cycle goes through the state machine in `server/core/machine.ts`; [State machine](State-Machine.md) explains it. Two groups of rules have their own pages: [Slot scheduling](Slot-Scheduling.md) and [Thinking effort](Thinking-Effort.md).
 
 ## Tiers come from a team profile
 
@@ -40,10 +40,27 @@ The parent gives a **title** instead: a few words on the job, cut to 60 characte
 | Limit | Value | Where |
 |---|---|---|
 | Agents in one conversation | 200 (`MAX_AGENTS`) | `spawn()`: "Error: this conversation already has 200 agents. Reuse one with send_message." |
-| Messages between agents | 1000 (`MAX_AGENT_MESSAGES`) | `message()` and an effort request to a parent (`setOwnEffort()`) both count and both refuse at the cap: "Error: this conversation has reached its limit of messages between agents." The counter is saved with the conversation. |
+| Messages between agents | The message guard: `messageRateLimit` (default 200) in the whole chat in a minute, `messageLoopLimit` (default 100) between the same two agents in 10 minutes; 0 switches either off | `message()` and an effort request to a parent (`setOwnEffort()`) go through `guardMessage()`; reports never do. See [Message guard](#message-guard). The 0.2.x cap of 1,000 is gone: the counter (`agentMessages`) is still kept and saved, never enforced. |
+| One `wait_for_news` | 1 to 900 seconds (`WAIT_MAX_SECONDS`) | `Conversation.wait()` clamps `seconds`; see [The wait tool](#the-wait-tool). |
+| Waiting on background commands alone | `backgroundWaitMinutes`, 0 (no limit, the default) to 1440 | The `Tick` event ends such a helper only when the setting is above 0; see [Background commands](#background-commands). |
 | Task text kept in `AgentInfo.task` | 400 characters (`TASK_PREVIEW`) | Only the stored preview is cut; the agent receives the full task as its seed. |
 | Agents of a tier running at once | The tier's `max`, 0–12 (`MAX_PER_TIER`); the first tier of any profile is unlimited | The `Scheduler`, app-wide; see [Slot scheduling](Slot-Scheduling.md). `max` 0 switches the tier off: `spawn()` refuses ("Error: <label> agents are switched off in the settings. Do this work yourself."), queued agents of the tier fail, and a finished agent of the tier cannot be woken. |
-| Run time of one piece of work | `maxRunMinutes`, 0 (off) to 1440 | The `Tick` event; see [State machine](State-Machine.md) row 21. Never the lead. |
+| Run time of one piece of work | `maxRunMinutes`, 0 (off) to 1440 | The `Tick` event; see [State machine](State-Machine.md) row 21. Never the lead. Time on an approval card, in `wait_for_news` or between turns does not count: [the run clock](State-Machine.md#the-run-clock). |
+
+## Message guard
+
+`MessageGuard` (`server/core/guard.ts`) replaces 0.2.x's fixed cap of 1,000 messages a chat. `Conversation.guardMessage()` calls `check(from, to)` before a message between agents (`message()`) and before an effort request to a parent (`setOwnEffort()`). Reports are never counted or refused: they are how work ends.
+
+- **Loop:** more than `messageLoopLimit` messages between the same two agents, either way, within 10 minutes (`LOOP_WINDOW_MS`) stops that pair. It stays stopped until the person presses Allow more: a loop does not end by itself. Other pairs are not touched.
+- **Rate:** more than `messageRateLimit` messages between agents in the whole chat within one minute (`RATE_WINDOW_MS`). A throttle: messages over the budget are refused until the minute rolls on.
+- Only messages that pass are counted. 0 switches a check off, and what it had tripped is cleared at the next message.
+- **Why 200 and 100:** in real use of 0.2.1 the busiest pair sent 40 messages in 10 minutes and the busiest chat 78 in a minute; the defaults are over twice that (`MESSAGE_RATE_LIMIT`, `MESSAGE_LOOP_LIMIT` in `server/settings/settings.ts`).
+
+The agent refused reads, for a loop, 'Error: Masthead stopped passing messages between "bravo" and "charlie": 101 in 10 minutes looks like a loop. Do not send it again; put what you need in your report, or end your turn. The person was asked whether to allow more.', and for the rate, 'Error: agents in this chat sent more than 200 messages in a minute, so Masthead is holding messages back. Wait a minute or end your turn; put what you need in your report. The person was told.'
+
+The person is told once per trip: a notice in the lead's chat, and a card (`GuardCard.svelte`) with what happened, how many messages were held back and **Allow more**. Allow more sends `allow_messages`; `allowMoreMessages()` clears every trip and doubles, for this chat only, the limit of each kind that tripped (up to 64 times the setting, `MAX_FACTOR`). It needs the approve role or more: this computer, full and approve devices may send it; a read-only device sees the card without the button and the server refuses the message. A rate trip stays on the card until Allow more; later refusals add to its count.
+
+Trips, counts held back and the chat's doubled limits are saved in `meta.messageGuard` (at most 10 looping pairs by name). The rolling windows are memory only: a restart starts them afresh.
 
 ## Starting an agent
 
@@ -73,7 +90,26 @@ The system prompt tells sub-agents their last message is their report (`systemAp
 
 ## Waiting
 
-A sub-agent whose turn ends does not finish while something holds it: live children, an answer it waits for, background commands, or a usage-limit pause. It goes `waiting` and keeps its slot (except during a pause). The lead goes `waiting` the same way, or `idle` when nothing holds it. A sub-agent whose turn ends with an error fails at once and its children are stopped. The details, the usage-limit pause, the run-time limit and the 10-minute background cap are in [State machine](State-Machine.md).
+A sub-agent whose turn ends does not finish while something holds it: live children, an answer it waits for, background commands, or a usage-limit pause. It goes `waiting`. A sub-agent waiting only on its helpers or an answer gives its working place to others (it **parks**) unless the setting `parkWhileWaiting` is off; it asks for the place back before it works again. See [Parking](Slot-Scheduling.md#parking). The lead goes `waiting` the same way, or `idle` when nothing holds it. A sub-agent whose turn ends with an error fails at once and its children are stopped. The details, the usage-limit pause and the run-time limit are in [State machine](State-Machine.md).
+
+### The wait tool
+
+The wait tool, `wait_for_news` (every agent, both programs), waits up to `seconds` (1 to 900) for something outside the team, such as a build, a deploy or a set time, instead of `sleep`. While an agent is inside a shell call nothing reaches it; `wait_for_news` returns as soon as something does. It is not called `wait` because Codex has a tool of its own by that name, which hides a team tool with the same name ([Codex backend](Source-Backend-Codex.md)). `Conversation.wait()`:
+
+- returns early, saying why, when a message or report is delivered to the agent, the person writes to it, or (Claude Code only) one of its background commands ends: 'A report from "charlie" arrived.', 'A message from "charlie" arrived.', 'The person wrote to you.', 'A background command of yours ended.';
+- returns at once when something was delivered after the agent's current step began, adding " before you called wait_for_news";
+- otherwise ends with "Waited 30 s; nothing arrived.";
+- returns "Error: you are already waiting." for a second wait, and "The wait was cancelled." when the turn, the process or the agent ends first.
+
+The agent stays `running` (phase) and the run clock stops. A sub-agent with no background work and no approval card open parks during the wait, and takes its place back before the tool returns. `AgentInfo.waitUntil` holds when the wait ends, for the page ("Waiting · until 14:05").
+
+### Background commands
+
+A helper that has ended its turn and waits only on its own background commands keeps its process and its working place: Claude Code starts a turn by itself when a command ends, which Masthead cannot hold back, so it is never parked. Its report comes when the command ends.
+
+- Its parent sees a line at once: '"bravo" has finished its turn but is waiting on a background command; its report comes when that ends.'
+- After 10 minutes (`BACKGROUND_TELL_MS`) the parent is told once, as a message it reads, if it can still receive a report: '"bravo" ended its turn 10 minutes ago, but a background command it started is still running; its report comes when the command ends. To have it report sooner, message it; if the command is no longer needed, stop it with stop_agent.' (`tellBackgroundLong()`). Never again for the same piece of work.
+- By default nothing is ended for waiting on a background command. With `backgroundWaitMinutes` above 0 the helper is finished after that many minutes, with its last text and "A background command was still running when Masthead closed this agent." ([State machine](State-Machine.md) row 22).
 
 ## Waiting for an answer
 
@@ -91,10 +127,11 @@ Only a sub-agent can wait: the lead's `send_message` has no `wait` input. `messa
 - Any agent can message any agent in the conversation by name, including the lead and finished agents. It cannot message itself ("Error: that is you."), an archived helper (see below), an agent the person stopped ('Error: the person stopped "X"; only they can wake it.'), or a finished agent of a tier that is off.
 - A finished target is woken (`Woken`, then the message is delivered and its runtime resumes the session).
 - The target gets an `inbound` item and the text in `messageEnvelope()`. When the sender is not the target's parent, the line 'To answer, use send_message to "X".' follows; a message from the parent gets none, because the report answers it.
-- Messages to an agent paused at a usage limit are held and delivered in order when the pause ends.
+- Messages to an agent paused at a usage limit are held and delivered in order when the pause ends. A message to a parked agent waits in its backlog until it has its working place back ([Parking](Slot-Scheduling.md#parking)).
+- The message guard may refuse it first ([Message guard](#message-guard)). A message ends a `wait_for_news` the target is in.
 - The reply is 'Delivered to "X" (status).', where status is the target's status before, "the lead", or "was done, now resuming". When the sender woke an agent that reports to someone else: ' Its report goes to "Y"; it answers you only with send_message.'
 
-`list_agents` (`Conversation.list()`) gives one line per agent that is not archived: its status (with the activity when running; "paused until HH:MM (usage limit)"; "waiting on a background command for 4m"), "for 3m" while live or "ended 5m ago", context and cost when non-zero, effort, who started it, and its title.
+`list_agents` (`Conversation.list()`) gives one line per agent that is not archived: its status (with the activity when running; "paused until HH:MM (usage limit)"; "waiting on a background command for 4m"; "waiting (wait_for_news) until 14:05"; ", not holding a working place" for a parked agent), "for 3m" while live or "ended 5m ago", context and cost when non-zero, effort, who started it, and its title. For an agent that can start helpers, the first line counts the working places of that level across all chats (`placesLine()`): "Places for Sonnet 5.5 agents: 3 of 4 working, 2 queued, 1 waiting without one (all chats)." (the queued and waiting parts only when not 0).
 
 The person can type to any agent directly (`userSend()` with an `agentId`); the message goes in as a plain user message, not in an envelope, and passes a usage-limit pause.
 

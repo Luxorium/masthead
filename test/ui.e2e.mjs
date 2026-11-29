@@ -754,6 +754,92 @@ try {
     await ctx.close();
   }
 
+  // ---- The queue (0.3.0): helpers waiting for a place, and + to let one start. Fake only (helpers stay
+  // busy on cue). Places are shared by every chat and earlier chats' helpers may still hold some, so busy
+  // Opus helpers are started until two wait. Then + starts the first, − puts the limit back, and stopping
+  // the last one empties the queue.
+  if (fake) {
+    log('the queue');
+    await page.locator('button', { hasText: 'New chat' }).first().click();
+    const qbox = page.locator('.composer textarea');
+    const qspawn = (title) => `Call the tool spawn_agent with input ${JSON.stringify({ title, task: '[[background 900s]] Reply with exactly the word busy' }).replace(/\[/g, '\\u005b')}`;
+    const queue = page.getByRole('region', { name: 'Waiting for a place' });
+    const waitingTitles = async () => (await queue.locator('li .title').allTextContents()).map((t) => t.trim());
+    for (let i = 1; i <= 6 && (await queue.locator('li').count()) < 2; i++) {
+      const n = await page.locator('.user .bubble').count();
+      await qbox.fill(qspawn(`queue job ${i}`));
+      await qbox.press('Enter');
+      await page.waitForFunction((k) => document.querySelectorAll('.user .bubble').length > k, n, { timeout: 15_000 });
+      if (!(await page.locator('aside.right').count())) await page.locator('.team-btn').click();
+      await page.locator('aside.right div.row', { hasText: `queue job ${i}` }).first().waitFor({ timeout: 20_000 });
+      // A helper that starts at once ends its first turn quickly; one that waits shows in the queue.
+      await page.waitForTimeout(1500);
+    }
+    const two = (await queue.locator('li').count()) === 2;
+    check('the queue shows above the team when helpers wait for a place', two && (await queue.evaluate((el) => !!el.nextElementSibling?.matches('.bar'))));
+    if (two) {
+      const [first, second] = await waitingTitles();
+      check('it lists the waiting helpers by name and job, in the order they will start', /^queue job \d$/.test(first ?? '') && /^queue job \d$/.test(second ?? '') && first < second && (await queue.locator('li .name').count()) === 2);
+      // The server's `slots` gives the count across every chat (earlier chats' helpers hold places too).
+      check('it says how many work across all chats and how long each has waited, in words', /\d+ of \d+ working across all chats/.test((await queue.textContent()) ?? '') && /waiting (under 1 min|\d+ min)/.test((await queue.locator('li').first().textContent()) ?? ''));
+      const out = queue.locator('output[aria-live="polite"]').first();
+      const limit = Number(await out.textContent());
+      check('the limit is a live output beside − and +, labelled for all chats', limit > 0 && (await queue.getByText('Helpers at a time (all chats)').count()) === 1);
+      await axeCheck(page, `the queue (${scheme})`);
+      await queue.screenshot({ path: `${shots}/queue-${scheme}.png` });
+      await page.locator('aside.right').screenshot({ path: `${shots}/queue-team-${scheme}.png` });
+      // The other theme, as the system setting (the page follows it unless a theme was chosen).
+      const other = scheme === 'dark' ? 'light' : 'dark';
+      await page.emulateMedia({ colorScheme: other });
+      await axeCheck(page, `the queue (${other})`);
+      await page.locator('aside.right').screenshot({ path: `${shots}/queue-team-${other}.png` });
+      await page.emulateMedia({ colorScheme: scheme });
+
+      // + lets one more work at a time: the first in line starts, the second still waits.
+      await queue.getByRole('button', { name: /^More .+ helpers at a time, in all chats$/ }).click();
+      const started = await page
+        .waitForFunction((t) => ![...document.querySelectorAll('section.queue li .title')].some((el) => el.textContent.trim() === t), first, { timeout: 20_000 })
+        .then(() => true, () => false);
+      check('+ raises the limit and the first waiting helper starts', started && Number(await out.textContent()) === limit + 1);
+      const firstRow = page.locator('aside.right div.row', { hasText: first }).first();
+      check('the started helper no longer shows the waiting dot', (await firstRow.locator('.dot.queued').count()) === 0);
+      check('the second still waits', JSON.stringify(await waitingTitles()) === JSON.stringify([second]));
+
+      // Phone: the queue in the team drawer, 44 px targets, nothing sideways.
+      const chatUrl = page.url();
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light', deviceScaleFactor: 2 });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`phone queue: ${e}`));
+      await p.goto(url);
+      await p.waitForSelector('text=What are we working on?');
+      await p.goto(chatUrl);
+      await p.waitForSelector('.user .bubble');
+      await p.locator('.team-btn').tap();
+      const pq = p.getByRole('region', { name: 'Waiting for a place' });
+      const phoneShown = await pq.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check('phone: the queue shows in the team drawer', phoneShown);
+      if (phoneShown) {
+        const small = await pq.evaluate((el) => [...el.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 44 || b.getBoundingClientRect().width < 44).map((b) => b.getAttribute('aria-label')));
+        if (small.length) log(`phone queue: targets under 44 px: ${small.join(' | ')}`);
+        check('phone: the queue’s − and + are at least 44 px', small.length === 0);
+        check('phone: each waiting helper shows how long it has waited', /waiting (under 1 min|\d+ min)/.test((await pq.locator('li').first().textContent()) ?? ''));
+        check('phone: nothing scrolls sideways with the queue open', await noSideways(p));
+        await axeCheck(p, 'phone, the queue');
+        await p.screenshot({ path: `${shots}/queue-phone-light.png` });
+      }
+      await ctx.close();
+
+      // − puts the limit back (it changes the setting only: nobody is stopped).
+      await queue.getByRole('button', { name: /^Fewer .+ helpers at a time, in all chats$/ }).click();
+      await page.waitForTimeout(500);
+      check('− lowers the limit again and stops nobody', Number(await out.textContent()) === limit && (await firstRow.locator('.dot.queued').count()) === 0);
+      // Stopping the last waiting helper empties the queue, and the section goes.
+      await page.locator('aside.right div.row', { hasText: second }).first().locator('button.stop').click();
+      const gone = await queue.waitFor({ state: 'detached', timeout: 15_000 }).then(() => true, () => false);
+      check('the queue goes once nobody waits', gone);
+    }
+  }
+
   // ---- Team profiles and the Simple/Advanced switch (hotel-iii) ----
   // Paste into test/ui.e2e.mjs just before `check('no page errors', ...)` at the end of the try block:
   // it adds teams of its own and removes them again, so put it after every check that expects the

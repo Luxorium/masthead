@@ -184,6 +184,17 @@ export interface Settings {
   maxRunMinutes: number;
   /** Folder a new conversation starts in. */
   defaultCwd: string;
+  /**
+   * 0.3.0, optional (filled on load). Most messages between agents in one chat in a minute; past it
+   * messages are held back until the minute rolls on (server/core/guard.ts). 0 is off, at most 10,000.
+   */
+  messageRateLimit?: number;
+  /** 0.3.0, optional. Most messages between the same two agents in 10 minutes before the pair is stopped as a loop. 0 is off, at most 10,000. */
+  messageLoopLimit?: number;
+  /** 0.3.0, optional. The longest a helper may wait on its own background command before Masthead ends it, in minutes. 0 is no limit, at most 1440. */
+  backgroundWaitMinutes?: number;
+  /** 0.3.0, optional. A helper waiting with nothing to do gives its working place to another until it needs it again. On by default. */
+  parkWhileWaiting?: boolean;
 }
 
 export const MAX_PER_TIER = 12;
@@ -244,6 +255,10 @@ export interface AgentInfo {
    * woken; its chat stays readable (read_archive, the Archived helpers row); the person may restore it.
    */
   archived?: number;
+  /** Inside `wait_for_news` until about this time (ms since 1970): it reads as waiting, not working (0.3.0). */
+  waitUntil?: number;
+  /** Waiting without holding one of its level's working places (it asks for one back before it works; 0.3.0). */
+  parked?: boolean;
 }
 
 interface ItemBase {
@@ -309,8 +324,37 @@ export interface ConversationMeta {
   compactMark?: { finished: number; memoryArmed: boolean };
   /** A team compaction in progress or just ended (saved, so a restart carries on). */
   compact?: CompactState;
+  /** The message guard's trips and this chat's allowances (0.3.0, server/core/guard.ts); absent while there are none. */
+  messageGuard?: MessageGuardState;
   /** True while any agent in it is working. Filled in when the list is sent; not stored. */
   busy?: boolean;
+}
+
+/** One trip of the message guard, shown to the person until they press Allow more. */
+export interface GuardTrip {
+  /** When it tripped and when a message was last held back (ms since 1970). */
+  at: number;
+  last: number;
+  /** Messages held back since it tripped (the one that tripped it included). */
+  held: number;
+  /** The limit it went past (the setting times this chat's factor). */
+  limit: number;
+}
+
+/**
+ * What the message guard keeps with a conversation (server/core/guard.ts). Small and bounded; the
+ * rolling counts behind it live in memory only, so a restart starts them afresh.
+ */
+export interface MessageGuardState {
+  /** Agents in the chat sent more than `limit` messages in a minute; messages over it are held back. */
+  rate?: GuardTrip;
+  /** Pairs of agents (names) that sent each other more than `limit` in 10 minutes: stopped until Allow more. At most 10, oldest first. */
+  loops?: Array<GuardTrip & { a: string; b: string }>;
+  /** Looping pairs past those 10: how many and how much was held back. Stopped too, but only until a restart. */
+  more?: { pairs: number; held: number };
+  /** Allow more doubled the limit for this chat: 2, 4 … 64; absent is 1. */
+  rateFactor?: number;
+  loopFactor?: number;
 }
 
 /** One helper the compaction keeps: named by the lead with why, or `forced` (still working, or above a kept one). */

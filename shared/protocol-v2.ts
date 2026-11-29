@@ -42,6 +42,30 @@ export interface BackendStatusV2 {
   models: BackendModelV2[];
 }
 
+/** One level's working places across every chat (0.3.0, the Team panel's queue). */
+export interface SlotTierV2 {
+  tier: string;
+  /** How many may work at once; -1 when the level is unlimited (the lead's). */
+  limit: number;
+  /** Holding a place now. */
+  working: number;
+  /** Waiting for a place (never started, or asking for theirs back). */
+  queued: number;
+  /** Waiting without a place (they ask for one back before they work again). */
+  parked: number;
+}
+
+/** An agent waiting for a place, in the order the scheduler will hand them out within its level. */
+export interface QueuedAgentV2 {
+  convId: string;
+  agentId: string;
+  tier: string;
+  /** When it started waiting for a place (ms since 1970). */
+  since: number;
+  /** It had a place before and gave it back while waiting (it goes ahead of agents that never started). */
+  resume?: boolean;
+}
+
 /** For badges on every conversation: who is asking, without the request itself. */
 export interface ApprovalSummary {
   id: string;
@@ -78,6 +102,8 @@ export type ClientMsgV2 =
   | { t: 'restore_agent'; convId: string; agentId: string }
   /** This conversation's automatic tidying on or off (meta.autoCompact). Local and full devices only. */
   | { t: 'auto_compact'; convId: string; on: boolean }
+  /** Allow more on the message guard's card (meta.messageGuard): clears its trips, doubles the limit that tripped. Approve and full devices. */
+  | { t: 'allow_messages'; convId: string }
   | ClientMsg;
 
 /** A per-conversation event as sent to a subscriber: version 1's event plus its sequence number. */
@@ -114,6 +140,8 @@ export type ServerMsgV2 =
   | { t: 'archive_items'; convId: string; agentId: string; items: Item[]; cursor?: number | null; more?: boolean }
   /** The agent programs found on this computer (version 2 tabs; after `check_backends`). */
   | { t: 'backends'; backends: BackendStatusV2[] }
+  /** Working places and the queue across every chat, to every tab, when they change (0.3.0). Levels with nobody working or queued may be left out. */
+  | { t: 'slots'; tiers: SlotTierV2[]; queue: QueuedAgentV2[] }
   /** Remote access state, to local tabs only (shape: server/remote/access.ts RemoteState). */
   | { t: 'remote'; remote: Record<string, unknown> }
   | { t: 'remote_audit'; entries: Array<{ ts: number; event: string; nodeId?: string; nodeName?: string; user?: string; address?: string; detail?: string }> }

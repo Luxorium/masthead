@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import type { Settings, TeamProfile } from '../../shared/protocol.ts';
+import type { AgentInfo, AgentStatus, Settings, TeamProfile } from '../../shared/protocol.ts';
 import TierControls from '../src/lib/team/TierControls.svelte';
 import { store } from '../src/lib/store.svelte.ts';
 import { profileById, tierClass } from '../src/lib/tiers.ts';
@@ -29,5 +29,22 @@ describe('tiers from data', () => {
     expect(screen.getByText('Big')).toBeTruthy();
     expect(screen.getByLabelText('More Small helpers')).toBeTruthy();
     expect(screen.queryByLabelText('More Big helpers')).toBeNull();
+  });
+});
+
+describe('levels: working means holding a place', () => {
+  const ag = (id: string, status: AgentStatus, over: Partial<AgentInfo> = {}): AgentInfo =>
+    ({ id, convId: 'c', name: id, tier: 'duo:2', parentId: 'L', title: '', task: '', status, model: 'm2', effort: 'low', createdAt: 0, usage: { context: 0, contextMax: 1, output: 0, costUsd: 0, turns: 0 }, ...over }) as AgentInfo;
+
+  it('counts working and waiting helpers, but not one that gave its place back', () => {
+    store.settings = settings;
+    store.convId = null;
+    store.agents = Object.fromEntries(
+      [ag('a', 'running'), ag('b', 'waiting'), ag('c', 'waiting', { parked: true }), ag('d', 'queued'), ag('e', 'done')].map((a) => [a.id, a]),
+    );
+    const { container } = render(TierControls);
+    expect(container.querySelector('.tier-duo\\:2 .now')?.textContent?.trim()).toBe('· 2 working');
+    expect(container.querySelector('.tier-duo\\:2 .queued')?.textContent?.trim()).toBe('· 1 waiting');
+    store.agents = {};
   });
 });
