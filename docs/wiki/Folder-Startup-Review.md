@@ -21,9 +21,13 @@ record trust when Masthead supplies a sandbox, after which its project settings 
   and holds work when there is something to review. Start rechecks before writing the decision and
   releasing work. An old card cannot approve a changed snapshot. `Agent.launch()` checks again
   after the scheduler grants a slot, and Codex checks at the thread boundary, including reconnects.
-- Current Codex TOML is shown as a file requiring review. The inventory cannot interpret individual
-  TOML entries or validate syntax. Codex's own separate hook approval still applies. The scanner
-  does not run Codex, Git or the inspected commands.
+- The scanner runs no commands. For a bounded, nonempty Codex TOML file, `CodexBackend.projectConfig()`
+  reads its parsed layer through the installed Codex app-server's `config/read` RPC. It includes
+  disabled project layers and does not open a thread. The review uses the matching layer and lists
+  startup effects such as connected-service commands and addresses, notification commands and
+  approval or sandbox settings. A missing or empty layer for a nonempty file blocks Start. Codex
+  also requires separate hook approval. Startup settings introduced by a newer agent program
+  may be outside the current list. Composer discovery waits for a reviewed folder as well.
 
 ## Data and page
 
@@ -49,3 +53,8 @@ commands and paths with hidden characters made visible. **Start** opens a separa
   isolated Claude configuration and a scratch working folder, the only project hook writes a marker
   to that fixture. Run with `MASTHEAD_TEST_CLAUDE` set to the CLI's absolute path and
   `node --import tsx test/folder-check.live.ts`.
+
+- `test/folder-config.live.ts` reads a valid and then a malformed project layer using an isolated
+  Codex app-server and compares the isolated Codex settings before and after. Run with
+  `MASTHEAD_TEST_CODEX` set to the CLI's absolute path and
+  `node --import tsx test/folder-config.live.ts`.
