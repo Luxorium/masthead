@@ -239,6 +239,8 @@ try {
   check('read_archive lists the archived helper', !!readTry && (readTry.result ?? '').includes(gone));
 
   log('--- 10. the lead asks with a question card (ask_person) and gets the answer as the person\'s message');
+  // Only this step's card counts: a lead that lost its context earlier (step 6) may have asked one of its own.
+  asked.length = 0;
   app.handle(client, {
     t: 'send',
     convId,
@@ -246,7 +248,7 @@ try {
   });
   await until('a question card', () => asked.length > 0, 120_000);
   await until('the lead ends its turn while the card is open', () => lead()?.status === 'idle', 120_000);
-  const card = asked[0]!;
+  const card = asked.at(-1)!;
   const q = card.questions?.[0];
   check('the card has the question and both options', !!q && /fruit/i.test(q.question) && q.options.length === 2);
   check('the lead is idle, not working, while the person thinks', lead()?.status === 'idle' && !app.workingCount());
