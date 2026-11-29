@@ -230,6 +230,13 @@ describe('Review: small items', () => {
     expect(r.container.textContent).toContain('Adds a line break at the end.');
   });
 
+  it('shows line endings on the affected rows of a patch', () => {
+    const input = { changes: [{ path: '/w/a', kind: 'update', diff: '@@ -1 +1 @@\n-old\r\n+new\n\\ No newline at end of file\n' }] };
+    const { container } = render(PermissionCard, { request: req('apply_patch', input) });
+    expect(container.querySelector('.del .ending')?.textContent).toBe('CRLF');
+    expect(container.querySelector('.add .ending')?.textContent).toBe('No line break');
+  });
+
   it('shows the spaces and tabs of a pair that differs only in them', () => {
     const { container } = render(PermissionCard, { request: req('Edit', { file_path: '/w/a.py', old_string: 'if x:\n    go()', new_string: 'if x:\n\tgo()' }) });
     expect(container.textContent).toContain('Some lines differ only in spaces or tabs.');
