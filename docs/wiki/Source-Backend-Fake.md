@@ -52,6 +52,7 @@ Written `[[name]]` or `[[name arg]]`, lowercase. Durations need a unit, `<n>ms` 
 | `[[error text]]` | The message's steps stop with that error (default "The fake turn failed."). |
 | `[[crash]]` | The process "dies": `exited({ failure: 'The fake process crashed.' })`, no `turnEnded`. |
 | `[[edit]]` | An `Edit` tool call on `<cwd>/notes.md` with Claude Code's Edit input (`file_path`, `old_string`, `new_string`; 46 lines, +42 −1, one of them long), so the page draws a folded diff. Unless the mode is `bypassPermissions` it asks first (`kind: 'file'`, tool `Edit`, no title); a deny ends the call with an error and "Edit denied.", otherwise the result is "The file was updated." and the reply "Edited notes.md.". Nothing is written. Since 0.3.0. |
+| `[[edit odd]]` | The same, on `<cwd>/run‮txt.sh` (a right-to-left override, U+202E, in the name), changing a 1200-character line past its first 1000 characters, with a U+202E in the new text: what the page must neither hide nor disguise. Since 0.3.0. |
 
 Order of steps for one message: markers in the order written, then compact, tool, command, slow, "also reply", recall, word, image reply. A message whose only steps are `think` markers (or that has none) also gets the fallback reply. Unknown markers are ignored.
 
