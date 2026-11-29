@@ -21,7 +21,7 @@ Masthead writes two kinds of files: the **settings** (in the config folder) and 
   format                        "2": whole-store format marker
   secret                        the local server's secret (mode 0600)
   remote/                       remote access: devices.json, audit.jsonl (see Remote access)
-  usage.json                    the latest usage-limit notice of each kind (0.2.1)
+  usage.json                    the latest usage-limit notice per program and window (0.2.1)
   conversations/
     <conversation id>/          one folder per conversation (id is a UUID)
       conversation.json         the conversation and all its agents, format 2
@@ -131,9 +131,9 @@ All optional, filled on load, and no version changed: storage `FORMAT` stays 2 (
 
 | File | Field | Missing (data from 0.2.x) |
 |---|---|---|
-| `conversation.json` | `agents[].info.backend`: the agent's program, fixed when it was created | `Conversation.restore()` sets what 0.2.x ran the agent on (`programOfTier()`): its tier's backend in the settings, else in `meta.team`, else `claude-code`. Saved with the next write. |
+| `conversation.json` | `agents[].info.backend`: the agent's program, fixed when it was created | `Conversation.restore()` sets it with `programOfTier()`: its tier's backend in the settings (what 0.2.x used), else in `meta.team` (a deleted team's chat stays on its program, where 0.2.x fell back to Claude Code), else `claude-code`. A stored value 0.2.x made wrong for a lead is corrected (`storedProgram()`, see [Coming back to 0.3.0](#coming-back-to-030)). Saved with the next write. |
 | `usage.json` | `notices[].backend`: the program that sent the notice | `loadUsage()` tells it from the window id (above). |
-| `settings.json` | `leanNoticeDone`: the person answered the one-time notice about teams whose second level leaves out connected services | Not answered yet: the page shows the notice when a team's second level is lean. Only `true` is accepted ([Team profiles and settings](Team-Profiles-and-Settings.md#validation-in-one-place)). |
+| `settings.json` | `leanNoticeDone`: the person answered the one-time notice about teams whose second level leaves out connected services; set from the start on a new install (`loadSettings()` with no file), since the notice is for people updating | Not filled: missing means not answered yet, and the page shows the notice when a team's second level is lean. Only `true` is accepted ([Team profiles and settings](Team-Profiles-and-Settings.md#validation-in-one-place)). |
 
 Test: `test/mixed-team.test.ts` loads `test/fixtures/v0.2.1/`, data written by 0.2.1's own code on its fake backend ([Tests](Source-Tests.md)).
 
@@ -154,10 +154,17 @@ Transcripts are not loaded at start-up. They are read when a page asks for them,
 0.2.x reads 0.3.0 data: the files keep their versions, and it keeps the new fields it does not know in `conversation.json` (its `Conversation.restore()` copies each `info` whole). Read from the 0.2.x code (the commit before the mixed-team changes, `51e1063`), not tried:
 
 - 0.2.x ignores `AgentInfo.backend` and looks each agent's program up by its tier in the settings at every launch (`App.backend(tier)`). A mixed team still runs tier by tier.
-- An agent whose tier was moved to another program after it started is resumed on the tier's new program, which does not have its session: it starts afresh without its memory (the runtime's one fresh try after a missing session), or fails if its model does not exist there.
+- An agent whose tier was moved to another program after it started is resumed on the tier's new program, which does not have its session: it starts afresh without its memory (the runtime's one fresh try after a missing session). A lead gets its tier's model from 0.2.x at every launch, so it then works on the new program. A helper keeps its own model, which the new program does not have, so it fails.
 - Conversations of a deleted Codex team run on Claude Code again (0.2.x does not look in `meta.team`).
 - 0.2.x's team editor will not save a mixed team until every level uses one program, and lists the team as unusable while any of its programs is not ready.
 - `sanitizeSettings()` of 0.2.x drops `leanNoticeDone`, so after the next settings save under 0.2.x the connected-services notice can show once more in 0.3.0.
+
+### Coming back to 0.3.0
+
+0.2.x keeps `AgentInfo.backend` as 0.3.0 saved it, but may have run the agent elsewhere:
+
+- **A lead whose tier 0.2.x moved to another program.** 0.2.x gave it the tier's model and ran it there, so its stored `backend` no longer fits its model. `storedProgram()` in `server/core/conversation.ts`, called by `restore()`, moves a lead to its tier's program when its model is the tier's and its stored program is not (in 0.3.0 itself a lead whose tier moved keeps its old program's model, so it never matches). Its `sessionId` is kept: a session 0.2.x started on the new program resumes; one from the old program is not found there, and the lead starts fresh once. Test: "back from 0.2.x" in `test/mixed-team.test.ts`.
+- **A helper** keeps its model in 0.2.x too, so its stored program still fits its model, and it runs there again. If 0.2.x replaced its saved session with one on the other program, that session is not found and the helper starts fresh once.
 
 ## Related pages
 
