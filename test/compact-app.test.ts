@@ -32,18 +32,19 @@ function setup() {
   return { app, conv, calls, got, local, store };
 }
 
-test('compact: "/compact" to the main assistant starts it; anything else is chat', () => {
-  const { app, calls, local } = setup();
+test('compact: the exact command starts a team tidy for the lead and is refused for a helper', async () => {
+  const { app, calls, got, local } = setup();
   app.handle(local, { t: 'send', convId: 'x', text: '/compact', ref: 'a' });
   app.handle(local, { t: 'send', convId: 'x', text: '  /compact keep the API work ', ref: 'b' });
   app.handle(local, { t: 'send', convId: 'x', text: '/compacted', ref: 'c' });
   app.handle(local, { t: 'send', convId: 'x', text: '/compact', agentId: 'c', ref: 'd' });
+  await new Promise((r) => setImmediate(r));
   assert.deepEqual(calls.map((c) => [c[0], c[1]]), [
     ['startCompact', ''],
     ['startCompact', 'keep the API work'],
     ['userSend', '/compacted'],
-    ['userSend', '/compact'],
   ], 'only to the main assistant, only the exact word');
+  assert.match(String(got.find((m) => m.ref === 'd')?.message), /send \/compact to the main assistant/);
   app.shutdown();
 });
 

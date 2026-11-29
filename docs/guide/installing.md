@@ -119,7 +119,8 @@ Masthead's parts brings along. Masthead never runs it; it uses the Claude Code y
 
 ## Installing from source
 
-If you prefer, install from the source code. You need [Git](https://git-scm.com) as well.
+Building from source needs [Git](https://git-scm.com) and Node.js 22.12 or newer. Use a current
+Node.js 22 or 24 release to match the build and test dependencies used in CI.
 
 ```sh
 git clone --branch v0.2.0 https://github.com/Luxorium/masthead

@@ -44,7 +44,9 @@ To find the list, Masthead starts Claude Code briefly in the chat's folder and s
 it costs nothing. It runs none of your hooks and starts none of your connected services, so commands
 from connected services are not in the list. They still work when you type them.
 
-A skill or command you add while a chat is running appears after the list refreshes. An agent
+A skill or command you add while a chat is running appears after the list refreshes. If the list
+is temporarily unavailable, reopen it after a few seconds to retry. Masthead asks you to retry a
+command or skill it cannot check. Paths like `/home/me/notes.md` still go through as chat. An agent
 that is already running learns of it when it next starts. Until then it may say it does not know it.
 
 ### On Codex

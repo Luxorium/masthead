@@ -3,14 +3,11 @@
  * the backend, kept a minute per program and folder) and the `@` file search (./files.ts), plus the
  * check that refuses a message starting with a command the team rules do not pass (core/commands.ts).
  */
-import type { AgentCommand } from '../../shared/composer.js';
+import { existsSync } from 'node:fs';
+import { COMMAND_LIST_MS, COMMAND_RETRY_MS, type AgentCommand } from '../../shared/composer.js';
 import type { Backend, BackendCommand } from '../backends/types.js';
-import { commandRefusal, leadingSlashName, menuCommands, prefixOf, startsWithCommand } from '../core/commands.js';
+import { COMMAND_LIST_UNAVAILABLE, commandRefusal, leadingSlashName, menuCommands, prefixOf, startsWithCommand } from '../core/commands.js';
 
-/** A program's list is asked again after this long. */
-const LIST_MS = 60_000;
-/** After a failed ask, wait this long before asking again. */
-const RETRY_MS = 10_000;
 /** Never hold a send indefinitely if a backend does not answer discovery. */
 const ASK_MS = 10_000;
 
@@ -36,7 +33,7 @@ export class ComposerCommands {
     const t = this.now();
     const hit = this.fresh(backend.id, cwd);
     if (hit) return hit.list;
-    const entry: Entry = { at: t, ttl: LIST_MS, list: Promise.resolve(null) };
+    const entry: Entry = { at: t, ttl: COMMAND_LIST_MS, list: Promise.resolve(null) };
     const ask = backend.commands.bind(backend);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
@@ -53,21 +50,21 @@ export class ComposerCommands {
       (e: Error) => {
         console.error(`Masthead could not list ${backend.label}'s commands: ${e?.message ?? e}`);
         entry.at = this.now();
-        entry.ttl = RETRY_MS;
+        entry.ttl = COMMAND_RETRY_MS;
         entry.value = null;
         return null;
       },
     );
     this.lists.set(key, entry);
-    for (const [k, v] of this.lists) if (t - v.at >= Math.max(v.ttl, LIST_MS)) this.lists.delete(k);
+    for (const [k, v] of this.lists) if (t - v.at >= Math.max(v.ttl, COMMAND_LIST_MS)) this.lists.delete(k);
     return entry.list;
   }
 
   /** What the menu offers for an agent on `backend` in `cwd` (Masthead's own commands are the page's). */
-  async menu(backend: Backend | undefined, cwd: string): Promise<AgentCommand[]> {
-    if (!backend) return [];
+  async menu(backend: Backend | undefined, cwd: string): Promise<AgentCommand[] | null> {
+    if (!backend?.commands || !prefixOf(backend.id)) return [];
     const list = await this.list(backend, cwd);
-    return list ? menuCommands(backend.id, list) : [];
+    return list ? menuCommands(backend.id, list) : null;
   }
 
   /** A command-like message waits for discovery in its own folder. Plain messages can go straight through. */
@@ -80,7 +77,23 @@ export class ComposerCommands {
 
   /** Why `text` may not go to an agent, after discovery has had a chance to finish. */
   refusal(backend: Backend | undefined, cwd: string, text: string): string | null {
-    return backend ? commandRefusal(backend.id, text, this.known(backend.id, cwd)) : null;
+    if (!backend) return null;
+    const why = this.check(backend.id, cwd, text);
+    return why === COMMAND_LIST_UNAVAILABLE && this.isRootPath(backend.id, text) ? null : why;
+  }
+
+  /** A root path can look like a slash command. During an outage send it as literal chat text. */
+  literalPath(backend: Backend | undefined, cwd: string, text: string): boolean {
+    return !!backend && this.isRootPath(backend.id, text) && this.check(backend.id, cwd, text) === COMMAND_LIST_UNAVAILABLE;
+  }
+
+  private isRootPath(id: string, text: string): boolean {
+    const name = prefixOf(id) === '/' ? leadingSlashName(text) : null;
+    return !!name && existsSync('/' + name);
+  }
+
+  private check(backendId: string, cwd: string, text: string): string | null {
+    return commandRefusal(backendId, text, this.known(backendId, cwd), this.fresh(backendId, cwd)?.value === null);
   }
 
   /** Whether `text` starts with a command the program on `backendId` runs in `cwd`, from what is known now. */

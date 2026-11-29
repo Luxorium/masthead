@@ -25,9 +25,11 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 
 node_bin="$(command -v node || true)"
-if [ -z "$node_bin" ]; then echo "Node.js 22 or newer is required." >&2; exit 1; fi
-node_major="$("$node_bin" -p 'process.versions.node.split(".")[0]')"
-if [ "$node_major" -lt 22 ]; then echo "Node.js 22 or newer is required (found $("$node_bin" -v))." >&2; exit 1; fi
+if [ -z "$node_bin" ]; then echo "Building Masthead requires Node.js 22.12 or newer." >&2; exit 1; fi
+if ! "$node_bin" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || major === 22 && minor >= 12 ? 0 : 1)'; then
+  echo "Building Masthead requires Node.js 22.12 or newer (found $("$node_bin" -v))." >&2
+  exit 1
+fi
 
 claude_bin="$(command -v claude || true)"
 if [ -z "$claude_bin" ]; then

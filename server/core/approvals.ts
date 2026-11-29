@@ -37,12 +37,18 @@ export const REFUSED_CHOICE = 'That “don’t ask again” choice is not offere
  * allowed to do everything. A bare 'always' (a 0.2.x page) gets the first temporary rule, if any.
  */
 export function answerFor(request: PermissionRequest, msg: Extract<ClientMsg, { t: 'permission' }>, role: Role | undefined): PermissionAnswer | { refused: string } {
+  if (msg.decision !== 'allow' && msg.decision !== 'deny' && msg.decision !== 'always') {
+    return { refused: 'Choose Allow or Deny to answer this request.' };
+  }
   if (msg.decision === 'deny') {
     if (request.kind === 'question') return { decision: 'deny', message: DECLINED };
     const note = readNote(msg.message);
     return { decision: 'deny', message: declineMessage(note), ...(note ? { note } : {}) };
   }
   if (request.kind === 'question') {
+    if (msg.answers !== undefined && (!msg.answers || typeof msg.answers !== 'object' || Array.isArray(msg.answers))) {
+      return { refused: 'The question answers must be given by question.' };
+    }
     const answers = Object.fromEntries(Object.entries(msg.answers ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
     return { decision: 'allow', answers };
   }

@@ -625,12 +625,15 @@ export class App implements ConversationHost {
       backend = this.registry.get(p?.tiers[0]?.backend ?? 'claude-code');
     }
     const cwd = folder();
-    void this.commands.menu(backend, cwd).then((commands) => client.send({ t: 'commands', convId, agentId, commands, ref } satisfies CommandsReply));
+    void this.commands.menu(backend, cwd).then((commands) => client.send({ t: 'commands', convId, agentId, commands: commands ?? [], ...(commands === null ? { unavailable: true } : {}), ref } satisfies CommandsReply));
     return true;
   }
 
   /** Wait for discovery when needed; refuse a gated command with one line before sending anything. */
   private checkCommand(backend: Backend | undefined, cwd: string, text: string): Promise<unknown> | undefined {
+    if (/^\/compact(?:\s|$)/.test(text.trimStart())) {
+      throw new ClientError('refused', 'To tidy the team, send /compact to the main assistant in an existing chat, without pictures.');
+    }
     const pending = this.commands.prepare(backend, cwd, text);
     if (pending) return pending;
     const why = this.commands.refusal(backend, cwd, text);
@@ -866,9 +869,9 @@ export class App implements ConversationHost {
         } else {
           conv = this.conv(msg.convId);
           // `/compact` on its own to the lead is Masthead's own (below); anything else that names a command is checked first.
-          const target = typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : conv.lead;
+          const target = (typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : undefined) ?? conv.lead;
           const pictures = images.length > 0 || (Array.isArray(sentRefs) && sentRefs.length > 0);
-          if (target && !(target === conv.lead && !pictures && compact)) {
+          if (!(target === conv.lead && !pictures && compact)) {
             const pending = this.checkCommand(conv.backend(target), conv.meta.cwd, text);
             if (pending) return pending.then(resumeSend);
           }
@@ -888,12 +891,13 @@ export class App implements ConversationHost {
         }
         // The stored refs go on the person's item; `images` (base64) is what the agent receives.
         // `/compact` (optionally with words) to the main assistant is not chat: it starts tidying the team.
-        const toLead = typeof msg.agentId !== 'string' || msg.agentId === conv.lead.id;
-        if (toLead && compact && images.length === 0 && msg.convId) {
+        const target = (typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : undefined) ?? conv.lead;
+        if (target === conv.lead && compact && images.length === 0 && msg.convId) {
           conv.startCompact((compact[1] ?? '').trim());
           return;
         }
-        conv.userSend(text, images, typeof msg.agentId === 'string' ? msg.agentId : undefined, firstRefs?.length ? firstRefs : undefined);
+        const literalPath = this.commands.literalPath(conv.backend(target), conv.meta.cwd, text);
+        conv.userSend(text, images, target.id, firstRefs?.length ? firstRefs : undefined, undefined, literalPath);
         return;
       }
       case 'interrupt':

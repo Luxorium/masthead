@@ -53,7 +53,7 @@ flowchart TD
 Step by step:
 
 1. **Options.** The `for arg` loop sets `force=1` for `--force`, prints help for `-h`/`--help`, and refuses anything else.
-2. **Node check.** `node_bin` is `command -v node`. If it is missing, or `process.versions.node`'s major number is below 22, the script stops with exit 1.
+2. **Node check.** `node_bin` is `command -v node`. If it is missing or older than 22.12, the script stops with exit 1. This is the source build minimum. The packaged app runs on Node 22 or newer.
 3. **Claude Code lookup.** `claude_bin` is `command -v claude`. If that finds nothing, it tries `~/.local/bin/claude`, `~/.claude/local/claude`, `~/.npm-global/bin/claude` and `~/.bun/bin/claude`, taking the first that is executable. If there is none it only prints a note, because Masthead can be installed before Claude Code.
 4. **Build in the project folder.** The `npm ci` rule: it runs `npm ci --no-audit --no-fund` when `node_modules` is missing or `package-lock.json` is newer than `node_modules/.package-lock.json`. npm rewrites that file on every install, so a pull or checkout that changes the lock file triggers a clean install. Then `npm run --silent build`.
 5. **Busy check.** Before anything installed is touched, a short Node script fetches `http://127.0.0.1:7717/api/health` with a 1.5-second time-out and prints:

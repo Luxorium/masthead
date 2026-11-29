@@ -18,7 +18,7 @@ import { Recorder, spec } from './backend-conformance.ts';
 import { FAKE_COMMANDS, FAKE_PNG as PNG } from '../server/backends/fake/index.ts';
 import { BackendRegistry } from '../server/backends/registry.ts';
 import type { Backend, BackendCommand } from '../server/backends/types.ts';
-import { commandRefusal, menuCommands, resolveCommand, startsWithCommand } from '../server/core/commands.ts';
+import { COMMAND_LIST_UNAVAILABLE, commandRefusal, menuCommands, resolveCommand, startsWithCommand } from '../server/core/commands.ts';
 import { allowedMessage } from '../server/remote/authorise.ts';
 import { defaultSettings } from '../server/settings/settings.ts';
 import { Store } from '../server/storage/store.ts';
@@ -175,7 +175,7 @@ test('commands: a program’s list is kept a minute per folder; a failure is ask
   let now = 1_000_000;
   const c = new ComposerCommands(() => now);
   const b = stubBackend('claude-code', [CLAUDE_LIST]);
-  assert.equal((await c.menu(b, '/a')).length, 8);
+  assert.equal((await c.menu(b, '/a'))?.length, 8);
   await c.menu(b, '/a');
   assert.equal(b.asked, 1);
   await c.menu(b, '/b');
@@ -187,12 +187,12 @@ test('commands: a program’s list is kept a minute per folder; a failure is ask
   console.error = () => {};
   try {
     const failing = stubBackend('claude-code', [new Error('no'), CLAUDE_LIST]);
-    assert.deepEqual(await c.menu(failing, '/f'), []);
+    assert.equal(await c.menu(failing, '/f'), null);
     now += 5_000;
     await c.menu(failing, '/f');
     assert.equal(failing.asked, 1);
     now += 6_000;
-    assert.equal((await c.menu(failing, '/f')).length, 8);
+    assert.equal((await c.menu(failing, '/f'))?.length, 8);
   } finally {
     console.error = quiet;
   }
@@ -221,6 +221,27 @@ test('commands: checking waits for a fresh list for the folder; fallback shares 
   assert.match(c.refusal(b, '/a', '/new') ?? '', /session/);
   assert.equal(c.refusal(b, '/a', 'plain words'), null);
   assert.equal(c.refusal(undefined, '/a', '/model'), null);
+});
+
+test('commands: failed discovery keeps unverified invocations from running and leaves paths as chat', async () => {
+  let now = 1_000_000;
+  const list = new ComposerCommands(() => now);
+  const code = stubBackend('claude-code', [CLAUDE_LIST, new Error('unavailable')]);
+  await list.list(code, '/workspace');
+  now += 61_000;
+  await list.prepare(code, '/workspace', '/new-builtin');
+  assert.equal(list.refusal(code, '/workspace', '/new-builtin'), COMMAND_LIST_UNAVAILABLE);
+  assert.equal(list.refusal(code, '/workspace', '/greet'), COMMAND_LIST_UNAVAILABLE, 'an expired custom command could have become a built-in');
+  assert.match(list.refusal(code, '/workspace', '/model') ?? '', /model, effort and speed/);
+  assert.equal(list.refusal(code, '/workspace', '/unknown/path'), null);
+  assert.equal(list.refusal(code, '/workspace', 'review the notes'), null);
+  if (process.platform !== 'win32') {
+    assert.equal(list.refusal(code, '/workspace', '/tmp looks full'), null);
+    assert.equal(list.literalPath(code, '/workspace', '/tmp looks full'), true);
+  }
+  const codex = stubBackend('codex', [new Error('unavailable')]);
+  await list.prepare(codex, '/workspace', 'try $new-builtin');
+  assert.equal(list.refusal(codex, '/workspace', 'try $new-builtin'), COMMAND_LIST_UNAVAILABLE);
 });
 
 // ---- files ----
@@ -365,6 +386,8 @@ test('app: a message starting with a refused command is not sent and says why; t
   // The test program's built-ins have no reason of their own here, so the general one is given.
   assert.match(String(got.find((m) => m.ref === 'r2')?.message), /^\/clear isn’t available in Masthead\. Masthead passes on your own/);
   assert.match(String(got.find((m) => m.ref === 'r3')?.message), /^\/new isn’t available/, 'an alias of a refused built-in');
+  app.handle(client, { t: 'send', convId, agentId: 'unknown-agent', text: '/model', ref: 'invalid-agent' });
+  assert.match(String(got.find((m) => m.ref === 'invalid-agent')?.message), /^\/model isn’t available/, 'validation follows the actual target');
   const userTexts = store.loadItems(convId, conv.lead.id).filter((i) => i.kind === 'user').map((i) => (i as { text: string }).text);
   assert.deepEqual(userTexts, ['/greet'], 'refused ones never reached the agent');
   // /compact to the lead stays Masthead's own (tidying the team), not refused.
@@ -375,7 +398,7 @@ test('app: a message starting with a refused command is not sent and says why; t
   // With a picture it would not tidy the team but reach the program's own /compact: refused.
   app.handle(client, { t: 'send', convId, text: '/compact', images: [{ mediaType: 'image/png', data: PNG }], ref: 'r5' });
   await tick(50);
-  assert.match(String(got.find((m) => m.t === 'error' && m.ref === 'r5')?.message), /on its own to the main assistant/);
+  assert.match(String(got.find((m) => m.t === 'error' && m.ref === 'r5')?.message), /send \/compact to the main assistant/);
 });
 
 test('app: the commands and files menus answer the asking tab with the agent’s program’s list and the folder’s files', async () => {

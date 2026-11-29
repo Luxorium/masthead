@@ -1,7 +1,7 @@
 // The state behind the message box's menus: which one is open, its rows, the highlighted row, and the
 // requests for the agent program's commands and for files (shared/composer.ts). One per message box;
 // the parent remounts the box for each chat and agent, so nothing here outlives its target.
-import type { AgentCommand, CommandsReply, FilesReply } from '../../../../shared/composer.ts';
+import { COMMAND_LIST_MS, COMMAND_RETRY_MS, type AgentCommand, type CommandsReply, type FilesReply } from '../../../../shared/composer.ts';
 import { store } from '../store.svelte.ts';
 import { T } from '../text.ts';
 import { showHidden } from '../visible.ts';
@@ -36,10 +36,11 @@ export class ComposerMenus {
   navigated = false;
   /** The agent program's commands; null until they arrive. */
   program = $state<AgentCommand[] | null>(null);
+  private commandFailed = $state(false);
   files = $state<{ key: string; query: string; files: string[]; more: boolean; error?: string } | null>(null);
   /** Esc closed the menu for the word starting here; it opens again for another word. */
   private dismissed = $state<{ kind: Trigger['kind']; start: number } | null>(null);
-  private commandsAsked: { key: string; at: number; ref: string } | null = null;
+  private commandsAsked: { key: string; retryAt: number; ref: string } | null = null;
   private fileAsked: { key: string; ref: string; at: number } | null = null;
   private fileKey: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -58,6 +59,10 @@ export class ComposerMenus {
   private keyForFiles(query: string): string {
     const { convId, cwd } = this.target();
     return JSON.stringify([convId, convId ? null : cwd, query]);
+  }
+
+  private keyForCommands({ convId, agentId, cwd, profile }: MenuTarget): string {
+    return JSON.stringify([convId, agentId, cwd, profile]);
   }
 
   private cancelFiles(): void {
@@ -92,7 +97,10 @@ export class ComposerMenus {
   status = $derived.by((): string => {
     const t = this.trigger;
     if (!t) return '';
-    if (t.kind === 'command') return this.program === null ? T.menus.lookingCommands : '';
+    if (t.kind === 'command') {
+      if (this.commandFailed) return T.menus.commandsUnavailable;
+      return this.program === null ? T.menus.lookingCommands : '';
+    }
     if (!this.files || this.files.key !== this.keyForFiles(t.query)) return T.menus.looking;
     if (this.files.error) return T.menus.fileError(showHidden(this.files.error));
     if (this.files.files.length === 0) return T.menus.noFiles;
@@ -130,19 +138,26 @@ export class ComposerMenus {
   }
 
   private askCommands(): void {
-    const { convId, agentId, cwd, profile } = this.target();
-    const key = JSON.stringify([convId, agentId, cwd, profile]);
+    const target = this.target();
+    const { convId, agentId, cwd, profile } = target;
+    const key = this.keyForCommands(target);
     const asked = this.commandsAsked;
-    if (asked && asked.key === key && (this.program !== null || Date.now() - asked.at < ASK_AGAIN_MS)) return;
+    if (asked?.key === key && Date.now() < asked.retryAt) return;
     if (asked && asked.key !== key) this.program = null;
     if (!store.connected) return;
     const ref = crypto.randomUUID();
-    this.commandsAsked = { key, at: Date.now(), ref };
+    this.commandFailed = false;
+    this.commandsAsked = { key, retryAt: Date.now() + ASK_AGAIN_MS, ref };
     store.request({ t: 'commands', convId, ...(agentId ? { agentId } : {}), ...(convId ? {} : { cwd, ...(profile ? { profile } : {}) }), ref });
   }
 
   private gotCommands(m: CommandsReply): void {
-    if (m.ref && m.ref === this.commandsAsked?.ref) this.program = Array.isArray(m.commands) ? m.commands : [];
+    const asked = this.commandsAsked;
+    if (!asked || m.ref !== asked.ref || asked.key !== this.keyForCommands(this.target())) return;
+    this.commandFailed = m.unavailable === true;
+    this.program = this.commandFailed ? null : Array.isArray(m.commands) ? m.commands : [];
+    asked.retryAt = Date.now() + (this.commandFailed ? COMMAND_RETRY_MS : COMMAND_LIST_MS);
+    if (this.active >= this.items.length) this.active = 0;
   }
 
   private askFiles(query: string): void {

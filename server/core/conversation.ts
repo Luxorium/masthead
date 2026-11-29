@@ -586,7 +586,7 @@ export class Conversation implements AgentHost, TeamActions {
   // ---- the person ----
 
   /** A message typed by the person, to the lead or straight to another agent. */
-  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[], answers?: QuestionAnswer[]): void {
+  userSend(text: string, images: ImageAttachment[] | undefined, agentId?: string, refs?: BlobRef[], answers?: QuestionAnswer[], literalPath = false): void {
     const target = (agentId && this.agents.get(agentId)) || this.lead;
     if (this.meta.title === 'New conversation' && target === this.lead && text.trim()) this.meta.title = titleFrom(text);
     if (target === this.lead) this.personWroteToLead();
@@ -609,7 +609,8 @@ export class Conversation implements AgentHost, TeamActions {
     // previous message of theirs.
     // A message that starts with a command of the agent's program must reach it as it is: notes wait for the next one.
     const command = this.isCommand(target, text);
-    let content = !command && target.busy && target.hasProcess && this.personPending.has(target.id) ? `${SENT_WHILE_ANSWERING}\n\n${text}` : text;
+    let content = literalPath ? `The person's message begins with a file path:\n\n${text}` : text;
+    if (!command && target.busy && target.hasProcess && this.personPending.has(target.id)) content = `${SENT_WHILE_ANSWERING}\n\n${content}`;
     this.personPending.add(target.id);
     if (target === this.lead && !command) {
       const hint = this.compactHint();

@@ -11,6 +11,7 @@ import { Conversation, type ConversationHost } from '../server/core/conversation
 import { Scheduler } from '../server/core/scheduler.ts';
 import { DEFAULT_COMPACT_TOKENS, Limiter, programWindow, withRun } from '../server/core/tidy.ts';
 import { FakeBackend } from '../server/backends/fake/index.ts';
+import { startsWithCommand } from '../server/core/commands.ts';
 import { Agent } from '../server/runtime/agent.ts';
 import { defaultSettings, loadSettings, sanitizeSettings } from '../server/settings/settings.ts';
 import type { CompactRun, Item } from '../shared/protocol.ts';
@@ -231,13 +232,15 @@ test('helper memory: a finished helper with a full memory compacts before its ne
 test('helper memory: a command keeps its leading slash, and the next ordinary message gets the reminder', async () => {
   const t = team();
   try {
+    const commands = await t.backend.commands('/tmp');
+    t.host.isCommand = (_backend, _cwd, text) => startsWithCommand(t.backend.id, text, commands);
     t.conv.spawn(t.conv.lead, 'big', '[[memory 250k]] Reply with exactly the word ONE', undefined);
     const bravo = t.byName('bravo');
     await t.wait('first report', () => t.reports('alpha', 'bravo').length === 1);
-    t.conv.userSend('/settings', undefined, bravo.id);
-    await t.wait('command delivered', () => t.sessionsOf(bravo).some((s) => s.received.some((m) => m.content === '/settings')));
+    t.conv.userSend('/greet', undefined, bravo.id);
+    await t.wait('command delivered', () => t.sessionsOf(bravo).some((s) => s.received.some((m) => m.content === '/greet')));
     await t.wait('command finished', () => bravo.status === 'done');
-    t.conv.userSend('Reply with exactly the word TWO', undefined, bravo.id);
+    t.conv.userSend('/unknown/path\nReply with exactly the word TWO', undefined, bravo.id);
     await t.wait('reminder delivered', () => t.sessionsOf(bravo).some((s) => s.received.some((m) =>
       t.textOf(m.content).startsWith('[Masthead compacted your memory.') && t.textOf(m.content).endsWith('TWO'))));
   } finally {
