@@ -40,7 +40,7 @@ export interface SearchSource {
 }
 
 /** Asynchronous, cooperative search. A superseded request may stop after its current disk read. */
-export async function searchChats(source: SearchSource, query: string, { cancelled = () => false, limits = SEARCH_LIMITS, now = Date.now } = {}): Promise<SearchResult> {
+export async function searchChats(source: SearchSource, query: string, { cancelled = (): boolean => false, limits = SEARCH_LIMITS, now = Date.now } = {}): Promise<SearchResult> {
   const term = query.trim().slice(0, limits.queryChars).toLowerCase();
   if (term.length < 2) return { hits: [], partial: false };
   const words = term.split(/\s+/).filter(Boolean);
