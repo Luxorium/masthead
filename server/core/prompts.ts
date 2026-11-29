@@ -26,6 +26,8 @@ export function systemAppend(opts: {
   caps?: PromptCaps;
   /** The agent's private scratch folder; no line when left out. */
   tmpDir?: string;
+  sharedDir?: string;
+  legacyDir?: string;
   /** tmpDir is also the agent's $TMPDIR (BackendCaps.sessionEnv); false: only a folder to use. */
   tmpIsEnv?: boolean;
   /** How the backend shows a team tool's name to the model; the plain name if left out. */
@@ -85,7 +87,8 @@ export function systemAppend(opts: {
     );
   }
 
-  if (opts.tmpDir) lines.push(`Your temporary folder is ${opts.tmpDir}${opts.tmpIsEnv === false ? '' : ' ($TMPDIR)'}, private to this conversation and on disk: put temporary files, downloads and browser profiles there, not in /tmp. Masthead deletes it with the conversation.`);
+  if (opts.tmpDir) lines.push(`Your temporary folder is ${opts.tmpDir}${opts.tmpIsEnv === false ? '' : ' ($TMPDIR)'}. Use it for temporary files, downloads and browser profiles. Masthead clears it when you are archived or the chat is deleted.`);
+  if (opts.sharedDir) lines.push(`Share files at ${opts.sharedDir}${opts.legacyDir ? `; older shared files: ${opts.legacyDir}` : ''}.`);
   if (!midTurn) lines.push('Messages sent to you while you work arrive when your turn ends.');
   if (!background) {
     lines.push('A command you leave running in the background will not wake you when it ends; run commands you need the result of in the foreground and wait for them.');

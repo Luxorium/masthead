@@ -23,9 +23,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EFFORTS, VERSION, type Effort, type Question, type RateLimitNotice } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ImagePart, ModelInfo, PermissionAnswer, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ImagePart, ModelInfo, PermissionAnswer, PermissionAsk, Session, SessionEvents, SessionSpec } from '../types.js';
 import {
   catalogArgs,
+  CodexCliError,
   findCodex,
   MIN_VERSION,
   nativeToolsFor,
@@ -42,6 +43,7 @@ import {
   type SpawnAppServer,
 } from './cli.js';
 import { RpcError, RpcPeer } from './rpc.js';
+import { commandStanding, fileStanding } from './standing.js';
 import type { InitializeParams } from './protocol/InitializeParams.js';
 import type { ModelListResponse } from './protocol/v2/ModelListResponse.js';
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.js';
@@ -62,6 +64,9 @@ import type { CommandExecutionRequestApprovalResponse } from './protocol/v2/Comm
 import type { FileChangeRequestApprovalResponse } from './protocol/v2/FileChangeRequestApprovalResponse.js';
 import type { PermissionsRequestApprovalResponse } from './protocol/v2/PermissionsRequestApprovalResponse.js';
 import type { ToolRequestUserInputResponse } from './protocol/v2/ToolRequestUserInputResponse.js';
+import type { SkillsListParams } from './protocol/v2/SkillsListParams.js';
+import type { SkillsListResponse } from './protocol/v2/SkillsListResponse.js';
+import { fromSkills } from './skills.js';
 
 export { MIN_VERSION } from './cli.js';
 
@@ -83,6 +88,8 @@ export const CODEX_CAPS: BackendCaps = {
   compact: true,
   // One app-server serves every session: an agent's env (its scratch TMPDIR) cannot be its own.
   sessionEnv: false,
+  // A decline carries no reason: the person's note goes to the agent as their message.
+  declineReason: false,
 };
 
 /** Codex levels Masthead never sends: `max` (no max in Masthead) and `ultra` ("automatic task delegation"). */
@@ -137,6 +144,14 @@ const RESTART_DELAYS_MS = [1_000, 5_000];
 const RESTART_WINDOW_MS = 120_000;
 /** Lines of the server's last output kept in Masthead's log when it ends. */
 const LOG_TAIL_CHARS = 1_500;
+/** What a chat says when a Codex command failed; its own output goes to Masthead's log (see CodexCliError). */
+const NOT_STARTED = "Codex could not be started. Masthead's log has the details.";
+
+/** thread/inject_items (codex 0.172, from the schema it generates; not in the vendored types): raw Responses API items appended to the thread's model-visible history, with no turn. */
+interface ThreadInjectItemsParams {
+  threadId: string;
+  items: unknown[];
+}
 
 interface Server {
   peer: RpcPeer;
@@ -147,6 +162,8 @@ interface Server {
   checked: Map<string, Promise<string[]>>;
   /** The person's own config sandbox per cwd (for inherit), learned once per process with an ephemeral probe thread. */
   ownSandbox: Map<string, Promise<SandboxPolicy | null>>;
+  /** This app-server refused an unlisted acceptForSession: use only listed standing choices. */
+  sessionRuleRefused?: boolean;
 }
 
 export class CodexBackend implements Backend {
@@ -172,8 +189,13 @@ export class CodexBackend implements Backend {
   private failures: number[] = [];
   private restartTimer: NodeJS.Timeout | null = null;
   private restartRunning = false;
-  /** Why the app-server last ended, once known. */
-  private lastReason: EndReason = 'unknown';
+  /** Why the app-server last ended (for the give-up text): settles within reasonWaitMs of that end. */
+  private lastWhy: Promise<EndReason> = Promise.resolve('unknown');
+  /**
+   * How long words about an end wait for its reason (CodexOptions.endReason can take a while). The restart
+   * never waits for it; a notice does, up to this long after the end, then says no reason.
+   */
+  static reasonWaitMs = 2_500;
 
   constructor(private opts: CodexOptions = {}) {
     this.run = opts.runCli ?? realRunCli;
@@ -184,6 +206,23 @@ export class CodexBackend implements Backend {
 
   private path(): string | null {
     return this.opts.path ?? findCodex(this.env);
+  }
+
+  /** Masthead's own log (the service journal), never a chat. */
+  log(line: string): void {
+    (this.opts.log ?? ((l: string) => console.error(l)))(line);
+  }
+
+  /**
+   * Words for a chat or the page about a failure. A Codex command's own output (CodexCliError) goes to the
+   * log, without terminal codes and bounded, and the chat gets Masthead's words; other errors are Masthead's
+   * own messages or Codex's short protocol errors.
+   */
+  plain(e: unknown): string {
+    if (!(e instanceof CodexCliError)) return (e as Error)?.message ?? String(e);
+    const detail = stripAnsi(e.detail).trim().slice(-LOG_TAIL_CHARS);
+    this.log(`Masthead: ${e.message}${detail ? ` Its output:\n${detail}` : ''}`);
+    return NOT_STARTED;
   }
 
   async detect(): Promise<BackendInfo> {
@@ -203,7 +242,7 @@ export class CodexBackend implements Backend {
       const found = await nativeToolsFor(this.run, path, this.env, prepared.file, model.slug);
       if (found.length > 0) return { ...base, available: false, path, version, signedIn, error: `Codex's own sub-agent tools could not be switched off (${found.join(', ')}), so a Codex team could break the team rules.` };
     } catch (e) {
-      return { ...base, available: false, path, version, signedIn, error: (e as Error).message };
+      return { ...base, available: false, path, version, signedIn, error: this.plain(e) };
     }
     return { ...base, available: true, path, version, signedIn, ...(this.warning ? { warning: this.warning } : {}) };
   }
@@ -225,6 +264,13 @@ export class CodexBackend implements Backend {
       cursor = r.nextCursor ?? null;
     } while (cursor);
     return out;
+  }
+
+  /** Its skills for a folder, run by `$name` (./skills.ts). Starts the shared app-server if it is not running. */
+  async commands(cwd: string): Promise<BackendCommand[]> {
+    const server = await this.ensureServer(this.env);
+    const r: SkillsListResponse = await server.peer.request('skills/list', { cwds: [cwd], forceReload: true } satisfies SkillsListParams);
+    return fromSkills(r, cwd);
   }
 
   open(spec: SessionSpec, events: SessionEvents): Session {
@@ -298,8 +344,12 @@ export class CodexBackend implements Backend {
       if (!ours && !this.disposed) this.serverEnded({ proc, code: exit?.code ?? null, signal: exit?.signal ?? null, detail }, started);
       peer.close('Codex app-server ended.');
     });
-    peer.onNotification = (method, params) => this.notification(method, params);
-    peer.onRequest = (method, params, id) => this.request(method, params, id);
+    // Output still on its way from a server that ended (or was replaced) reaches nobody: a thread reopened
+    // on the new server has the same id.
+    peer.onNotification = (method, params) => {
+      if (this.current === server) this.notification(method, params);
+    };
+    peer.onRequest = (method, params, id) => (this.current === server ? this.request(method, params, id) : Promise.reject(new RpcError(-32000, 'This Codex app-server is no longer used.')));
     const init: InitializeParams = {
       clientInfo: { name: 'masthead', title: 'Masthead', version: VERSION },
       capabilities: { experimentalApi: true, requestAttestation: false },
@@ -323,38 +373,45 @@ export class CodexBackend implements Backend {
    * only reopens its thread when it is next used, and its chat is told nothing.
    */
   private serverEnded(exit: ServerExit, started: boolean): void {
+    // One reason per end, asked for now; the restart does not wait for it, the words about this end do.
+    const why = this.whyEnded(exit);
+    this.lastWhy = why;
     let working = 0;
     if (started) {
       this.sessions.clear();
       for (const s of this.all) {
-        const need = s.serverGone();
+        const need = s.serverGone(why);
         if (need) this.waiting.add(s);
         if (need === 'working') working++;
       }
     }
-    const log = this.opts.log ?? ((line: string) => console.error(line));
-    void this.whyEnded(exit).then((reason) => {
-      this.lastReason = reason;
+    void why.then((reason) => {
       const how = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`;
       const tail = stripAnsi(exit.detail).trim().slice(-LOG_TAIL_CHARS);
-      log(`Masthead: the Codex app-server${exit.proc.pid ? ` (pid ${exit.proc.pid})` : ''} ended ${started ? 'unexpectedly' : 'while starting'} (${how}, reason: ${reason}); ${working} agent(s) were working.${tail ? ` Its last output:\n${tail}` : ''}`);
+      this.log(`Masthead: the Codex app-server${exit.proc.pid ? ` (pid ${exit.proc.pid})` : ''} ended ${started ? 'unexpectedly' : 'while starting'} (${how}, reason: ${reason}); ${working} agent(s) were working.${tail ? ` Its last output:\n${tail}` : ''}`);
     });
     if (started && this.waiting.size > 0) this.scheduleRestart();
   }
 
-  /** The reason for an end, from CodexOptions.endReason; 'unknown' when it cannot tell (or fails). */
-  private async whyEnded(exit: ServerExit): Promise<EndReason> {
-    try {
-      const r = await this.opts.endReason?.(exit);
-      return r && r in ENDED_BECAUSE ? r : 'unknown';
-    } catch {
-      return 'unknown';
-    }
-  }
-
-  /** "the computer ran out of memory", or '' when the reason is not known. */
-  endedBecause(): string {
-    return ENDED_BECAUSE[this.lastReason];
+  /**
+   * The reason for an end, from CodexOptions.endReason: 'unknown' when it cannot tell, fails, or has not
+   * answered within reasonWaitMs of the end.
+   */
+  private whyEnded(exit: ServerExit): Promise<EndReason> {
+    const asked = (async () => {
+      try {
+        const r = await this.opts.endReason?.(exit);
+        return r && Object.hasOwn(ENDED_BECAUSE, r) ? r : 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<EndReason>((resolve) => {
+      timer = setTimeout(() => resolve('unknown'), CodexBackend.reasonWaitMs);
+      timer.unref?.();
+    });
+    return Promise.race([asked, late]).finally(() => clearTimeout(timer));
   }
 
   private scheduleRestart(): void {
@@ -376,7 +433,8 @@ export class CodexBackend implements Backend {
     try {
       await this.ensureServer(this.lastEnv ?? this.env);
     } catch (e) {
-      (this.opts.log ?? console.error)(`Masthead: the Codex app-server could not be started again: ${(e as Error).message}`);
+      const msg = e instanceof CodexCliError ? `${e.message} Its output:\n${stripAnsi(e.detail).trim().slice(-LOG_TAIL_CHARS)}` : (e as Error).message;
+      this.log(`Masthead: the Codex app-server could not be started again: ${msg}`);
       this.restartRunning = false;
       return this.scheduleRestart();
     }
@@ -388,16 +446,13 @@ export class CodexBackend implements Backend {
 
   private giveUp(): void {
     this.failures = [];
-    const why = this.endedBecause();
-    const text = `Codex stopped unexpectedly${why ? ` (${why})` : ''} and kept stopping when Masthead started it again, so Masthead stopped trying. Send a message to try again.`;
     const gone = [...this.waiting];
     this.waiting.clear();
-    for (const s of gone) s.giveUp(text);
-  }
-
-  /** A session that no longer needs the app-server started again for it; true if it was waiting. */
-  stopWaiting(s: CodexSession): boolean {
-    return this.waiting.delete(s);
+    void this.lastWhy.then((reason) => {
+      const why = ENDED_BECAUSE[reason];
+      const text = `Codex stopped unexpectedly${why ? ` (${why})` : ''} and kept stopping when Masthead started it again, so Masthead stopped trying. Send a message to try again.`;
+      for (const s of gone) s.giveUp(text);
+    });
   }
 
   /** While the app-server is being started again, a session that needs it waits for that instead of failing. */
@@ -466,6 +521,8 @@ interface Sent {
  * (core/conversation.ts afterRestart), when its new turn starts.
  */
 const CARRY_ON = '[You were cut off mid-turn because Codex stopped; Masthead started it again. Check where you were, and whether a command you started finished, before you carry on.]';
+/** Said instead when Codex's record shows the cut-off turn had finished: only its result was lost. */
+const FINISHED = '[Codex stopped just after your last turn finished, so its result did not reach Masthead; Masthead started it again. Give that result again, without redoing the work.]';
 /** Put before a message Codex did not keep when it stopped (it may still have acted on it). */
 const SENT_AGAIN = '[Codex stopped before you answered the message below, so it is sent again. You may have started on it already: check before repeating work.]';
 
@@ -489,14 +546,17 @@ export class CodexSession implements Session {
   private finalText = '';
   private lastText = '';
   private interruptPending = false;
+  /** Stop was asked for the current turn: if the app-server ends before it takes, the turn still ends as stopped. */
+  private stopAsked = false;
   private drafting: string | null = null; // item id of the draft being shown
   private fileChanges = new Map<string, unknown>();
+  /** Commands answered with an acceptForSession Codex did not list, until their item ends (see itemCompleted). */
+  private unlistedSession = new Set<string>();
   private asks = new Map<string, AbortController>();
   private usage: { used: number; max: number } | null = null;
   private policed = false;
   private childTurns = new Map<string, string>(); // native sub-agent thread -> its turn
   private tempFiles: string[] = [];
-  private outputSeen = 0;
   private endedResolve!: () => void;
   readonly ended: Promise<void> = new Promise((r) => (this.endedResolve = r));
   /** The app-server the thread is open on; requests go there and nowhere else. */
@@ -507,8 +567,17 @@ export class CodexSession implements Session {
   private opening: Promise<void> | null = null;
   /** The app-server ended while this agent was idle: the thread is reopened when it is next needed. */
   private detached = false;
-  /** The app-server ended mid-turn: what the turn had been given and had consumed, carried on after the reopen. */
-  private cut: { sent: Sent[]; consumed: string[] } | null = null;
+  /**
+   * The app-server ended mid-turn: the turn (its id, what it had been given and had consumed), the messages
+   * meant for it since (`steer`), and that end's reason. Carried on after the reopen, unless it was stopped.
+   */
+  private cut: { turnId: string | null; sent: Sent[]; consumed: string[]; steer: Pending[]; why: Promise<EndReason>; stopped: boolean } | null = null;
+  /**
+   * Messages a stopped turn consumed that Codex does not have (it ended first): written into the thread's
+   * history once it is open again, as a message added before Stop is in a healthy turn's; if that fails,
+   * they go before the next turn's input.
+   */
+  private owed: Pending[] = [];
   /** The current turn already carries on a cut-off one: if the app-server ends again, it is not carried on twice. */
   private carriedOn = false;
   /** What the current turn was given, request by request, to see after a reopen what Codex kept. */
@@ -557,7 +626,7 @@ export class CodexSession implements Session {
       if (stale()) return;
       // The app-server is being started again after an end: wait for that like the others.
       if (this.backend.joinRestart(this)) return void (this.opening = null);
-      return this.fail((e as Error).message);
+      return this.fail(this.backend.plain(e));
     }
     if (stale()) return;
     // A thread this session already had (the app-server ended since) is reopened like a resumed one.
@@ -567,20 +636,27 @@ export class CodexSession implements Session {
     if (stale()) return;
     /** Client ids of the messages Codex kept in the thread's latest turns; null when it cannot tell. */
     let kept: Set<string> | null = null;
+    /** Codex's record shows the cut-off turn completed (only its result was lost). */
+    let finished = false;
+    let threadId: string;
     try {
       const check = this.spec.beforeOpen?.();
       if (check) await check;
       if (stale()) return;
       let thread: ThreadStartResponse['thread'];
       if (resumeId) {
-        // After a cut-off turn, its latest turns tell which of the messages sent to it Codex kept (seen on
-        // codex 0.172: the cut-off turn comes back "interrupted" with the user messages it had recorded).
-        const page = this.cut ? { initialTurnsPage: { limit: 3, sortDirection: 'desc' as const, itemsView: 'summary' as const } } : {};
+        // After a cut-off turn, the latest turn tells which of the messages sent to it Codex kept (seen on
+        // codex 0.172: the cut-off turn comes back "interrupted" with every user message it had recorded,
+        // steered ones too, but only in the "full" view: "summary", the default, shows the first one only).
+        const page = this.cut ? { initialTurnsPage: { limit: 1, sortDirection: 'desc' as const, itemsView: 'full' as const } } : {};
         const params: ThreadResumeParams = { threadId: resumeId, ...common, excludeTurns: true, ...page };
         const r = (await server.peer.request('thread/resume', params)) as ThreadResumeResponse;
         thread = r.thread;
         if (stale()) return this.leave(server, thread.id);
-        if (this.cut) kept = keptClientIds(r.initialTurnsPage);
+        if (this.cut) {
+          kept = keptClientIds(r.initialTurnsPage);
+          finished = turnCompleted(r.initialTurnsPage, this.cut.turnId);
+        }
         // A thread keeps the sandbox it last had (a turn's override included), and resume cannot change
         // it (codex 0.172). So the sandbox this mode gives a new thread is learned and, where it differs,
         // sent with every turn: a chat never runs wider than its mode says, also after a reopen.
@@ -607,20 +683,50 @@ export class CodexSession implements Session {
         if (stale()) return this.leave(server, thread.id);
         this.threadSandbox = r.sandbox ?? null;
       }
-      this.threadId = thread.id;
+      threadId = thread.id;
+      this.threadId = threadId;
       this.on = server;
-      this.backend.bind(thread.id, this);
-      this.ready = true;
-      if (!reopen) this.ev.sessionStarted(thread.id);
+      this.backend.bind(threadId, this);
     } catch (e) {
       if (stale()) return;
       const msg = (e as Error).message;
       return this.fail(msg, !reopen && this.spec.resume !== undefined && /no rollout found|not found|no such thread|unknown thread/i.test(msg));
     }
+    // Before anything can be sent on the thread (it is not ready yet, so messages wait): the carry-on waits
+    // for that end's reason (asked for at the end, so mostly known by now), and a stopped turn's messages
+    // go into the thread's history.
+    const reason = this.cut && !this.cut.stopped ? await this.cut.why : 'unknown';
+    if (stale()) return this.leave(server, threadId);
+    if (this.cut?.stopped) {
+      const cut = this.cut;
+      this.cut = null;
+      // What Codex lost of the turn (runtime messages only, not Masthead's own notes), then what came for it since.
+      this.owed.push(...lostOf(cut.sent, kept).flatMap((x) => x.msgs.filter((m) => m.id)), ...cut.steer);
+    }
+    if (this.owed.length > 0) await this.recordOwed();
+    if (stale()) return this.leave(server, threadId);
+    this.ready = true;
+    if (!reopen) this.ev.sessionStarted(threadId);
     for (const w of this.waiters.splice(0)) w.resolve();
-    if (this.cut) return this.carryOn(kept);
+    if (this.cut) return this.carryOn(kept, finished, reason);
     const first = this.early.splice(0);
     if (first.length > 0) this.startTurn(first);
+  }
+
+  /**
+   * Writes what a stopped turn owes into the thread's history with no turn (thread/inject_items; seen on
+   * codex 0.172: the model sees it in later turns, also after the app-server is started again). What cannot
+   * be written (an image, an older Codex, the server ending meanwhile) goes before the next turn's input.
+   */
+  private async recordOwed(): Promise<void> {
+    const owed = this.owed.splice(0);
+    const items = owed.map((m) => rawUserMessage(m.input));
+    if (items.some((i) => i === null)) return void this.owed.unshift(...owed);
+    try {
+      await this.request('thread/inject_items', { threadId: this.threadId!, items } satisfies ThreadInjectItemsParams);
+    } catch {
+      this.owed.unshift(...owed);
+    }
   }
 
   /** A thread opened by an attempt that is no longer wanted (closed, or its server ended): let it go. */
@@ -722,33 +828,51 @@ export class CodexSession implements Session {
 
   // ---- Session ----
 
-  send(id: string, content: Content): void {
+  send(id: string, content: Content): void | Promise<void> {
     if (this.closed) return;
     const m: Pending = { id, input: this.toInput(content) };
     if (!this.ready) {
-      // Before the thread is open, also while it is opened again after the app-server ended.
-      this.early.push(m);
+      // Before the thread is open, also while it is opened again after the app-server ended: a message
+      // for a cut-off turn joins it (it would have been steered in), else it waits for the next turn.
+      if (this.cut && !this.cut.stopped) this.cut.steer.push(m);
+      else this.early.push(m);
       if (this.detached) this.open();
     } else if (this.compacting) this.queue.push(m); // sent when the compaction ends
-    else if (this.starting) this.forCurrent.push(m);
-    else if (this.turnId) void this.steer(m);
+    else if (this.turnId) {
+      // The turn id can arrive before the start reply. Send earlier queued messages first.
+      for (const queued of this.forCurrent.splice(0)) void this.steer(queued);
+      return this.steer(m);
+    } else if (this.starting) this.forCurrent.push(m);
     else this.startTurn([m]);
   }
 
   async interrupt(): Promise<void> {
     if (this.closed) return;
-    if (this.cut) {
-      // Stopped while waiting to carry on after the app-server ended: the cut-off turn ends here.
-      const cut = this.cut;
-      this.cut = null;
-      this.ev.activity?.(undefined);
-      // Its thread is reopened when it is next needed, like an idle agent's.
-      if (this.backend.stopWaiting(this) && !this.opening) this.detached = true;
-      this.ev.turnEnded({ consumed: cut.consumed, text: this.finalText || this.lastText, interrupted: true });
-      return;
+    // Stopped while waiting to carry on after the app-server ended: the cut-off turn ends here.
+    if (this.cut) return this.stopCut();
+    if (this.turnId) {
+      this.stopAsked = true;
+      await this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
+    } else if (this.starting) {
+      this.stopAsked = true;
+      this.interruptPending = true;
     }
-    if (this.turnId) await this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
-    else if (this.starting) this.interruptPending = true;
+  }
+
+  /**
+   * Stop for a turn the app-server's end cut off (asked for before the end or after it): Stop wins. The turn
+   * ends as interrupted, with no notice and no carry-on, and consumed what it would have in a healthy turn
+   * stopped then: what it was given and the messages sent to it since. The session still waits for the
+   * app-server: once the thread is open again, what Codex does not have of those goes into its history
+   * (openThread), and messages for a next turn start it, as after a healthy Stop.
+   */
+  private stopCut(): void {
+    const cut = this.cut;
+    if (!cut || cut.stopped || this.closed || this.quiet) return;
+    cut.stopped = true;
+    this.ev.activity?.(undefined);
+    const consumed = [...new Set([...cut.consumed, ...cut.steer.flatMap((m) => (m.id ? [m.id] : []))])];
+    this.ev.turnEnded({ consumed, text: this.finalText || this.lastText, interrupted: true });
   }
 
   setEffort(effort: Effort): void {
@@ -877,7 +1001,7 @@ export class CodexSession implements Session {
    * 'starting' (its thread was being opened, or it has messages waiting), or null: it was idle, its chat is
    * told nothing and its thread is reopened when it is next used.
    */
-  serverGone(): 'working' | 'starting' | null {
+  serverGone(why: Promise<EndReason>): 'working' | 'starting' | null {
     if (this.closed || this.quiet) return null;
     this.epoch++;
     this.ready = false;
@@ -888,16 +1012,16 @@ export class CodexSession implements Session {
     this.draftEnd();
     this.endCompaction('Codex stopped during the compaction.');
     if (this.turnId || this.starting) {
-      if (this.carriedOn) {
+      this.closeTools();
+      const stop = this.stopAsked;
+      if (this.carriedOn && !stop) {
         // It ended again during the turn that carried the first one on: not carried on twice.
-        this.closeTools();
         this.fail('Codex stopped again while this agent was working, so Masthead did not ask it to carry on a second time. Send it a message to carry on.');
         return null;
       }
-      this.closeTools();
-      this.cut = { sent: this.sent, consumed: this.consumed };
-      // Messages that never went out wait for the new turn, in the order they came.
-      this.early = [...this.forCurrent, ...this.queue, ...this.early];
+      // Messages waiting to be steered in belong to the turn; those for the next turn wait for it, in order.
+      this.cut = { turnId: this.turnId, sent: this.sent, consumed: this.consumed, steer: [...this.forCurrent], why, stopped: false };
+      this.early = [...this.queue, ...this.early];
       this.sent = [];
       this.consumed = [];
       this.forCurrent = [];
@@ -905,14 +1029,22 @@ export class CodexSession implements Session {
       this.turnId = null;
       this.starting = false;
       this.interruptPending = false;
+      this.stopAsked = false;
+      if (stop) {
+        // Stop was asked for before the end and had not taken yet: it still wins (after this pass over
+        // every session, so nothing the runtime does then reaches an app-server that has ended).
+        queueMicrotask(() => this.stopCut());
+        return 'starting';
+      }
       this.ev.activity?.('Codex stopped; starting it again');
       return 'working';
     }
-    if (this.cut) return 'working'; // it ended again before the cut-off turn was carried on
+    // It ended again before the cut-off turn was carried on (or a stopped one was written into its thread).
+    if (this.cut) return this.cut.stopped ? 'starting' : 'working';
     // Messages that waited for a compaction go out once the thread is open again.
     this.early = [...this.queue, ...this.early];
     this.queue = [];
-    if (!this.threadId || this.early.length > 0 || this.waiters.length > 0) return 'starting';
+    if (!this.threadId || this.early.length > 0 || this.waiters.length > 0 || this.owed.length > 0) return 'starting';
     this.detached = true;
     return null;
   }
@@ -926,6 +1058,11 @@ export class CodexSession implements Session {
   /** The app-server could not be started again: a session that waited for it ends with this. */
   giveUp(failure: string): void {
     if (this.closed) return;
+    // Nobody waits on it (a stopped turn, or messages already counted): its thread is reopened when next needed.
+    if (!(this.cut && !this.cut.stopped) && this.early.length === 0 && this.waiters.length === 0) {
+      this.detached = true;
+      return;
+    }
     this.cut = null;
     this.ev.activity?.(undefined);
     this.fail(failure);
@@ -937,18 +1074,18 @@ export class CodexSession implements Session {
    * is sent again with a note that it may have been acted on already. Messages that came meanwhile follow.
    * The new turn reports the cut-off turn's consumed ids too, so to the runtime it is one turn.
    */
-  private carryOn(kept: Set<string> | null): void {
+  private carryOn(kept: Set<string> | null, finished: boolean, reason: EndReason): void {
     const cut = this.cut!;
     this.cut = null;
     this.ev.activity?.(undefined);
-    const why = this.backend.endedBecause();
+    const why = ENDED_BECAUSE[reason];
     this.ev.notice?.(`Codex stopped unexpectedly${why ? ` (${why})` : ''} while this agent was working. It is running again, and the agent was asked to carry on.`);
-    const lost = cut.sent.filter((x) => x.clientId !== null && (kept === null || !kept.has(x.clientId)));
+    const lost = lostOf(cut.sent, kept);
     const reached = cut.sent.some((x) => !lost.includes(x));
     const msgs: Pending[] = [];
-    if (reached) msgs.push({ id: null, input: [textInput(CARRY_ON)] });
+    if (reached) msgs.push({ id: null, input: [textInput(finished ? FINISHED : CARRY_ON)] });
     for (const x of lost) msgs.push({ id: null, input: [textInput(SENT_AGAIN)] }, ...x.msgs);
-    msgs.push(...this.early.splice(0));
+    msgs.push(...cut.steer, ...this.early.splice(0));
     // Nothing had been given to the turn and nothing waits (it cannot normally happen): the turn just ends.
     if (msgs.length === 0) return void this.ev.turnEnded({ consumed: cut.consumed, text: this.finalText || this.lastText, interrupted: true });
     this.carriedOn = true;
@@ -1021,10 +1158,10 @@ export class CodexSession implements Session {
         const used = u?.last?.totalTokens ?? 0;
         const max = u?.modelContextWindow ?? this.usage?.max ?? 0;
         this.usage = { used, max };
-        const total = u?.total?.outputTokens ?? this.outputSeen;
-        const output = Math.max(0, total - this.outputSeen);
-        this.outputSeen = Math.max(this.outputSeen, total);
-        this.ev.usage({ context: used, ...(output ? { output } : {}) });
+        // The thread's running total, which a resumed thread goes on from (seen live, codex-cli 0.172.0):
+        // the runtime counts its growth once (runtime/meter.ts).
+        const total = u?.total?.outputTokens;
+        this.ev.usage({ context: used, ...(typeof total === 'number' ? { outputTotal: total } : {}) });
         return;
       }
       case 'thread/compacted':
@@ -1047,21 +1184,25 @@ export class CodexSession implements Session {
       case 'item/tool/call':
         return this.toolCall(p);
       case 'item/commandExecution/requestApproval': {
-        const decisions: unknown[] = Array.isArray(p.availableDecisions) ? p.availableDecisions : ['accept', 'acceptForSession', 'decline'];
-        const has = (d: string) => decisions.some((x) => x === d || (x && typeof x === 'object' && d in (x as object)));
-        const always = has('acceptForSession') ? 'acceptForSession' : decisions.find((x) => x && typeof x === 'object' && 'acceptWithExecpolicyAmendment' in (x as object));
-        const a = await this.ask(p, { kind: 'command', toolName: 'shell', input: { command: p.command, cwd: p.cwd }, description: p.reason ?? undefined, canAlways: !!always });
-        const decision: CommandExecutionRequestApprovalResponse['decision'] = a.decision === 'deny' ? 'decline' : a.decision === 'always' && always ? (always as any) : 'accept';
+        const st = commandStanding(p, !this.on?.sessionRuleRefused);
+        const a = await this.ask(p, { kind: 'command', toolName: 'shell', input: { command: p.command, cwd: p.cwd }, description: p.reason ?? undefined, canAlways: st.options.length > 0, standing: st.options });
+        const chosen = a.decision === 'always' ? st.decisions[a.standing ?? 'thread'] : undefined;
+        // Codex says nothing when it refuses an answer it did not list: the command just fails unstarted.
+        if (chosen === 'acceptForSession' && st.unlisted && typeof p.itemId === 'string') this.unlistedSession.add(p.itemId);
+        const decision: CommandExecutionRequestApprovalResponse['decision'] = a.decision === 'deny' ? 'decline' : chosen ?? 'accept';
         return { decision } satisfies CommandExecutionRequestApprovalResponse;
       }
       case 'item/fileChange/requestApproval': {
-        const a = await this.ask(p, { kind: 'file', toolName: 'apply_patch', input: { changes: this.fileChanges.get(p.itemId) ?? null, grantRoot: p.grantRoot ?? null }, description: p.reason ?? undefined, canAlways: true });
-        return { decision: a.decision === 'deny' ? 'decline' : a.decision === 'always' ? 'acceptForSession' : 'accept' } satisfies FileChangeRequestApprovalResponse;
+        const changes = this.fileChanges.get(p.itemId) ?? null;
+        const standing = fileStanding(changes, p.grantRoot);
+        const a = await this.ask(p, { kind: 'file', toolName: 'apply_patch', input: { changes, grantRoot: p.grantRoot ?? null }, description: p.reason ?? undefined, canAlways: standing.length > 0, standing });
+        return { decision: a.decision === 'deny' ? 'decline' : a.decision === 'always' && standing.length ? 'acceptForSession' : 'accept' } satisfies FileChangeRequestApprovalResponse;
       }
       case 'item/permissions/requestApproval': {
-        const a = await this.ask(p, { kind: 'tool', toolName: 'permissions', input: p.permissions, description: p.reason ?? undefined, canAlways: true });
+        // Allow once only: what a session-wide grant would cover could not be said plainly.
+        const a = await this.ask(p, { kind: 'tool', toolName: 'permissions', input: p.permissions, description: p.reason ?? undefined, canAlways: false });
         const granted = a.decision === 'deny' ? {} : { ...(p.permissions?.network ? { network: p.permissions.network } : {}), ...(p.permissions?.fileSystem ? { fileSystem: p.permissions.fileSystem } : {}) };
-        return { permissions: granted, scope: a.decision === 'always' ? 'session' : 'turn' } satisfies PermissionsRequestApprovalResponse;
+        return { permissions: granted, scope: 'turn' } satisfies PermissionsRequestApprovalResponse;
       }
       case 'item/tool/requestUserInput': {
         const qs: Array<{ id: string; header: string; question: string; options: Array<{ label: string; description?: string }> | null }> = p.questions ?? [];
@@ -1097,7 +1238,11 @@ export class CodexSession implements Session {
   /** `carried`: the consumed ids of a turn the app-server's end cut off, which this turn carries on. */
   private startTurn(msgs: Pending[], carried?: string[]): void {
     if (this.closed || !this.threadId) return;
+    // What a stopped turn owes the thread and could not be written into it goes first (already consumed).
+    const owed = this.owed.splice(0);
+    const input = [...owed, ...msgs];
     this.starting = true;
+    this.stopAsked = false;
     this.consumed = [...new Set([...(carried ?? []), ...msgs.flatMap((m) => (m.id ? [m.id] : []))])];
     if (!carried) {
       this.finalText = '';
@@ -1105,14 +1250,15 @@ export class CodexSession implements Session {
       this.carriedOn = false;
     }
     this.policed = false;
-    // The client id is a message's own id, under which Codex records the turn's input (not reused when
-    // carrying a cut-off turn on: its messages may be in that turn already).
-    const clientId = carried ? null : (msgs.find((m) => m.id)?.id ?? null);
-    this.sent = [{ clientId, msgs }];
+    // Use a fresh id when sending consumed messages again. It identifies this request in the rollout if
+    // the server ends before a Stop takes effect, without reusing an id from the earlier request.
+    const messageId = input.find((m) => m.id)?.id ?? null;
+    const clientId = messageId && (carried || owed.length > 0) ? randomUUID() : messageId;
+    this.sent = [{ clientId, msgs: input }];
     const epoch = this.epoch;
     const params: TurnStartParams = {
       threadId: this.threadId,
-      input: msgs.flatMap((m) => m.input),
+      input: input.flatMap((m) => m.input),
       model: this.model,
       effort: this.effort,
       ...this.turnOverrides(),
@@ -1171,6 +1317,7 @@ export class CodexSession implements Session {
     this.consumed = [];
     this.sent = [];
     this.carriedOn = false;
+    this.stopAsked = false;
     this.turnId = null;
     this.starting = false;
     const text = this.finalText || this.lastText;
@@ -1263,6 +1410,11 @@ export class CodexSession implements Session {
         return;
       }
       case 'commandExecution':
+        if (this.unlistedSession.delete(it.id) && it.status === 'failed' && it.processId == null && it.exitCode == null) {
+          // Codex refused "don't ask again" (it sends nothing but this): never offered again until it restarts.
+          if (this.on) this.on.sessionRuleRefused = true;
+          this.ev.notice?.('Codex did not accept “don’t ask again” for that command, so it did not run. Until Codex restarts, Masthead asks about each command.');
+        }
         return this.toolFinished({ id: it.id, result: clip(it.aggregatedOutput ?? (it.status === 'declined' ? 'Declined.' : '')), isError: it.status !== 'completed' || (it.exitCode ?? 0) !== 0 });
       case 'fileChange': {
         this.fileChanges.delete(it.id);
@@ -1314,7 +1466,9 @@ export class CodexSession implements Session {
     }
   }
 
-  private ask(p: { itemId?: string }, a: Omit<PermissionAsk, 'signal'>): Promise<PermissionAnswer> {
+  private ask(p: { turnId?: string }, a: Omit<PermissionAsk, 'signal'>): Promise<PermissionAnswer> {
+    // An approval can arrive before the turn/start reply. Its turn id is enough to steer a deny note.
+    if (this.starting && !this.turnId && p.turnId) this.turnId = p.turnId;
     const ctl = new AbortController();
     const key = String((p as { __requestId?: unknown }).__requestId ?? randomUUID());
     this.asks.set(key, ctl);
@@ -1353,6 +1507,26 @@ export class CodexSession implements Session {
   }
 }
 
+/** What of a cut-off turn's input Codex did not keep (by client id; everything with one when it cannot tell). */
+function lostOf(sent: Sent[], kept: Set<string> | null): Sent[] {
+  return sent.filter((x) => x.clientId !== null && (kept === null || !kept.has(x.clientId)));
+}
+
+/** Codex's record of turn `turnId` (in a page of the latest turns) says it completed. */
+function turnCompleted(page: TurnsPage | null | undefined, turnId: string | null): boolean {
+  return !!turnId && Array.isArray(page?.data) && page.data.some((t) => t.id === turnId && t.status === 'completed');
+}
+
+/** A user message as a raw Responses API item for thread/inject_items; null when it holds an image. */
+function rawUserMessage(input: UserInput[]): unknown | null {
+  const content: Array<{ type: 'input_text'; text: string }> = [];
+  for (const i of input) {
+    if (i.type !== 'text') return null;
+    content.push({ type: 'input_text', text: i.text });
+  }
+  return { type: 'message', role: 'user', content };
+}
+
 /** Client ids of the user messages in a page of a thread's latest turns; null when there is no page (cannot tell). */
 function keptClientIds(page: TurnsPage | null | undefined): Set<string> | null {
   if (!page || !Array.isArray(page.data)) return null;
@@ -1361,9 +1535,13 @@ function keptClientIds(page: TurnsPage | null | undefined): Set<string> | null {
   return ids;
 }
 
-/** Terminal colour and cursor codes, for Masthead's log. */
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
+/** Terminal colour, cursor and title codes (ended by BEL or ESC \\), for Masthead's log. */
+export function stripAnsi(text: string): string {
+  return text
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
+    .replace(/\x1b[\]PX^_][\s\S]*?(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b[ -\/]*[0-~]/g, '')
+    .replace(/\x1b/g, '');
 }
 
 function textInput(text: string): UserInput {

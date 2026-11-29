@@ -11,6 +11,7 @@
   import { store } from './store.svelte.ts';
   import { toolLine } from './tools.ts';
   import DiffView from './transcript/DiffView.svelte';
+  import ApprovalActions from './ApprovalActions.svelte';
   import { fileChanges } from './diff.ts';
   import { hasHidden, showHidden } from './visible.ts';
 
@@ -37,7 +38,8 @@
   /** A file change drawn as a diff. Codex's apply_patch may also ask to write anywhere in a folder. */
   const files = $derived(request.kind === 'permission' ? fileChanges(request.toolName, request.input) : null);
   const grantRoot = $derived.by(() => {
-    const root = files ? (request.input as Record<string, unknown>).grantRoot : undefined;
+    const root = request.kind === 'permission' && request.toolName === 'apply_patch'
+      ? (request.input as Record<string, unknown> | null)?.grantRoot : undefined;
     return typeof root === 'string' && root ? root : undefined;
   });
   /** A command's working folder, when the program gives one (Codex does). */
@@ -128,7 +130,7 @@
   }
 
   function submitAnswers() {
-    const answers: Record<string, string> = {};
+    const answers = new Map<string, string>();
     (request.questions ?? []).forEach((q, qi) => {
       const parts = [...(picked[qi] ?? [])];
       const free = (other[qi] ?? '').trim();
@@ -136,10 +138,11 @@
       const answer = parts.join(', ');
       // Claude Code's AskUserQuestion takes answers keyed by question text (sdk-tools.d.ts), so two
       // questions with the same text share one entry: both answers are kept, in order, separated by " | ".
-      answers[q.question] = q.question in answers ? `${answers[q.question]} | ${answer}` : answer;
+      const previous = answers.get(q.question);
+      answers.set(q.question, previous === undefined ? answer : `${previous} | ${answer}`);
     });
     refocus();
-    store.answer(request.id, 'allow', answers);
+    store.answer(request.id, 'allow', Object.fromEntries(answers));
   }
 </script>
 
@@ -199,30 +202,19 @@
       <!-- Scrolls inside the card, so Allow and Deny stay in view; focusable so the keyboard can scroll it. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling region must take focus to be scrolled by keyboard) -->
       <div class="changes" role="region" aria-label={T.diff.region} tabindex="0"><DiffView {files} tense="asked" limit={24} /></div>
-      {#if grantRoot}<p class="desc">{T.diff.grantRoot(showHidden(grantRoot))}</p>{/if}
       {#if writes}<p class="desc">{T.diff.replacesWhole}</p>{/if}
       {#if strange}<p class="warn">{T.diff.hiddenChange}</p>{/if}
       {#if partial}<p class="warn">{T.diff.partial}</p>{/if}
       <button class="more" aria-expanded={showDetail} onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
       {#if showDetail}<pre class="detail">{showHidden(detail)}</pre>{/if}
     {:else}
-      {#if line.target && !request.title}<div class="target mono">{line.target}</div>{/if}
-      <button class="more" onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
-      {#if showDetail}<pre class="detail">{detail}</pre>{/if}
+      {#if line.target && !request.title}<div class="target mono">{showHidden(line.target)}</div>{/if}
+      <button class="more" aria-expanded={showDetail} onclick={() => (showDetail = !showDetail)}>{showDetail ? T.card.hideDetails : T.card.showDetails}</button>
+      {#if showDetail}<pre class="detail">{showHidden(detail)}</pre>{/if}
     {/if}
+    {#if grantRoot}<p class="desc">{T.diff.grantRoot(showHidden(grantRoot))}</p>{/if}
     {#if request.description}<p class="desc">{showHidden(request.description)}</p>{/if}
-    {#if store.mayAnswer}
-      <div class="actions">
-        <button class="btn danger" onclick={() => store.answer(request.id, 'deny')}>{T.card.deny}</button>
-        {#if request.canAlways}
-          <button class="btn" onclick={() => store.answer(request.id, 'always')} title={T.card.alwaysTitle}>{T.card.always}</button>
-        {/if}
-        <button class="btn primary" onclick={() => store.answer(request.id, 'allow')}>{T.card.allow}</button>
-      </div>
-    {:else}
-      <!-- A read-only device sees what is waiting, but the server refuses its answers: no buttons. -->
-      <p class="cannot" role="note">{T.device.cannotAnswer}</p>
-    {/if}
+    <ApprovalActions {request} />
   {/if}
 </div>
 

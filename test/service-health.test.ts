@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { doctor, type AgentProcessesInfo, type DoctorDeps } from '../server/doctor.ts';
 import type { ServiceManager } from '../server/service/types.ts';
 import { LAST_STOP_FILE, lastStopNotice, parseLastStop, takeLastStop } from '../server/service/laststop.ts';
-import { WALK_MAX_DEPTH, WALK_MAX_ENTRIES, ensureScratch, newestChange, removeScratch, scratchDir, scratchEnv, scratchRoot, sweepScratch } from '../server/service/scratch.ts';
+import { WALK_MAX_DEPTH, WALK_MAX_ENTRIES, ensureScratch, newestChange, removeScratch, scratchDir, scratchEnv, scratchRoots, scratchPathLimit, sweepScratch } from '../server/service/scratch.ts';
 import { mountType, parseUsageShow, serviceUsage } from '../server/service/usage.ts';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'masthead-health-'));
@@ -46,11 +46,15 @@ test('last stop: the marker is read once, and only under systemd', () => {
 });
 
 test('scratch: the root per platform, and MASTHEAD_DATA_DIR keeps it with the data', () => {
-  assert.equal(scratchRoot('linux', {}, '/h', '/d'), '/h/.cache/masthead/scratch');
-  assert.equal(scratchRoot('linux', { XDG_CACHE_HOME: '/c' }, '/h', '/d'), '/c/masthead/scratch');
-  assert.equal(scratchRoot('linux', { MASTHEAD_DATA_DIR: '/d' }, '/h', '/d'), '/d/scratch');
-  assert.equal(scratchRoot('darwin', {}, '/Users/a', '/d'), '/Users/a/Library/Caches/Masthead/scratch');
-  assert.equal(scratchRoot('win32', { LOCALAPPDATA: 'C:\\L' }, 'C:\\U', 'C:\\d'), 'C:\\L\\Masthead\\Cache\\scratch');
+  assert.deepEqual(scratchRoots('linux', {}, '/home/name', '/d'), { root: '/home/name/.cache/mh', legacy: '/home/name/.cache/masthead/scratch' });
+  assert.deepEqual(scratchRoots('linux', { XDG_CACHE_HOME: '/c' }, '/h', '/d'), { root: '/c/mh', legacy: '/c/masthead/scratch' });
+  assert.deepEqual(scratchRoots('linux', { MASTHEAD_DATA_DIR: '/d' }, '/h', '/d'), { root: '/d/s', legacy: '/d/scratch' });
+  assert.equal(scratchRoots('darwin', {}, '/Users/name', '/d').root, '/Users/name/Library/Caches/mh');
+  assert.equal(scratchRoots('win32', { LOCALAPPDATA: 'C:\\L' }, 'C:\\U', 'C:\\d').root, 'C:\\L\\Masthead\\Cache\\s');
+  const linux = scratchPathLimit(scratchRoots('linux', {}, '/home/name', '/d').root, 'linux')!;
+  const mac = scratchPathLimit(scratchRoots('darwin', {}, '/Users/name', '/d').root, 'darwin')!;
+  assert.ok(linux.bytes <= 45);
+  assert.ok(mac.bytes <= mac.max);
   assert.throws(() => scratchDir('/r', '../x', 'linux'), /not a conversation id/);
   assert.throws(() => scratchDir('/r', '', 'linux'), /not a conversation id/);
   assert.deepEqual(scratchEnv('/r/a', 'linux'), { TMPDIR: '/r/a', CLAUDE_CODE_TMPDIR: '/r/a' });

@@ -198,6 +198,17 @@ export interface Settings {
   /** Folder a new conversation starts in. */
   defaultCwd: string;
   /**
+   * 0.3.0, optional (filled on load). Most messages between agents in one chat in a minute; past it
+   * messages are held back until the minute rolls on (server/core/guard.ts). 0 is off, at most 10,000.
+   */
+  messageRateLimit?: number;
+  /** 0.3.0, optional. Most messages between the same two agents in 10 minutes before the pair is stopped as a loop. 0 is off, at most 10,000. */
+  messageLoopLimit?: number;
+  /** 0.3.0, optional. The longest a helper may wait on its own background command before Masthead ends it, in minutes. 0 is no limit, at most 1440. */
+  backgroundWaitMinutes?: number;
+  /** 0.3.0, optional. A helper waiting with nothing to do gives its working place to another until it needs it again. On by default. */
+  parkWhileWaiting?: boolean;
+  /**
    * The person answered the one-time notice about teams whose second level leaves out connected
    * services (the default before 0.2.1, kept in saved teams). Missing: not answered yet (0.3.0).
    */
@@ -227,6 +238,13 @@ export interface AgentUsage {
    * reports cost only when a turn finishes, so that turn's cost was never received. Absent = complete.
    */
   costPartial?: boolean;
+  /**
+   * costUsd was summed by Masthead before 0.3.0, which counted a resumed session's cost again for each
+   * process it started, so it may be too high. Masthead did not store enough history to recover it.
+   */
+  costOld?: boolean;
+  /** Older Codex output figures may also include usage counted on earlier resumes. */
+  outputUncertain?: boolean;
   turns: number;
 }
 
@@ -267,6 +285,10 @@ export interface AgentInfo {
    * woken; its chat stays readable (read_archive, the Archived helpers row); the person may restore it.
    */
   archived?: number;
+  /** Inside `wait_for_news` until about this time (ms since 1970): it reads as waiting, not working (0.3.0). */
+  waitUntil?: number;
+  /** Waiting without holding one of its level's working places (it asks for one back before it works; 0.3.0). */
+  parked?: boolean;
 }
 
 interface ItemBase {
@@ -303,7 +325,8 @@ export type Item =
       text: string;
       status?: AgentStatus;
     })
-  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string });
+  /** brief (0.3.0): what agents read instead of `text` (read_archive), when `text` carries the person's steps. */
+  | (ItemBase & { kind: 'notice'; level: 'info' | 'error'; text: string; brief?: string });
 
 /** An item before the transcript gives it an id and a time. */
 export type NewItem = Item extends infer T ? (T extends Item ? Omit<T, 'id' | 'ts'> & { id?: string } : never) : never;
@@ -339,10 +362,39 @@ export interface ConversationMeta {
   compactMark?: { finished: number; memoryArmed: boolean };
   /** A team compaction in progress or just ended (saved, so a restart carries on). */
   compact?: CompactState;
+  /** The message guard's trips and this chat's allowances (0.3.0, server/core/guard.ts); absent while there are none. */
+  messageGuard?: MessageGuardState;
   /** The last tidying runs, oldest first (at most COMPACT_HISTORY_MAX): team tidies and helpers' own compactions. 0.3.0. */
   compactHistory?: CompactRun[];
   /** True while any agent in it is working. Filled in when the list is sent; not stored. */
   busy?: boolean;
+}
+
+/** One trip of the message guard, shown to the person until they press Allow more. */
+export interface GuardTrip {
+  /** When it tripped and when a message was last held back (ms since 1970). */
+  at: number;
+  last: number;
+  /** Messages held back since it tripped (the one that tripped it included). */
+  held: number;
+  /** The limit it went past (the setting times this chat's factor). */
+  limit: number;
+}
+
+/**
+ * What the message guard keeps with a conversation (server/core/guard.ts). Small and bounded; the
+ * rolling counts behind it live in memory only, so a restart starts them afresh.
+ */
+export interface MessageGuardState {
+  /** Agents in the chat sent more than `limit` messages in a minute; messages over it are held back. */
+  rate?: GuardTrip;
+  /** Pairs of agents (names) that sent each other more than `limit` in 10 minutes: stopped until Allow more. At most 10, oldest first. */
+  loops?: Array<GuardTrip & { a: string; b: string }>;
+  /** Looping pairs past those 10: counts for the card and keys so they also stay stopped after a restart. */
+  more?: { pairs: number; held: number; stopped?: string[] };
+  /** Allow more doubled the limit for this chat: 2, 4 … 64; absent is 1. */
+  rateFactor?: number;
+  loopFactor?: number;
 }
 
 /** One helper the compaction keeps: named by the lead with why, or `forced` (still working, or above a kept one). */
@@ -364,16 +416,16 @@ export interface CompactState {
   auto: boolean;
   /** Why it started, for the lead and the summary ("the team has 16 finished helpers"). */
   reason?: string;
-  /** The lead has had a turn since being asked; if it ends another without choosing, nothing is archived. */
-  askedAnswered?: boolean;
   keep: CompactKeep[];
   /** Names of the helpers to archive (proposed) or archived (later phases). */
   archive: string[];
   note: string;
   /** Names of agents still to compact their memory. */
   pending: string[];
+  /** Agents whose compaction completed, preserved across restarts. */
+  compacted?: string[];
   /** Agents whose compaction failed or was skipped, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
   startedAt: number;
   /** What set it off (0.3.0; missing in older files). */
   trigger?: CompactTrigger;
@@ -398,7 +450,14 @@ export interface CompactRun {
   archived: string[];
   compacted: string[];
   /** Agents that could not be compacted, with why. */
-  failed: Array<{ name: string; why: string }>;
+  failed: CompactFailure[];
+}
+
+/** An agent not compacted: `why` for the person (the Team panel); `brief` (0.3.0), when set, for agents (read_archive). */
+export interface CompactFailure {
+  name: string;
+  why: string;
+  brief?: string;
 }
 
 export interface QuestionOption {
@@ -442,11 +501,43 @@ export interface PermissionRequest {
   title?: string;
   description?: string;
   input: unknown;
-  /** True when Claude Code offered rules that would stop it asking again. */
+  /** True when the program offered a rule that would stop it asking again (see `standing`). */
   canAlways: boolean;
   questions?: Question[];
   ts: number;
+  /**
+   * Since 0.3.0, optional: the "don't ask again" rules Masthead can describe in plain words, narrowest
+   * first. A page sends the chosen `id` back as `permission.standing`; a bare 'always' can only select
+   * a temporary rule.
+   * Absent (an older server, or nothing describable): a page falls back to `canAlways`.
+   */
+  standing?: StandingOption[];
 }
+
+/**
+ * One "don't ask again" rule an approval may leave behind, taken from the program's own suggestion.
+ * `where` says where it is kept and for how long:
+ * - `session`: this agent's Claude Code session, until it stops or restarts;
+ * - `thread`: this agent's Codex thread, until Codex or Masthead restarts;
+ * - `codexRules`: the person's Codex rules file, for every Codex session on the computer.
+ */
+export interface StandingOption {
+  id: string;
+  where: 'session' | 'thread' | 'codexRules';
+  covers: StandingCover[];
+}
+
+/**
+ * What a rule covers, one line each, in the program's own terms (`text` is a command, command start,
+ * tool name, web host, folder or file).
+ */
+export interface StandingCover {
+  kind: 'command' | 'prefix' | 'tool' | 'site' | 'read' | 'edit' | 'file';
+  text: string;
+}
+
+/** The longest note the person may send with a deny. */
+export const MAX_DENY_NOTE = 500;
 
 /** An image stored on the server (per conversation, content-addressed). */
 export interface BlobRef {
@@ -561,7 +652,10 @@ export type ClientMsg =
       decision: 'allow' | 'always' | 'deny';
       /** For questions: question text -> chosen answer. */
       answers?: Record<string, string>;
+      /** With 'deny': the person's note, what the agent should do instead (at most MAX_DENY_NOTE characters). */
       message?: string;
+      /** Since 0.3.0, optional, with 'always': the `id` of the chosen `PermissionRequest.standing` rule. */
+      standing?: string;
     }
   | { t: 'settings'; settings: SettingsPatch }
   /** Put a built-in team profile back to its defaults (claude; codex from the installed CLI). */

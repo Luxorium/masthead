@@ -46,6 +46,7 @@ Public `$state` fields:
 | `remote` | `state.remote` and its `{t:'remote'}` updates. Only the local page gets it; `null` on a device or an older server. |
 | `deviceRole` | On a remote device: `'full'`, `'approve'` or `'read'`; `null` on the computer's own page. |
 | `backends` | `state.backends` and the reply to `check_backends`, kept raw; `settings/types.ts` reads it. |
+| `slots` | 0.3.0: working places and the queue across every chat, `{ tiers: SlotTierV2[], queue: QueuedAgentV2[] }`, from the latest `{t:'slots'}` (each message is the whole picture). `null` until the server sends one (an older server never does) and again when the socket drops, so the page never shows stale numbers. Read by the team panel's queue ([QueueSection](Source-Web-Components.md#queuesectionsvelte)). |
 
 `v2` is a plain field (not reactive): true once the server answered `hello` with protocol 2.
 
@@ -157,6 +158,8 @@ For messages the store itself does not use:
 - `permission_request`, `permission_resolved`: add and remove requests.
 - `settings`, `rate_limit` (into `usage` under `usageKey(notice)`, only when it carries a `notice`), `dirs`.
 - `compact` (into `compact`, and its `history`, when present, into `compactHistory`, for the open chat), `archived` (the agents a tidy-up archived or restored, merged into `agents`) and `archive_items` (an archived helper's transcript page).
+- `slots` (0.3.0, in `receiveV2()`): replaces `slots`; a missing `tiers` or `queue` is taken as empty.
+- Any other type matches no case and is ignored (the version 2 switch ends in `default: return false`, and the version 1 switch has no default); listeners still get it. That is how a 0.2.x page takes the 0.3.0 `slots`, and `web/test/store-slots.test.ts` checks it.
 - `error`: with a `ref`, gives that message back to its composer and ends `creating` if it was the new chat. Without one it still ends `creating`, so the composer is not stuck on "Starting…". Then shows the message with `fail()`.
 
 ## Actions

@@ -16,6 +16,7 @@
     if (find.shown.length) parts.push(T.find.shown(find.shown.length));
     if (find.textHits.length) parts.push(T.find.alsoInMessages(find.textHits.length));
     if (!parts.length && !find.searching) parts.push(T.find.noMatch);
+    if (!find.searching && find.partial && find.hitsQuery === find.query.trim()) parts.push(T.find.mayBeMore);
     return parts.join(', ');
   });
 

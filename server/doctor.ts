@@ -4,8 +4,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { mastheadCommand } from './paths.js';
+import { SCRATCH_MAX_AGE_DAYS, scratchPathLimit } from './service/scratch.js';
 import { VERSION } from '../shared/protocol.js';
 import type { ServiceManager } from './service/types.js';
+import type { scratchUsage } from './service/scratch-size.js';
 
 export interface Check {
   name: string;
@@ -46,8 +48,13 @@ export interface DoctorDeps {
   logFile?: { path: string; size: number | null };
   /** os.totalmem() */
   totalMemory?: number;
+  /** The running server's open agent programs and how many wait without a working place (/api/health), or null. */
+  agentPrograms?(): Promise<{ open: number; parked: number } | null>;
   /** Linux: what /tmp is (server/service/usage.ts tmpInfo). */
   tmp?(): { path: string; fstype: string; size: number; free: number } | null;
+  /** What the conversations' scratch folders hold (scratchUsage in server/service/scratch-size.ts), null when their folder does not exist. */
+  scratch?(): ReturnType<typeof scratchUsage>;
+  scratchRoot?: string;
   /** The saved teams: each one's name and the program of each level, the main assistant first (teamsFromSettings). */
   teams?(): DoctorTeam[];
   /** An agent program other than Claude Code, detected as the server does at start; null for one Masthead does not know. */
@@ -98,6 +105,8 @@ export const MEMORY_WARN_SHARE = 0.5;
 /** A tmpfs /tmp smaller than this, or with less than TMP_FREE_SHARE of it free, is worth a warning. */
 export const TMP_SMALL_BYTES = 2 * 1024 ** 3;
 export const TMP_FREE_SHARE = 0.2;
+/** Scratch folders holding this much or more together are worth a warning. */
+export const SCRATCH_WARN_BYTES = 5 * 1024 ** 3;
 
 export function formatBytes(n: number): string {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
@@ -295,7 +304,14 @@ export function releaseTarball(version: string): string {
   return `https://github.com/Luxorium/masthead/releases/download/v${version}/luxorium-masthead-${version}.tgz`;
 }
 
-function memoryCheck(deps: DoctorDeps): Check | null {
+/** "4 agent programs open (2 waiting without a working place)", or '' when not known. */
+export function programsLine(p: { open: number; parked: number } | null | undefined): string {
+  if (!p || !Number.isFinite(p.open)) return '';
+  const n = `${p.open} agent program${p.open === 1 ? '' : 's'} open`;
+  return p.parked > 0 ? `${n} (${p.parked} waiting without a working place)` : n;
+}
+
+function memoryCheck(deps: DoctorDeps, programs: { open: number; parked: number } | null = null): Check | null {
   if (!deps.serviceUsage || !deps.totalMemory) return null;
   let u: ReturnType<NonNullable<DoctorDeps['serviceUsage']>>;
   try {
@@ -308,15 +324,25 @@ function memoryCheck(deps: DoctorDeps): Check | null {
   const big = u.largest?.length ? `; largest: ${u.largest.map((p) => `${p.name} ${formatBytes(p.bytes)}`).join(', ')}` : '';
   const kids = u.children === null ? '' : `, ${u.children} other process${u.children === 1 ? '' : 'es'}`;
   // Programs' own memory (memory.stat anon): file cache is left out, the kernel gives it back when needed.
-  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM in use by programs${kids}${big}`;
+  const progs = programsLine(programs);
+  const detail = `${formatBytes(u.memoryBytes)} of ${formatBytes(deps.totalMemory)} RAM in use by programs${kids}${big}${progs ? `; ${progs}` : ''}`;
   if (u.memoryBytes < deps.totalMemory * MEMORY_WARN_SHARE) return { name, ok: true, detail };
   return {
     name,
     ok: true,
     warn: true,
     detail: `${detail}: high; if memory runs out, the system stops programs and work can be lost`,
-    fix: 'Close conversations you no longer need and ask agents to close programs they have finished with.',
+    fix: `Close conversations you no longer need and ask agents to close programs they have finished with.${programs && programs.parked > 0 ? ' Waiting helpers that gave their place to others keep their programs open. Switch off "Waiting helpers give their place to others" in Settings, Advanced, to keep fewer open.' : ''}`,
   };
+}
+
+/** Memory (Linux service) with the open agent programs in it; elsewhere the programs on a line of their own. And /tmp. */
+async function usageChecks(deps: DoctorDeps): Promise<Check[]> {
+  const programs = (await deps.agentPrograms?.().catch(() => null)) ?? null;
+  const memory = memoryCheck(deps, programs);
+  const progs = programsLine(programs);
+  const own: Check | null = !memory && progs ? { name: 'Agent programs', ok: true, detail: progs } : null;
+  return [memory, own, await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null);
 }
 
 function ago(ms: number): string {
@@ -419,6 +445,44 @@ function awakeCheck(deps: DoctorDeps): Check | null {
   return { name, ok: true, detail: `${t.cmd} holds off idle sleep while agents work` };
 }
 
+function scratchPathCheck(deps: DoctorDeps): Check | null {
+  const length = deps.scratchRoot && scratchPathLimit(deps.scratchRoot, deps.platform);
+  if (!length || length.bytes <= length.max) return null;
+  return {
+    name: 'Agent temporary folder path',
+    ok: true,
+    warn: true,
+    detail: `programs started by agents, such as browsers, may fail to start because their temporary path is ${length.bytes} bytes (limit ${length.max})`,
+    fix: deps.platform === 'linux'
+      ? 'Set XDG_CACHE_HOME to a shorter private path on disk for Masthead and restart it. If using MASTHEAD_DATA_DIR, use a shorter path for that folder instead.'
+      : 'Use a shorter private path on disk for MASTHEAD_DATA_DIR and restart Masthead. See the guide before moving existing data.',
+  };
+}
+
+function scratchCheck(deps: DoctorDeps): Check | null {
+  if (!deps.scratch) return null;
+  let u: ReturnType<NonNullable<DoctorDeps['scratch']>>;
+  try {
+    u = deps.scratch();
+  } catch {
+    return null;
+  }
+  if (!u) return null;
+  const name = 'Scratch folders';
+  const n = u.chats.length;
+  if (!n && !u.total) return { name, ok: true, detail: 'empty' };
+  const largest = u.chats.slice(0, 3).map((c) => `${c.id.slice(0, 8)} ${formatBytes(c.bytes)}`);
+  const detail = `${u.partial ? 'at least ' : ''}${formatBytes(u.total)} in ${n} chat${n === 1 ? '' : 's'}${largest.length ? `; largest: ${largest.join(', ')}` : ''}`;
+  if (u.total < SCRATCH_WARN_BYTES) return { name, ok: true, detail };
+  return {
+    name,
+    ok: true,
+    warn: true,
+    detail: `${detail}: large`,
+    fix: `Scratch folders go with their chat, and at start for chats idle ${SCRATCH_MAX_AGE_DAYS} days. Delete chats you no longer need, or remove a chat's folder from ${u.root} when no agent of it is working.`,
+  };
+}
+
 export async function doctor(deps: DoctorDeps): Promise<Check[]> {
   return [
     nodeCheck(deps.nodeVersion),
@@ -429,9 +493,10 @@ export async function doctor(deps: DoctorDeps): Promise<Check[]> {
     secretCheck(deps),
     await portCheck(deps),
     await serviceCheck(deps),
-    ...[memoryCheck(deps), await agentProcessesCheck(deps), tmpCheck(deps)].filter((c): c is Check => c !== null),
+    ...(await usageChecks(deps)),
     sdkBinaryCheck(deps),
     ...[awakeCheck(deps), logCheck(deps)].filter((c): c is Check => c !== null),
+    ...[scratchPathCheck(deps), scratchCheck(deps)].filter((c): c is Check => c !== null),
   ];
 }
 

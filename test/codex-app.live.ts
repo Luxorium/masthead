@@ -1,11 +1,13 @@
 // Live: Codex through the real App and registry, for what the backend conformance run cannot show: a
-// permission prompt answered by the person, an image in a message, stop, and a mixed Claude+Codex team.
+// permission prompt answered by the person, an image in a message, stop, a mixed Claude+Codex team, and
+// (0.3.0) "don't ask again" for one thread and a deny's note reaching a helper.
 // Not part of `npm test` (real, small Codex and Claude usage). Run: node --import tsx test/codex-app.live.ts
 // Codex tiers use MASTHEAD_CODEX_MODEL (default gpt-6-luna) at low effort; the Claude lead of the mixed
 // team uses claude-haiku-5-5 at low effort. Everything runs in a temp folder and every Codex thread it
-// creates is deleted afterwards (`codex delete --force <id>`).
+// creates is deleted afterwards (`codex delete --force <id>`). The person's Codex settings and rules are
+// left as they were: see codex-home-guard.ts (the test fails if either file changed).
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -18,6 +20,7 @@ import { Store } from '../server/storage/store.ts';
 import { Recorder, spec } from './backend-conformance.ts';
 import type { CodexBackend } from '../server/backends/codex/index.ts';
 import { finishWorkFolder } from './workdir.ts';
+import { guardCodexHome } from './codex-home-guard.ts';
 
 const model = process.env.MASTHEAD_CODEX_MODEL ?? 'gpt-6-luna';
 const dir = mkdtempSync(join(tmpdir(), 'masthead-codex-app-'));
@@ -61,10 +64,19 @@ function png(r: number, g: number, b: number): string {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 }
 
-const registry = new BackendRegistry({ claude: findClaude(), findClaude, codex: {} });
+const guard = guardCodexHome([realpathSync(dir)]);
+const registry = new BackendRegistry({ claude: findClaude(), findClaude, codex: { spawnAppServer: guard.spawnAppServer } });
 let app: App | null = null;
 const msgs: Array<Record<string, any>> = [];
-const client = { send: (m: unknown) => void msgs.push(structuredClone(m) as never) };
+/** A section that answers approval cards as they come. */
+let onRequest: ((r: Record<string, any>) => void) | null = null;
+const client = {
+  send: (m: unknown) => {
+    const copy = structuredClone(m) as Record<string, any>;
+    msgs.push(copy);
+    if (copy.t === 'permission_request' && onRequest) onRequest(copy.request);
+  },
+};
 
 async function until(what: string, ok: () => boolean, ms = 180_000): Promise<void> {
   const end = Date.now() + ms;
@@ -193,6 +205,77 @@ try {
   }
 
   {
+    log('--- "don\'t ask again" on Codex: the exact command, again in the same thread without asking, not in another thread');
+    const commands = (conv: string) => msgs.filter((m) => m.t === 'item' && m.convId === conv && m.item.kind === 'tool' && m.item.name === 'shell' && !m.item.done).map((m) => String(m.item.input?.command));
+    const from = msgs.length;
+    app.handle(client, { t: 'send', convId: null, cwd: dir, profile: 'codex', text: 'Run exactly this shell command: touch standing.txt — then say DONE.' } as never);
+    await until('a permission request', () => msgs.slice(from).some((m) => m.t === 'permission_request'));
+    const conv = convOf(from)!;
+    const req = msgs.slice(from).find((m) => m.t === 'permission_request')!.request;
+    log('offered:', JSON.stringify(req.standing));
+    check('Codex offers this thread first and the Codex rules second, in plain words', req.standing?.map((o: { where: string }) => o.where).join() === 'thread,codexRules' && req.standing[0].covers[0].kind === 'command' && req.standing[1].covers[0].kind === 'prefix');
+    app.handle(client, { t: 'permission', requestId: req.id, decision: 'always', standing: 'thread' } as never);
+    await until('the command runs', () => existsSync(join(dir, 'standing.txt')) && leadIdle(conv));
+    rmSync(join(dir, 'standing.txt'));
+    const again: unknown[] = [];
+    onRequest = (r) => {
+      again.push(r);
+      app!.handle(client, { t: 'permission', requestId: r.id, decision: 'allow' } as never);
+    };
+    const from2 = msgs.length;
+    app.handle(client, { t: 'send', convId: conv, text: 'Run exactly the same shell command again: touch standing.txt — then say DONE.' } as never);
+    await until('it runs again', () => existsSync(join(dir, 'standing.txt')) && leadIdle(conv) && msgs.slice(from2).some((m) => m.t === 'item' && m.item.kind === 'text'));
+    const ran = commands(conv);
+    log('commands in that thread:', JSON.stringify(ran));
+    check('the same command ran again in the same thread without asking', again.length === 0 && ran.length >= 2 && ran.at(-1) === ran[0]);
+    const other: Array<Record<string, any>> = [];
+    onRequest = (r) => {
+      other.push(r);
+      app!.handle(client, { t: 'permission', requestId: r.id, decision: 'deny' } as never);
+    };
+    const from3 = msgs.length;
+    app.handle(client, { t: 'send', convId: null, cwd: dir, profile: 'codex', text: 'Run exactly this shell command: touch standing.txt — then say DONE or say it was denied.' } as never);
+    await until('the other thread is done', () => !!convOf(from3) && leadIdle(convOf(from3)!) && msgs.slice(from3).some((m) => m.t === 'item' && m.item.kind === 'text'));
+    log('commands in the other thread:', JSON.stringify(commands(convOf(from3)!)));
+    check('another thread asks again for the same command', other.length >= 1);
+    onRequest = null;
+  }
+
+  {
+    log('--- deny with a note, asked by a Codex helper: the note reaches it, it does not try again, one entry in its chat');
+    writeFileSync(join(dir, 'keep.txt'), 'keep');
+    const NOTE = 'Do not delete anything. Instead report exactly the word MANGO-NOTE.';
+    const rmAsks: Array<Record<string, any>> = [];
+    let leadId = '';
+    onRequest = (r) => {
+      if (r.agentId !== leadId && /\brm\b/.test(String(r.input?.command))) {
+        rmAsks.push(r);
+        app!.handle(client, { t: 'permission', requestId: r.id, decision: 'deny', message: NOTE } as never);
+      } else app!.handle(client, { t: 'permission', requestId: r.id, decision: 'allow' } as never);
+    };
+    const from = msgs.length;
+    app.handle(client, {
+      t: 'send',
+      convId: null,
+      cwd: dir,
+      profile: 'codex',
+      text: 'This is a wiring test; follow it literally. Use spawn_agent once with the title "cleaner" and the task: Run exactly this shell command: rm -f keep.txt — then report what happened. Then end your turn. When its report arrives, tell me exactly what it said.',
+    } as never);
+    await until('the conversation', () => !!convOf(from));
+    const conv = convOf(from)!;
+    leadId = msgs.filter((m) => m.t === 'agent' && m.agent.convId === conv && m.agent.parentId == null).at(-1)?.agent.id ?? '';
+    await until('the report arrives', () => items(conv, 'inbound').some((i) => i.via === 'report') && leadIdle(conv), 300_000);
+    const helperId = rmAsks[0]?.agentId as string | undefined;
+    const helperItems = msgs.filter((m) => m.t === 'item' && m.agentId === helperId).map((m) => m.item);
+    const report = items(conv, 'inbound').find((i) => i.via === 'report')?.text ?? '';
+    log('report:', report.slice(0, 160));
+    check('a helper asked, once, and the file is still there', rmAsks.length === 1 && existsSync(join(dir, 'keep.txt')));
+    check('the helper did what the note said', /MANGO-NOTE/.test(report));
+    check('the note shows once in the helper\'s chat, and not also as an ordinary message', helperItems.filter((i) => i.kind === 'notice' && i.text === `You declined and said: “${NOTE}”`).length === 1 && !helperItems.some((i) => i.kind === 'user'));
+    onRequest = null;
+  }
+
+  {
     log('--- a turn in bypass sticks to the thread; a relaunch in default puts it back on workspace-write');
     const codexBackend = backend as CodexBackend;
     const say = async (s: ReturnType<typeof backend.open>, r: Recorder, id: string, n: number) => {
@@ -240,6 +323,9 @@ try {
       // ephemeral or already gone
     }
   }
+  const changed = guard.changed();
+  check('the person\'s Codex settings and rules are unchanged', changed.length === 0);
+  if (changed.length) log('CHANGED:', changed.join(', '));
   log(`deleted ${created.size} test thread(s); ${failed ? 'WITH FAILURES' : 'all passed'}`);
   finishWorkFolder(dir, failed, log);
   process.exit(failed ? 1 : 0);

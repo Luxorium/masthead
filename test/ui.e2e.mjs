@@ -716,6 +716,51 @@ try {
     check('the denied change reads "Edit … failed" with the mark, not "Edited"', /Edit \S*run⟨U\+202E⟩txt\.sh .*failed/.test(oddLine) && !oddLine.includes('Edited'));
   }
 
+  // ---- Approval answers (0.3.0, fake only): "Don't ask again…" says what it covers and for how long,
+  // takes focus on itself so Enter alone allows nothing, and is honoured; "Deny with a note…" sends the
+  // note on Enter, which shows once in the chat and reaches the agent as the reason.
+  if (fake) {
+    log('approval answers');
+    const box = page.locator('textarea#message');
+    const cmdCard = () => page.locator('.card[role="alertdialog"]', { hasText: 'make tidy' }).first();
+    await box.fill('Run the shell command `make tidy`');
+    await box.press('Enter');
+    await cmdCard().waitFor({ timeout: 20_000 });
+    await cmdCard().getByRole('button', { name: 'Don’t ask again…' }).click();
+    const panel = cmdCard().getByRole('group', { name: 'Allow, and don’t ask again for:' });
+    const said = ((await panel.textContent()) ?? '').replace(/\s+/g, ' ');
+    const focused = await panel.evaluate((el) => document.activeElement === el);
+    check('"Don’t ask again…" says what it covers and for how long, and takes focus on itself', said.includes('This exact command: make tidy') && /For \S+ only, until it stops or restarts\./.test(said) && focused);
+    await axeCheck(page, 'approval card, don’t ask again');
+    await page.screenshot({ path: `${shots}/approval-standing-${scheme}.png` });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    check('Enter alone on the panel allows nothing', (await cmdCard().count()) === 1);
+    await cmdCard().getByRole('button', { name: 'Allow and don’t ask again' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg, .text, .bubble, p')].some((el) => el.textContent.includes('Ran make tidy (always allowed).')), null, { timeout: 15_000 }).catch(() => {});
+    await box.fill('Run the shell command `make tidy`');
+    await box.press('Enter');
+    const honoured = await page.waitForFunction(() => document.body.textContent.includes('Ran make tidy (not asked again).'), null, { timeout: 15_000 }).then(() => true, () => false);
+    check('the standing rule is honoured: the same command runs without a card', honoured && (await cmdCard().count()) === 0);
+
+    const rmCard = page.locator('.card[role="alertdialog"]', { hasText: 'rm -rf build' }).first();
+    await box.fill('Run the shell command `rm -rf build`');
+    await box.press('Enter');
+    await rmCard.waitFor({ timeout: 20_000 });
+    await rmCard.getByRole('button', { name: 'Deny with a note…' }).click();
+    const note = rmCard.getByRole('textbox', { name: /what to do instead/ });
+    check('the note field takes focus', await note.evaluate((el) => document.activeElement === el));
+    await axeCheck(page, 'approval card, deny with a note');
+    await note.fill('Only clean build/tmp.');
+    await page.screenshot({ path: `${shots}/approval-note-${scheme}.png` });
+    await note.press('Enter');
+    await rmCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    const shown = await page.waitForFunction(() => [...document.querySelectorAll('.notice')].filter((n) => n.textContent === 'You declined and said: “Only clean build/tmp.”').length === 1, null, { timeout: 15_000 }).then(() => true, () => false);
+    check('Enter in the note denies; the note shows once in the chat', shown && (await rmCard.count()) === 0);
+    const reason = await page.waitForFunction(() => document.body.textContent.includes('Permission denied.'), null, { timeout: 15_000 }).then(() => true, () => false);
+    check('the agent got the deny', reason);
+  }
+
   // ---- Progress without asking (0.2.1): time on an activity, the "waiting for helpers" list, and
   // "Waiting for your answer". Fake only (helpers finish on cue); in a fresh chat.
   if (fake) {
@@ -849,6 +894,118 @@ try {
     check('ask: a message typed instead closes the card', (await card.count()) === 0 && (await leadSays('typed')));
   }
 
+  // ---- The message box's menus (0.3.0): `/` lists Masthead's and the agent program's commands, `@`
+  // files in the chat's folder (ci-e2e.mjs puts docs/plan-notes.md there). Fake only: the fake program
+  // reports /greet and /hello as the person's own and /model, /clear and /compact as built in (refused).
+  if (fake) {
+    log('message box menus');
+    await page.locator('button', { hasText: 'New chat' }).first().click();
+    const mbox = page.locator('.composer textarea');
+    const commands = page.getByRole('listbox', { name: 'Commands' });
+    const files = page.getByRole('listbox', { name: 'Files in this chat’s folder' });
+    await mbox.fill('Reply with exactly the word menus');
+    await mbox.press('Enter');
+    await page.locator('.item', { hasText: 'menus' }).last().waitFor({ timeout: 15_000 });
+    await mbox.fill('');
+    await mbox.pressSequentially('/');
+    await commands.getByRole('option', { name: /\/greet/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+    const names = (await commands.locator('.label').allTextContents()).join(',');
+    log(`menus: commands ${names}`);
+    check('menus: "/" lists /compact and the program’s own commands, not refused built-ins', names === '/compact,/greet,/hello');
+    check('menus: the box names the highlighted row', (await mbox.getAttribute('aria-activedescendant')) === (await commands.getByRole('option').first().getAttribute('id')));
+    await axeCheck(page, 'command menu');
+    await page.screenshot({ path: `${shots}/menu-commands-${scheme}.png` });
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    check('menus: arrows and Enter put the command in the box', (await mbox.inputValue()) === '/greet ');
+    check('menus: the menu closes after choosing', (await commands.count()) === 0);
+    // A refused command is not sent: the reason shows and the text stays in the box.
+    const bubbles = await page.locator('.user .bubble').count();
+    await mbox.fill('/model fake-small');
+    await mbox.press('Enter');
+    const refused = await page.locator('.toast', { hasText: /^\/model isn’t available in Masthead\./ }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check('menus: a refused command is not sent and says why', refused && (await page.locator('.user .bubble').count()) === bubbles);
+    check('menus: the refused text goes back into the box', await page.waitForFunction(() => (document.getElementById('message'))?.value === '/model fake-small', null, { timeout: 5_000 }).then(() => true, () => false));
+    const withPath = '/docs/plan-notes.md needs an update';
+    await mbox.fill(withPath);
+    await mbox.press('Enter');
+    await page.locator('.user .bubble').getByText(withPath, { exact: true }).waitFor({ timeout: 5_000 });
+    check('menus: a message starting with a path is sent as typed', (await mbox.inputValue()) === '');
+    // The @ menu: fuzzy search, a tap chooses, Esc leaves the @ as typed.
+    await mbox.fill('');
+    await mbox.pressSequentially('Read @plan');
+    await files.getByRole('option').first().waitFor({ timeout: 10_000 }).catch(() => {});
+    const fileRow = (await files.getByRole('option').first().textContent().catch(() => '')) ?? '';
+    check('menus: "@" finds files in the chat’s folder, with their folder', /plan-notes\.md/.test(fileRow) && /docs/.test(fileRow));
+    await axeCheck(page, 'file menu');
+    await page.screenshot({ path: `${shots}/menu-files-${scheme}.png` });
+    await files.getByRole('option').first().click();
+    check('menus: choosing a file inserts @path', (await mbox.inputValue()) === 'Read @docs/plan-notes.md ');
+    await mbox.pressSequentially('and @zzzz');
+    await page.locator('.suggest .status', { hasText: 'No matching files' }).waitFor({ timeout: 10_000 }).catch(() => {});
+    await page.keyboard.press('Escape');
+    check('menus: Esc closes the file menu and leaves the @ as typed', (await page.locator('.suggest').count()) === 0 && (await mbox.inputValue()) === 'Read @docs/plan-notes.md and @zzzz');
+    await mbox.fill('');
+
+    // With a question card open: the menu opens between the card and the box, both stay readable,
+    // number keys typed in the box do not answer, and Esc closes the menu, not the card.
+    const card = page.locator('[role="alertdialog"][aria-label="Question from Alpha"]');
+    await mbox.fill('Pick a colour [[ask]]');
+    await mbox.press('Enter');
+    await card.waitFor({ timeout: 20_000 });
+    // On a phone the chat list and team panel are drawers that make the chat inert: close them there,
+    // and put them back as they were afterwards.
+    const teamWasOpen = (await page.locator('.team-btn.on').count()) > 0;
+    const chatsWereOpen = (await page.getByRole('button', { name: 'Show chats' }).count()) === 0;
+    const sizes = [];
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      await mbox.fill('');
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(250); // the page's width queries answer after the resize
+      for (let i = 0; i < 3 && (await page.locator('main[inert]').count()); i++) {
+        // The backdrop's own click closes both drawers (a drawer covers most of the backdrop).
+        await page.locator('.backdrop').dispatchEvent('click').catch(() => {});
+        await page.waitForTimeout(150);
+      }
+      await mbox.click();
+      await mbox.pressSequentially('/');
+      await commands.waitFor({ timeout: 10_000 }).catch(() => {});
+      const m = await page.evaluate(() => {
+        const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+        const c = r('[role="alertdialog"]');
+        const menu = r('.suggest');
+        const box = r('.composer');
+        if (!c || !menu || !box) return null;
+        const opt = r('.suggest [role="option"]');
+        return { cardBottom: c.bottom, cardTop: c.top, menuTop: menu.top, menuBottom: menu.bottom, boxTop: box.top, boxBottom: box.bottom, vh: innerHeight, opt: opt?.height ?? 0 };
+      });
+      const ok = !!m && m.cardBottom <= m.menuTop + 1 && m.menuBottom <= m.boxTop + 1 && m.cardTop >= 0 && m.boxBottom <= m.vh + 1 && m.menuBottom - m.menuTop > 40;
+      log(`menus with a question card at ${w}x${h}: ${JSON.stringify(m)}`);
+      sizes.push(ok ? 'ok' : `${w}x${h}`);
+      if (w === 390) check('menus: rows are at least 44 px high on a phone', (m?.opt ?? 0) >= 44);
+      await page.screenshot({ path: `${shots}/menu-with-question-${w}-${scheme}.png` });
+    }
+    check('menus: with a question card open the menu sits between the card and the box, all on screen (1440×900 and 390×844)', sizes.every((x) => x === 'ok'));
+    await page.keyboard.press('1');
+    await page.keyboard.press('2');
+    check('menus: number keys with the menu open do not answer the question', (await card.count()) === 1 && (await mbox.inputValue()) === '/12');
+    await mbox.fill('pick');
+    await page.keyboard.press('2');
+    check('menus: number keys in a non-empty box do not answer the question', (await card.count()) === 1 && (await mbox.inputValue()) === 'pick2');
+    await mbox.fill('');
+    await mbox.pressSequentially('/');
+    await commands.waitFor({ timeout: 10_000 }).catch(() => {});
+    await page.keyboard.press('Escape');
+    check('menus: Esc closes the menu but not the question card', (await commands.count()) === 0 && (await card.count()) === 1);
+    await mbox.fill('');
+    await card.getByRole('button', { name: /Red/ }).click();
+    await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(200);
+    if (chatsWereOpen && (await page.getByRole('button', { name: 'Show chats' }).count())) await page.getByRole('button', { name: 'Show chats' }).click();
+    if (teamWasOpen && !(await page.locator('.team-btn.on').count())) await page.locator('.team-btn').click();
+  }
+
   if (fake) {
     // Tidying the team (fake only: helpers finish on cue). Automatic path: 15 finished helpers and a
     // lead turn end cross the threshold; Masthead archives them and posts a summary.
@@ -887,7 +1044,7 @@ try {
 
     // The "/" hint, and the card path with automatic tidying off.
     await page.locator('textarea').fill('/');
-    check('typing "/" shows the /compact command', (await page.locator('.slash-item', { hasText: '/compact' }).count()) === 1);
+    check('typing "/" shows the /compact command', (await page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: /\/compact/ }).count()) === 1);
     await page.locator('textarea').fill('');
     await page.locator('#settings-gear').click();
     const autoBox = page.getByRole('dialog', { name: 'Settings' }).getByLabel(/Tidy the team automatically/);
@@ -1004,6 +1161,22 @@ try {
       await poddCard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     }
     if (fake) {
+      // Approval answers on a phone: every button on the card, and in its note panel, is at least 44 px.
+      await p.locator('textarea').fill('Run the shell command `make phone`');
+      await p.locator('textarea').press('Enter');
+      const acard = p.locator('.card[role="alertdialog"]', { hasText: 'make phone' }).first();
+      await acard.waitFor({ timeout: 20_000 });
+      const heights = await acard.locator('.actions .btn').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+      await acard.getByRole('button', { name: 'Deny with a note…' }).tap();
+      const noteHeights = await acard.locator('.panel .btn').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+      log(`phone approval buttons: ${heights.join(',')} / note ${noteHeights.join(',')}`);
+      check('phone: the approval card’s buttons are at least 44 px, its note panel’s too, nothing sideways', heights.length === 4 && heights.every((h) => h >= 44) && noteHeights.length === 2 && noteHeights.every((h) => h >= 44) && (await noSideways(p)));
+      await p.screenshot({ path: `${shots}/approval-phone-light.png` });
+      await acard.getByRole('button', { name: 'Cancel' }).tap();
+      await acard.getByRole('button', { name: 'Allow', exact: true }).tap();
+      await acard.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    }
+    if (fake) {
       // A helper that keeps working (a long background task) so its row has the Stop square.
       const task = '[[background 900s]] Reply with exactly the word phone';
       const n = await p.locator('.user .bubble').count();
@@ -1074,6 +1247,92 @@ try {
     }
 
     await ctx.close();
+  }
+
+  // ---- The queue (0.3.0): helpers waiting for a place, and + to let one start. Fake only (helpers stay
+  // busy on cue). Places are shared by every chat and earlier chats' helpers may still hold some, so busy
+  // Opus helpers are started until two wait. Then + starts the first, − puts the limit back, and stopping
+  // the last one empties the queue.
+  if (fake) {
+    log('the queue');
+    await page.locator('button', { hasText: 'New chat' }).first().click();
+    const qbox = page.locator('.composer textarea');
+    const qspawn = (title) => `Call the tool spawn_agent with input ${JSON.stringify({ title, task: '[[background 900s]] Reply with exactly the word busy' }).replace(/\[/g, '\\u005b')}`;
+    const queue = page.getByRole('region', { name: 'Waiting for a place' });
+    const waitingTitles = async () => (await queue.locator('li .title').allTextContents()).map((t) => t.trim());
+    for (let i = 1; i <= 6 && (await queue.locator('li').count()) < 2; i++) {
+      const n = await page.locator('.user .bubble').count();
+      await qbox.fill(qspawn(`queue job ${i}`));
+      await qbox.press('Enter');
+      await page.waitForFunction((k) => document.querySelectorAll('.user .bubble').length > k, n, { timeout: 15_000 });
+      if (!(await page.locator('aside.right').count())) await page.locator('.team-btn').click();
+      await page.locator('aside.right div.row', { hasText: `queue job ${i}` }).first().waitFor({ timeout: 20_000 });
+      // A helper that starts at once ends its first turn quickly; one that waits shows in the queue.
+      await page.waitForTimeout(1500);
+    }
+    const two = (await queue.locator('li').count()) === 2;
+    check('the queue shows above the team when helpers wait for a place', two && (await queue.evaluate((el) => !!el.nextElementSibling?.matches('.bar'))));
+    if (two) {
+      const [first, second] = await waitingTitles();
+      check('it lists the waiting helpers by name and job, in the order they will start', /^queue job \d$/.test(first ?? '') && /^queue job \d$/.test(second ?? '') && first < second && (await queue.locator('li .name').count()) === 2);
+      // The server's `slots` gives the count across every chat (earlier chats' helpers hold places too).
+      check('it says how many work across all chats and how long each has waited, in words', /\d+ of \d+ working across all chats/.test((await queue.textContent()) ?? '') && /waiting (under 1 min|\d+ min)/.test((await queue.locator('li').first().textContent()) ?? ''));
+      const out = queue.locator('output[aria-live="polite"]').first();
+      const limit = Number(await out.textContent());
+      check('the limit is a live output beside − and +, labelled for all chats', limit > 0 && (await queue.getByText('Helpers at a time (all chats)').count()) === 1);
+      await axeCheck(page, `the queue (${scheme})`);
+      await queue.screenshot({ path: `${shots}/queue-${scheme}.png` });
+      await page.locator('aside.right').screenshot({ path: `${shots}/queue-team-${scheme}.png` });
+      // The other theme, as the system setting (the page follows it unless a theme was chosen).
+      const other = scheme === 'dark' ? 'light' : 'dark';
+      await page.emulateMedia({ colorScheme: other });
+      await axeCheck(page, `the queue (${other})`);
+      await page.locator('aside.right').screenshot({ path: `${shots}/queue-team-${other}.png` });
+      await page.emulateMedia({ colorScheme: scheme });
+
+      // + lets one more work at a time: the first in line starts, the second still waits.
+      await queue.getByRole('button', { name: /^More .+ helpers at a time, in all chats$/ }).click();
+      const started = await page
+        .waitForFunction((t) => ![...document.querySelectorAll('section.queue li .title')].some((el) => el.textContent.trim() === t), first, { timeout: 20_000 })
+        .then(() => true, () => false);
+      check('+ raises the limit and the first waiting helper starts', started && Number(await out.textContent()) === limit + 1);
+      const firstRow = page.locator('aside.right div.row', { hasText: first }).first();
+      check('the started helper no longer shows the waiting dot', (await firstRow.locator('.dot.queued').count()) === 0);
+      check('the second still waits', JSON.stringify(await waitingTitles()) === JSON.stringify([second]));
+
+      // Phone: the queue in the team drawer, 44 px targets, nothing sideways.
+      const chatUrl = page.url();
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light', deviceScaleFactor: 2 });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`phone queue: ${e}`));
+      await p.goto(url);
+      await p.waitForSelector('text=What are we working on?');
+      await p.goto(chatUrl);
+      await p.waitForSelector('.user .bubble');
+      await p.locator('.team-btn').tap();
+      const pq = p.getByRole('region', { name: 'Waiting for a place' });
+      const phoneShown = await pq.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check('phone: the queue shows in the team drawer', phoneShown);
+      if (phoneShown) {
+        const small = await pq.evaluate((el) => [...el.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 44 || b.getBoundingClientRect().width < 44).map((b) => b.getAttribute('aria-label')));
+        if (small.length) log(`phone queue: targets under 44 px: ${small.join(' | ')}`);
+        check('phone: the queue’s − and + are at least 44 px', small.length === 0);
+        check('phone: each waiting helper shows how long it has waited', /waiting (under 1 min|\d+ min)/.test((await pq.locator('li').first().textContent()) ?? ''));
+        check('phone: nothing scrolls sideways with the queue open', await noSideways(p));
+        await axeCheck(p, 'phone, the queue');
+        await p.screenshot({ path: `${shots}/queue-phone-light.png` });
+      }
+      await ctx.close();
+
+      // − puts the limit back (it changes the setting only: nobody is stopped).
+      await queue.getByRole('button', { name: /^Fewer .+ helpers at a time, in all chats$/ }).click();
+      await page.waitForTimeout(500);
+      check('− lowers the limit again and stops nobody', Number(await out.textContent()) === limit && (await firstRow.locator('.dot.queued').count()) === 0);
+      // Stopping the last waiting helper empties the queue, and the section goes.
+      await page.locator('aside.right div.row', { hasText: second }).first().locator('button.stop').click();
+      const gone = await queue.waitFor({ state: 'detached', timeout: 15_000 }).then(() => true, () => false);
+      check('the queue goes once nobody waits', gone);
+    }
   }
 
   // ---- Team profiles and the Simple/Advanced switch (hotel-iii) ----

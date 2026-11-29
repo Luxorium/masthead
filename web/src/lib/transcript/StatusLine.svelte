@@ -4,6 +4,7 @@
   import AgentSpan from '../AgentSpan.svelte';
   import Expander from '../team/Expander.svelte';
   import { statusWords, store } from '../store.svelte.ts';
+  import { waitsOnPurpose } from '../words.ts';
 
   let { agent, toolRunning }: { agent: AgentInfo; toolRunning: boolean } = $props();
 
@@ -12,15 +13,18 @@
   /** Whether the list of what each helper is doing is open. */
   let open = $state(false);
   const listId = $derived(`helpers-${agent.id}`);
+  /** Inside the wait tool (0.3.0): it waits on purpose, so it reads as waiting while that tool call runs. */
+  const onPurpose = $derived(waitsOnPurpose(agent));
+  const names = $derived(live.map((c) => displayName(c.name)).join(', '));
 </script>
 
 {#if agent.pausedUntil}
   <div class="working"><span class="dot queued"></span>{statusWords(agent)}</div>
-{:else if agent.status === 'running' && !toolRunning}
+{:else if agent.status === 'running' && !toolRunning && !onPurpose}
   <div class="working"><span class="dot running"></span>{agent.activity ?? T.transcript.working}</div>
 {:else if agent.status === 'queued'}
   <div class="working"><span class="dot queued"></span>{T.transcript.waitingTurn}</div>
-{:else if agent.status === 'waiting'}
+{:else if agent.status === 'waiting' || onPurpose}
   {#if !agent.waitingFor && live.length > 0}
     <div class="waiting-on">
       <button
@@ -31,7 +35,7 @@
         onclick={() => (open = !open)}
       >
         <span class="dot waiting"></span>
-        <span class="words">{T.progress.waitingNames(T.transcript.waitingOn(live.length), live.map((c) => displayName(c.name)).join(', '))}</span>
+        <span class="words">{T.progress.waitingNames(onPurpose ? statusWords(agent, live.length) : T.transcript.waitingOn(live.length), names)}</span>
         <Expander {open} />
       </button>
       {#if open}
@@ -46,7 +50,7 @@
       {/if}
     </div>
   {:else}
-    <div class="working"><span class="dot waiting"></span>{statusWords(agent)}</div>
+    <div class="working"><span class="dot waiting"></span>{statusWords(agent, live.length)}</div>
   {/if}
 {/if}
 

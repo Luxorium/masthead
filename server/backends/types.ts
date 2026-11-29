@@ -4,7 +4,7 @@
  * it opens sessions, takes messages and reports what happened as neutral events. It never builds
  * protocol Items or page text, and it decides nothing about when an agent's work is over.
  */
-import type { Effort, ImageAttachment, Question, RateLimitNotice } from '../../shared/protocol.js';
+import type { Effort, ImageAttachment, Question, RateLimitNotice, StandingOption } from '../../shared/protocol.js';
 
 export type BackendId = 'claude-code' | 'codex' | 'fake' | (string & {});
 
@@ -63,6 +63,11 @@ export interface BackendCaps {
   contextUsage: boolean;
   /** Can skip the person's own MCP servers. */
   lean: boolean;
+  /**
+   * false: a deny's `message` never reaches the model (Codex's decline has no reason), so the core sends
+   * the person's note as their message instead. Absent means true.
+   */
+  declineReason?: boolean;
   /** Can compact a session's memory on request (Session.compact). */
   compact: boolean;
   /** SessionSpec.env reaches only this session's process (false: a process shared by sessions, e.g. Codex's app-server). */
@@ -71,6 +76,12 @@ export interface BackendCaps {
 
 /** A JSON Schema object describing a tool's input. */
 export type JSONSchema = Record<string, unknown>;
+
+/**
+ * How long one team tool call may block (`wait_for_news` holds up to 900 s). Backends that bound tool
+ * calls get at least this, so a limit the person set for their own tools cannot cut a wait short.
+ */
+export const TEAM_TOOL_TIMEOUT_MS = 20 * 60_000;
 
 /** One team tool, bound to the agent whose session it is given to: run() closes over that agent. */
 export interface ToolDef {
@@ -147,8 +158,8 @@ export interface ImagePart {
 export type Content = string | Array<TextPart | ImagePart>;
 
 export interface Session {
-  /** Queues a message; `id` is the runtime's and comes back in turnEnded.consumed. */
-  send(id: string, content: Content): void;
+  /** Queues a message. When returned, the promise settles after a live steer is accepted or queued for the next turn. */
+  send(id: string, content: Content): void | Promise<void>;
   interrupt(): Promise<void>;
   /** May return a promise; a rejection means the change did not reach the session. */
   setEffort(effort: Effort): void | Promise<void>;
@@ -162,6 +173,11 @@ export interface Session {
   close(how: 'graceful' | 'now'): void;
   contextUsage?(): Promise<{ used: number; max: number }>;
   /**
+   * Moves one running foreground tool call (by its toolStarted id) to the background: it keeps running,
+   * the call returns at once and the turn goes on. Resolves false (or rejects) when it cannot.
+   */
+  yieldTool?(toolId: string): Promise<boolean>;
+  /**
    * Compacts the session's memory (only if caps.compact). Called between turns with nothing pending;
    * resolves when it has finished, rejects on failure. It is not a turn: no turnStarted/turnEnded/text.
    */
@@ -170,10 +186,15 @@ export interface Session {
   readonly ended: Promise<void>;
 }
 
-/** `context` is the current size (absolute); `output` is tokens added since the last update; `costUsd` is this session's total so far. */
+/**
+ * `context` is the current size (absolute); `output` is tokens added since the last update. `outputTotal`
+ * (instead of `output`) and `costUsd` are the session's running totals as the program counts them, which a
+ * resumed session goes on from: the runtime adds only their growth (runtime/meter.ts).
+ */
 export interface UsageUpdate {
   context?: number;
   output?: number;
+  outputTotal?: number;
   costUsd?: number;
 }
 
@@ -186,6 +207,8 @@ export interface TurnResult {
   /** How the backend classed an API error, e.g. 'rate_limit'. The runtime decides what a usage limit is. */
   apiError?: 'rate_limit' | (string & {});
   interrupted: boolean;
+  /** The program made no model request for it (Claude Code's num_turns 0, e.g. a resume reporting a background command that a stop ended): not counted as a turn. */
+  empty?: boolean;
 }
 
 /** Neutral events: an adapter reports what happened; it never builds protocol Items or UI text. */
@@ -232,14 +255,39 @@ export interface PermissionAsk {
   title?: string;
   description?: string;
   canAlways: boolean;
+  /** The "don't ask again" rules the backend can describe in plain words, narrowest first. */
+  standing?: StandingOption[];
   questions?: Question[];
   signal: AbortSignal;
 }
 
 export interface PermissionAnswer {
   decision: 'allow' | 'always' | 'deny';
+  /** With 'always': the chosen PermissionAsk.standing id (always one of them). */
+  standing?: string;
   answers?: Record<string, string>;
+  /** With 'deny': what the model is told (the person's note in Masthead's words, see core/approvals.ts). */
   message?: string;
+  /** With 'deny': the person's own note, if they wrote one. */
+  note?: string;
+}
+
+/**
+ * A command or skill the agent program runs when a message starts with it. The team rules
+ * (server/core/commands.ts) decide which ones Masthead passes on.
+ */
+export interface BackendCommand {
+  /** Without its leading character. */
+  name: string;
+  description: string;
+  /** What to type after it, e.g. `<file>`. */
+  hint?: string;
+  /** Other names that run it. */
+  aliases?: string[];
+  /** The program's own (built in or bundled), not one the person added. */
+  builtin: boolean;
+  /** How a message runs it: `/name` or `$name`. */
+  prefix: '/' | '$';
 }
 
 export interface Backend {
@@ -250,6 +298,11 @@ export interface Backend {
   models(): Promise<ModelInfo[]>;
   /** Must not throw for an ordinary failure: report events.exited({ failure }) instead. */
   open(spec: SessionSpec, events: SessionEvents): Session;
+  /**
+   * Optional: what a message starting with `/name` or `$name` runs in a session in `cwd`. Sends no
+   * message, saves nothing and runs no hooks. Rejects when it cannot tell.
+   */
+  commands?(cwd: string): Promise<BackendCommand[]>;
   /** Optional: stop shared processes (e.g. one app-server per backend) when the app shuts down. */
   dispose?(): Promise<void>;
 }

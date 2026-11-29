@@ -15,7 +15,7 @@ import type {
   ServerMsg,
   Settings,
 } from '../../../shared/protocol.ts';
-import type { ApprovalSummary, Capability, ClientMsgV2, ServerMsgV2 } from '../../../shared/protocol-v2.ts';
+import type { ApprovalSummary, Capability, ClientMsgV2, QueuedAgentV2, ServerMsgV2, SlotTierV2 } from '../../../shared/protocol-v2.ts';
 import { deviceToken, forgetDevice, forgetDeviceToken, isRemoteDevice, saveDeviceToken, whoami, type DeviceRole } from './signin.ts';
 import { dropCandidate, idFromHash, keepCandidate, serverUp, storedKey, takeKey } from './signin.ts';
 import { limitKey, settingsPatch, usageKey, worstLimit } from './state/pure.ts';
@@ -147,6 +147,12 @@ export class Store {
   private forgetting = false;
   /** `state.backends` (protocol v2) and the answer to `check_backends`. */
   backends = $state<Record<string, unknown>[]>([]);
+  /**
+   * Working places and the queue across every chat (`{t:'slots'}`, 0.3.0): each message is the whole
+   * picture. Null until the server sends one (an older server never does) and after the socket drops, so
+   * the page never shows stale numbers; the Team panel's queue then counts this chat's own agents.
+   */
+  slots = $state<{ tiers: SlotTierV2[]; queue: QueuedAgentV2[] } | null>(null);
   /** `state.agentGroups`: each agent's programs run in a group of their own (Linux service), so the
    *  settings `keepAgentProcesses` and `agentMemoryLimitMb` apply. False elsewhere and on older servers. */
   agentGroups = $state(false);
@@ -423,6 +429,7 @@ export class Store {
   /** The socket closed: whatever was not yet accepted goes back in the composer. */
   private dropped(): void {
     this.creating = false;
+    this.slots = null;
     this.pendingRef = null;
     for (const s of this.sent.splice(0)) this.giveBack(s);
     this.folderChecks = [];
@@ -721,6 +728,9 @@ export class Store {
           if (Array.isArray(m.history)) this.compactHistory = m.history as CompactRun[];
         }
         return true;
+      case 'slots':
+        this.slots = { tiers: Array.isArray(m.tiers) ? (m.tiers as SlotTierV2[]) : [], queue: Array.isArray(m.queue) ? (m.queue as QueuedAgentV2[]) : [] };
+        return true;
       case 'archived':
         if (m.convId === this.convId) for (const a of m.agents as AgentInfo[]) this.agents[a.id] = a;
         return true;
@@ -797,6 +807,11 @@ export class Store {
     if (this.convId) this.request({ t: 'restore_agent', convId: this.convId, agentId });
   }
 
+  /** Allow more on the held-back messages card (0.3.0): the server clears the trips and doubles the limit. */
+  allowMoreMessages(): void {
+    if (this.convId) this.request({ t: 'allow_messages', convId: this.convId });
+  }
+
   /** Fetches the whole of an item that arrived clipped. */
   fetchFull(agentId: string, itemId: string): void {
     if (this.convId && this.clipped[itemId]) this.sendV2({ t: 'item_full', convId: this.convId, agentId, itemId });
@@ -807,7 +822,8 @@ export class Store {
     const page = this.pages[agentId];
     if (!this.convId || !page || !page.more || page.loading) return;
     page.loading = true;
-    this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    if (this.agents[agentId]?.archived) this.request({ t: 'archive_items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
+    else this.sendV2({ t: 'items', convId: this.convId, agentId, before: page.cursor, limit: Store.PAGE });
   }
 
   newConversation(): void {
@@ -897,8 +913,9 @@ export class Store {
     this.send({ t: 'settings', settings: patch });
   }
 
-  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>): void {
-    if (!this.send({ t: 'permission', requestId, decision, answers })) return;
+  /** `extra`: a deny's note (`message`), or the chosen "don't ask again" rule (`standing`). */
+  answer(requestId: string, decision: 'allow' | 'always' | 'deny', answers?: Record<string, string>, extra?: { message?: string; standing?: string }): void {
+    if (!this.send({ t: 'permission', requestId, decision, answers, ...extra })) return;
     this.pending = this.pending.filter((p) => p.id !== requestId);
   }
 

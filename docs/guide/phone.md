@@ -68,6 +68,9 @@ access.":
   Requests still show, greyed, with "This device can only read, so it cannot answer. Answer on the
   computer." (the tidy-up card says "… so it cannot choose. Choose on the computer.").
 
+On a device that may do everything, the message box's lists (`/` for commands, `@` for files) work
+as on the computer: tap a row to choose it ([Commands and files in the message box](commands-and-files.md)).
+
 The main assistant's questions ([When the main assistant asks you](first-chat.md#when-the-main-assistant-asks-you))
 work the same on a phone: tap your choice. A long question card scrolls inside itself, so the message
 box stays in view. A device that may answer approvals may answer these too, including a typed answer.

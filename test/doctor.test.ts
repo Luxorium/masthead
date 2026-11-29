@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { doctor, doctorExitCode, formatChecks, sdkBinaryPackage, systemDoctorFs, teamsFromSettings, type Check, type DoctorDeps, type ProgramInfo } from '../server/doctor.ts';
+import { doctor, doctorExitCode, formatChecks, programsLine, SCRATCH_WARN_BYTES, sdkBinaryPackage, systemDoctorFs, teamsFromSettings, type Check, type DoctorDeps, type ProgramInfo } from '../server/doctor.ts';
 import type { ServiceManager, ServiceStatus } from '../server/service/types.ts';
 import { VERSION } from '../shared/protocol.ts';
 
@@ -189,6 +189,62 @@ test('doctor: says whether the computer can be kept awake, as a warning at most'
   assert.equal(byName(await doctor(deps()), 'Keep awake'), undefined, 'not checked when no probe is given');
 });
 
+test('doctor: open agent programs, parked ones included, on the memory line or a line of their own', async () => {
+  assert.equal(programsLine({ open: 4, parked: 2 }), '4 agent programs open (2 waiting without a working place)');
+  assert.equal(programsLine({ open: 1, parked: 0 }), '1 agent program open');
+  assert.equal(programsLine(null), '');
+  const total = 8 * 1024 ** 3;
+  const high = await doctor(deps({ serviceUsage: () => ({ memoryBytes: 6 * 1024 ** 3, children: 9 }), totalMemory: total, agentPrograms: async () => ({ open: 6, parked: 3 }) }));
+  const mem = high.find((c) => c.name === 'Service memory')!;
+  assert.match(mem.detail, /9 other processes; 6 agent programs open \(3 waiting without a working place\): high/);
+  assert.match(mem.fix ?? '', /Waiting helpers give their place to others/);
+  const elsewhere = await doctor(deps({ platform: 'darwin', agentPrograms: async () => ({ open: 2, parked: 1 }) }));
+  assert.equal(elsewhere.find((c) => c.name === 'Agent programs')?.detail, '2 agent programs open (1 waiting without a working place)');
+  const off = await doctor(deps({ agentPrograms: async () => null }));
+  assert.equal(off.some((c) => c.name === 'Agent programs'), false, 'no server running: no line');
+});
+
+test('doctor: says how much the scratch folders hold, warning past the limit', async () => {
+  const MB = 1024 ** 2;
+  const usage = (total: number, partial = false) => ({
+    root: '/k/scratch',
+    total,
+    chats: [
+      { id: '3f2a9c1e-0000-4000-8000-000000000001', bytes: 900 * MB },
+      { id: '7b1d0a22-0000-4000-8000-000000000002', bytes: 200 * MB },
+      { id: '9c3e4f10-0000-4000-8000-000000000003', bytes: 50 * MB },
+      { id: 'aaaaaaaa-0000-4000-8000-000000000004', bytes: 1 * MB },
+    ],
+    partial,
+  });
+  assert.equal(byName(await doctor(deps()), 'Scratch'), undefined, 'not checked when no probe is given');
+  assert.equal(byName(await doctor(deps({ scratch: () => null })), 'Scratch'), undefined, 'no line without a scratch folder');
+  assert.equal(byName(await doctor(deps({ scratch: () => { throw new Error('boom'); } })), 'Scratch'), undefined);
+
+  const checks = await doctor(deps({ scratch: () => usage(1229 * MB) }));
+  assert.equal(checks.at(-1)!.name, 'Scratch folders', 'the last line');
+  const ok = byName(checks, 'Scratch');
+  assert.ok(ok.ok && !ok.warn);
+  assert.equal(ok.detail, '1.2 GB in 4 chats; largest: 3f2a9c1e 900 MB, 7b1d0a22 200 MB, 9c3e4f10 50 MB');
+  const empty = byName(await doctor(deps({ scratch: () => ({ root: '/k/scratch', total: 0, chats: [], partial: false }) })), 'Scratch');
+  assert.ok(empty.ok && !empty.warn);
+  assert.equal(empty.detail, 'empty');
+  const one = byName(await doctor(deps({ scratch: () => ({ root: '/k/scratch', total: 3 * MB, chats: [{ id: 'abc', bytes: 3 * MB }], partial: false }) })), 'Scratch');
+  assert.equal(one.detail, '3 MB in 1 chat; largest: abc 3 MB');
+
+  const big = await doctor(deps({ scratch: () => usage(SCRATCH_WARN_BYTES) }));
+  const warn = byName(big, 'Scratch');
+  assert.ok(warn.ok && warn.warn, 'large scratch folders never fail doctor');
+  assert.equal(warn.detail, '5.0 GB in 4 chats; largest: 3f2a9c1e 900 MB, 7b1d0a22 200 MB, 9c3e4f10 50 MB: large');
+  assert.match(warn.fix!, /idle 7 days/);
+  assert.match(warn.fix!, /from \/k\/scratch when no agent of it is working/);
+  assert.equal(doctorExitCode(big), 0);
+  assert.ok(!byName(await doctor(deps({ scratch: () => usage(SCRATCH_WARN_BYTES - 1) })), 'Scratch').warn);
+
+  const partial = byName(await doctor(deps({ scratch: () => usage(1229 * MB, true) })), 'Scratch');
+  assert.match(partial.detail, /^at least 1\.2 GB in 4 chats; largest: 3f2a9c1e 900 MB/);
+});
+
 test('doctor: each agent program the teams use is reported (found, version, signed in); one no team uses is a plain note', async () => {
   const codex = (over: Partial<ProgramInfo> = {}): ProgramInfo => ({ label: 'Codex', available: true, path: '/u/bin/codex', version: '0.172.0', signedIn: true, ...over });
   const claudeOnly = [{ label: 'Claude', programs: ['claude-code', 'claude-code'] }];
@@ -229,4 +285,10 @@ test('doctor: the teams are read from a settings file defensively', () => {
     teamsFromSettings({ profiles: [{ id: 'claude', label: 'Claude', tiers: [{ backend: 'claude-code' }] }, { id: 'm', label: 'Mixed', tiers: [{ backend: 'claude-code' }, { backend: 'codex' }, {}] }, null, { id: 'bad' }] }),
     [{ label: 'Claude', programs: ['claude-code'] }, { label: 'Mixed', programs: ['claude-code', 'codex', 'claude-code'] }],
   );
+});
+
+test('doctor: warns about the agent temporary folder path even before scratch exists', async () => {
+  const warning = (root: string) => doctor(deps({ platform: 'linux', scratchRoot: root })).then((checks) => checks.find((c) => c.name === 'Agent temporary folder path'));
+  assert.equal(await warning('/u/.cache/mh'), undefined);
+  assert.match((await warning('/' + 'é'.repeat(23)))!.detail, /64 bytes.*limit 61/);
 });

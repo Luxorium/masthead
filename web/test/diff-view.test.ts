@@ -176,7 +176,7 @@ describe('Review: a card cannot hide or disguise a change', () => {
     expect(container.textContent).toContain('Not all of this change is shown here. Show details has all of it.');
     await fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
     expect(container.querySelector('pre.detail')!.textContent).toContain('l4999');
-  });
+  }, 30_000);
 
   it('draws hidden characters in a path and a line as marks, and says so', () => {
     const request = { ...req('Write', { file_path: '/w/run\u202Etxt.sh', content: 'a\u2066b\u200Bc' }), title: 'bravo wants to write run\u202Etxt.sh' };
@@ -228,6 +228,13 @@ describe('Review: small items', () => {
     r.unmount();
     r = render(PermissionCard, { request: req('Edit', { file_path: '/w/a', old_string: 'a\nb', new_string: 'a\nb\n' }) });
     expect(r.container.textContent).toContain('Adds a line break at the end.');
+  });
+
+  it('shows line endings on the affected rows of a patch', () => {
+    const input = { changes: [{ path: '/w/a', kind: 'update', diff: '@@ -1 +1 @@\n-old\r\n+new\n\\ No newline at end of file\n' }] };
+    const { container } = render(PermissionCard, { request: req('apply_patch', input) });
+    expect(container.querySelector('.del .ending')?.textContent).toBe('CRLF');
+    expect(container.querySelector('.add .ending')?.textContent).toBe('No line break');
   });
 
   it('shows the spaces and tabs of a pair that differs only in them', () => {

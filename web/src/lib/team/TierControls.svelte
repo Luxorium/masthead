@@ -2,36 +2,30 @@
   // Advanced only: the levels of this chat's team (its profile), each with how many helpers may work at
   // once and how long they may think. Levels come from the profile in the settings, 1 to 5 of them. On a
   // team whose levels run on different programs, each level says which.
-  import { EFFORTS, MAX_PER_TIER, PALETTE, modelLabel, type Effort, type Settings, type TierSpec } from '../../../../shared/protocol.ts';
+  import { EFFORTS, MAX_PER_TIER, PALETTE, type AgentInfo, type Effort, type Settings, type TierSpec } from '../../../../shared/protocol.ts';
   import { backendOf, mixed, modelOf } from '../settings/logic.ts';
   import { readBackends } from '../settings/types.ts';
   import { store } from '../store.svelte.ts';
   import { programName, T } from '../text.ts';
-  import { profileById, tierClass } from '../tiers.ts';
+  import { chatTeam, editTier, stepMax, tierClass, tierLabel as label } from '../tiers.ts';
+  import { holdsPlace } from '../words.ts';
 
-  // A chat whose team was removed from Settings keeps its stored copy of the levels (conv.team): shown
-  // as they are, not changeable, rather than falling back to another team's levels.
-  const gone = $derived(
-    !!store.conv?.profileId && !store.settings?.profiles.some((p) => p.id === store.conv?.profileId) && (store.conv?.team?.length ?? 0) > 0,
-  );
-  const profile = $derived(
-    gone ? { id: '', label: '', builtIn: false, tiers: store.conv!.team! } : profileById(store.settings, store.conv?.profileId ?? store.settings?.defaultProfile),
-  );
+  // A chat whose team was removed from Settings keeps its stored copy of the levels (see chatTeam).
+  const team = $derived(chatTeam(store.settings, store.conv));
+  const gone = $derived(team.gone);
+  const profile = $derived(team.profile);
 
-  /** Changes one level of this profile and saves (the whole profile list goes, as the server expects). */
-  function change(index: number, edit: (t: Settings['profiles'][number]['tiers'][number]) => void) {
+  /** Changes one level of this profile and saves. */
+  function change(tierId: string, edit: (t: TierSpec) => void) {
     const id = profile?.id;
     if (!id || gone) return;
-    store.updateSettings((s) => {
-      const p = s.profiles.find((x) => x.id === id);
-      if (p?.tiers[index]) edit(p.tiers[index]!);
-    });
+    store.updateSettings((s) => editTier(s, id, tierId, edit));
   }
 
-  const count = (tier: string, live: (a: { status: string }) => boolean) => store.agentList.filter((a) => a.tier === tier && live(a)).length;
-  const running = (tier: string) => count(tier, (a) => a.status === 'running' || a.status === 'waiting');
+  const count = (tier: string, live: (a: AgentInfo) => boolean) => store.agentList.filter((a) => a.tier === tier && live(a)).length;
+  /** Working means holding one of the level's places: a waiting agent that gave its place back (parked) does not count. */
+  const running = (tier: string) => count(tier, holdsPlace);
   const queued = (tier: string) => count(tier, (a) => a.status === 'queued');
-  const label = (t: { label: string; model: string }) => t.label || modelLabel(t.model);
   const backends = $derived(readBackends(store.backends));
   /** The thinking times the level's model has, when its program reported them; else all four. The level's own stays listed. */
   const efforts = (t: TierSpec): readonly Effort[] => {
@@ -64,15 +58,15 @@
               {#if queued(t.id) > 0}<span class="queued"> · {T.team.queued(queued(t.id))}</span>{/if}
             </span>
             <span class="stepper">
-              <button onclick={() => change(i, (x) => (x.max = Math.max(0, x.max - 1)))} disabled={gone || t.max <= 0} aria-label={T.team.fewer(label(t))}>−</button>
+              <button onclick={() => change(t.id, (x) => (x.max = stepMax(x.max, -1)))} disabled={gone || t.max <= 0} aria-label={T.team.fewer(label(t))}>−</button>
               <output aria-live="polite">{t.max === 0 ? T.team.off : t.max}</output>
-              <button onclick={() => change(i, (x) => (x.max = Math.min(MAX_PER_TIER, x.max + 1)))} disabled={gone || t.max >= MAX_PER_TIER} aria-label={T.team.more(label(t))}>+</button>
+              <button onclick={() => change(t.id, (x) => (x.max = stepMax(x.max, 1)))} disabled={gone || t.max >= MAX_PER_TIER} aria-label={T.team.more(label(t))}>+</button>
             </span>
           </div>
         {/if}
         <label class="line">
           <span>{thinking}</span>
-          <select value={t.effort} disabled={gone} onchange={(e) => change(i, (x) => (x.effort = e.currentTarget.value as Effort))}>
+          <select value={t.effort} disabled={gone} onchange={(e) => change(t.id, (x) => (x.effort = e.currentTarget.value as Effort))}>
             {#each efforts(t) as e (e)}<option value={e}>{T.effort[e]}</option>{/each}
           </select>
         </label>

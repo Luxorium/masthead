@@ -53,7 +53,7 @@ test('systemd: the unit matches the install.sh template', () => {
   assert.equal(
     unit,
     `[Unit]
-Description=Masthead: a local app for a tiered team of Claude agents
+Description=Masthead: local teams of Claude Code and Codex agents
 After=network-online.target
 
 [Service]

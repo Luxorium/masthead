@@ -7,7 +7,7 @@ import path, { join } from 'node:path';
 import { test } from 'node:test';
 import { Conversation, type ConversationHost } from '../server/core/conversation.ts';
 import { Scheduler } from '../server/core/scheduler.ts';
-import { absoluteFolder, claudeProfile, defaultSettings, freshProfileIds, loadSettings, sanitizeSettings, tierLimit } from '../server/settings/settings.ts';
+import { absoluteFolder, claudeProfile, defaultSettings, freshProfileIds, loadSettings, MESSAGE_LOOP_LIMIT, MESSAGE_RATE_LIMIT, sanitizeSettings, tierLimit } from '../server/settings/settings.ts';
 import { childTierOf, findTier, isLeadTier, type Settings } from '../shared/protocol.ts';
 
 const twoTier = { id: 'duo', label: 'Duo', tiers: [{ model: 'claude-opus-5-5', effort: 'high' }, { model: 'claude-haiku-5-5', max: 2, colour: 'rose' }] };
@@ -344,4 +344,77 @@ test('data safety: deleting a team counts the chats using it; the claude team ca
   assert.equal(after.defaultProfile, 'claude', 'a deleted default falls back');
   assert.equal(deleteProfile(s, 'claude'), s);
   assert.equal(tierLimit(after, 'duo:0'), Infinity, 'a lead of a deleted team is never limited');
+});
+
+/** A settings file exactly as Masthead 0.2.1 wrote it (format 2, before the 0.3.0 fields). */
+const SETTINGS_0_2_1 = {
+  version: 2,
+  profiles: [
+    {
+      id: 'claude',
+      label: 'Claude',
+      builtIn: true,
+      tiers: [
+        { id: 'lead', label: 'Fable 5.2', backend: 'claude-code', model: 'claude-fable-5-2', effort: 'xhigh', max: 1, lean: false, colour: 'amber' },
+        { id: 'opus', label: 'Opus 5.5', backend: 'claude-code', model: 'claude-opus-5-5', effort: 'xhigh', max: 3, lean: false, colour: 'violet' },
+        { id: 'sonnet', label: 'Sonnet 5.5', backend: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high', max: 4, lean: true, colour: 'blue' },
+        { id: 'haiku', label: 'Haiku 5.5', backend: 'claude-code', model: 'claude-haiku-5-5', effort: 'medium', max: 4, lean: true, colour: 'teal' },
+      ],
+    },
+  ],
+  defaultProfile: 'claude',
+  tiers: {
+    lead: { model: 'claude-fable-5-2', effort: 'xhigh', max: 1 },
+    opus: { model: 'claude-opus-5-5', effort: 'xhigh', max: 3 },
+    sonnet: { model: 'claude-sonnet-5-5', effort: 'high', max: 4 },
+    haiku: { model: 'claude-haiku-5-5', effort: 'medium', max: 4 },
+  },
+  permissionMode: 'inherit',
+  autoEffort: true,
+  leanSubagents: true,
+  leanOpus: false,
+  collapseReports: false,
+  maxRunMinutes: 0,
+  keepAwake: true,
+  autoCompact: true,
+  defaultCwd: '/home/someone',
+};
+
+test('data safety: a 0.2.1 settings file loads with the 0.3.0 settings filled in, still format 2', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'masthead-settings-'));
+  const file = join(dir, 'settings.json');
+  writeFileSync(file, JSON.stringify(SETTINGS_0_2_1, null, 2));
+  const s = loadSettings(file);
+  assert.equal(s.version, 2);
+  assert.equal(s.messageRateLimit, MESSAGE_RATE_LIMIT);
+  assert.equal(s.messageLoopLimit, MESSAGE_LOOP_LIMIT);
+  assert.equal(s.backgroundWaitMinutes, 0, 'no limit');
+  assert.equal(s.parkWhileWaiting, true);
+  // Everything the file held is kept as it was.
+  const { messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting, keepAgentProcesses, agentMemoryLimitMb, compactTokens, ...rest } = s;
+  void [messageRateLimit, messageLoopLimit, backgroundWaitMinutes, parkWhileWaiting, keepAgentProcesses, agentMemoryLimitMb, compactTokens];
+  assert.deepEqual(rest, SETTINGS_0_2_1);
+  assert.deepEqual(sanitizeSettings(JSON.parse(JSON.stringify(s))), s, 'saved and read back, it stays the same');
+  // A base from before the fields (settings held in memory by older code) gets them too.
+  const old = structuredClone(SETTINGS_0_2_1) as unknown as Settings;
+  const filled = sanitizeSettings({ autoEffort: false }, old);
+  assert.equal(filled.messageRateLimit, MESSAGE_RATE_LIMIT);
+  assert.equal(filled.messageLoopLimit, MESSAGE_LOOP_LIMIT);
+  assert.equal(filled.backgroundWaitMinutes, 0);
+  assert.equal(filled.parkWhileWaiting, true);
+});
+
+test('settings: the message limits, the background wait and parking are checked and clamped', () => {
+  const s = sanitizeSettings({ messageRateLimit: 25.7, messageLoopLimit: 0, backgroundWaitMinutes: 90, parkWhileWaiting: false });
+  assert.deepEqual([s.messageRateLimit, s.messageLoopLimit, s.backgroundWaitMinutes, s.parkWhileWaiting], [25, 0, 90, false]);
+  const big = sanitizeSettings({ messageRateLimit: 1e9, messageLoopLimit: 20_000, backgroundWaitMinutes: 5000 });
+  assert.deepEqual([big.messageRateLimit, big.messageLoopLimit, big.backgroundWaitMinutes], [10_000, 10_000, 1440]);
+  const low = sanitizeSettings({ messageRateLimit: -5, messageLoopLimit: -1, backgroundWaitMinutes: -10 });
+  assert.deepEqual([low.messageRateLimit, low.messageLoopLimit, low.backgroundWaitMinutes], [0, 0, 0]);
+  // Not a number, or not a boolean: the value before stays.
+  const bad = sanitizeSettings({ messageRateLimit: '50', messageLoopLimit: null, backgroundWaitMinutes: NaN, parkWhileWaiting: 'no' }, s);
+  assert.deepEqual([bad.messageRateLimit, bad.messageLoopLimit, bad.backgroundWaitMinutes, bad.parkWhileWaiting], [25, 0, 90, false]);
+  // A patch naming one field changes only that one.
+  const patched = sanitizeSettings({ messageLoopLimit: 300 }, s);
+  assert.deepEqual([patched.messageRateLimit, patched.messageLoopLimit, patched.parkWhileWaiting], [25, 300, false]);
 });

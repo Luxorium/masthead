@@ -56,7 +56,7 @@ export function unitContent(o: InstallOptions, home: string): string {
     .map(([k, v]) => `Environment=${unitQuote(`${k}=${v}`)}`)
     .join('\n');
   return `[Unit]
-Description=Masthead: a local app for a tiered team of Claude agents
+Description=Masthead: local teams of Claude Code and Codex agents
 After=network-online.target
 
 [Service]

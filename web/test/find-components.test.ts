@@ -142,6 +142,36 @@ describe('chat list search and filters', () => {
     store.v2 = false;
   });
 
+  it('ignores an old response while a new query is waiting for debounce, and reports partial empty searches', async () => {
+    store.v2 = true;
+    const asked: Record<string, unknown>[] = [];
+    vi.spyOn(store, 'request').mockImplementation((m) => (asked.push(m), true));
+    const { container } = render(Sidebar, { onhide: () => {} });
+    const box = screen.getByRole('searchbox');
+    await fireEvent.input(box, { target: { value: 'first' } });
+    await new Promise((r) => setTimeout(r, 300));
+    const first = asked.at(-1)!;
+    await fireEvent.input(box, { target: { value: 'second' } });
+    store.receive({ t: 'search_results', ref: first.ref, hits: [], partial: false } as never);
+    await tick();
+    expect(find.searching).toBe(true);
+    expect(container.textContent).not.toContain(T.find.noMatch);
+    await new Promise((r) => setTimeout(r, 300));
+    store.receive({ t: 'search_results', ref: asked.at(-1)!.ref, hits: [], partial: true } as never);
+    await tick();
+    expect(container.textContent).toContain(T.find.mayBeMore);
+    store.v2 = false;
+  });
+
+  it('explains when a search result is older than the loaded messages', async () => {
+    store.conversations = [conv('c1', 'Chat')];
+    vi.spyOn(store, 'open').mockImplementation((id) => { store.convId = id; store.viewAgentId = null; });
+    store.items = { alpha: [{ id: 'new', ts: 1, kind: 'text', text: 'new' }] };
+    const fail = vi.spyOn(store, 'fail').mockImplementation(() => {});
+    await find.openHit({ convId: 'c1', agentId: 'alpha', itemId: 'old', snippet: 'old' });
+    expect(fail).toHaveBeenCalledWith(expect.stringContaining('Show earlier'));
+  });
+
   it('is not shown before there are chats', () => {
     store.conversations = [];
     render(Sidebar, { onhide: () => {} });

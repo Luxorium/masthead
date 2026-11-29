@@ -22,21 +22,25 @@ import {
 } from '../../shared/protocol.js';
 import type { Agent } from '../runtime/agent.js';
 import { DATA_DIR, HOME, SETTINGS_FILE } from '../paths.js';
-import { ensureScratch, removeScratch, scratchRoot, sweepScratch } from '../service/scratch.js';
+import { ensureAgentScratch, removeAgentScratch, removeScratch, removeShortScratch, scratchRoots, sweepScratch, type AgentScratch } from '../service/scratch.js';
 import { findClaude, type ClaudeInfo } from '../backends/claude/env.js';
 import { chatsUsing, deleteProfile, freshProfileIds, loadSettings, resetProfile, sanitizeSettings, settingsProblem, saveSettings, tierLimit, withBuiltInProfiles, type ServerSettings } from '../settings/settings.js';
 import { ASK_TOOL, CLAUDE_PROFILE, findTier, noticeProgram, type OpenAsk } from '../../shared/protocol.js';
 import { Conversation, type ConversationHost } from '../core/conversation.js';
 import { Scheduler } from '../core/scheduler.js';
+import { answerFor } from '../core/approvals.js';
 import type { BlobRef } from '../storage/blobs.js';
 import { Store } from '../storage/store.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { RemoteAccess } from '../remote/access.js';
 import { ClientError, Hub, type Client } from './clients.js';
+import { ComposerCommands } from './composer.js';
+import { searchFiles } from './files.js';
+import type { CommandsReply, FilesReply } from '../../shared/composer.js';
 import { searchChats, type SearchSource } from './search.js';
 import { canReviewFolder } from '../remote/authorise.js';
 import { FolderChecks, folderProgram, grandfatherFolders } from './folder-checks.js';
-import type { BackendStatusV2 } from '../../shared/protocol-v2.js';
+import type { BackendStatusV2, QueuedAgentV2, SlotTierV2 } from '../../shared/protocol-v2.js';
 
 /** A browser tab connected to the server. */
 export type { Client } from './clients.js';
@@ -86,6 +90,8 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TOTAL_IMAGE_BYTES = 30 * 1024 * 1024;
 const MAX_TEXT = 400_000;
 const SAVE_DELAY_MS = 400;
+/** The page's queue (`slots`) is sent at most this often. */
+const SLOTS_MS = 250;
 
 /**
  * The whole application behind the web page: settings, conversations, the slot scheduler and the
@@ -115,6 +121,10 @@ export class App implements ConversationHost {
   private claude: ClaudeInfo;
   private store: Store;
   private conversations = new Map<string, Conversation>();
+  // At most one search runs app-wide. Each client retains only its newest waiting request.
+  private searchPending = new Map<Client, { query: string; ref?: string; version: number }>();
+  private searchVersions = new WeakMap<Client, number>();
+  private searching = false;
   private pending = new Map<string, PendingPermission>();
   private dirty = new Map<string, NodeJS.Timeout>();
   private busy = new Map<string, boolean>();
@@ -125,18 +135,25 @@ export class App implements ConversationHost {
   private failing = new Set<string>();
   /** The agent backends (Claude Code, Codex; only the fake when the environment selects it). */
   readonly registry: BackendRegistry;
+  /** The agent programs' commands for the message box's `/` menu, and the check on sent ones. */
+  readonly commands = new ComposerCommands();
+  /** Keep writes to one chat in order while a command's program is being checked. */
+  private pendingSends = new Map<string | Client, Promise<void>>();
+  private shuttingDown = false;
 
   /**
    * `settingsFile` is where changes to the settings are written. Tests pass their own file so they
    * never touch the person's real settings.
    */
-  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
+  constructor(opts: { store?: Store; claude?: ClaudeInfo; settings?: Settings; settingsFile?: string; registry?: BackendRegistry; remote?: RemoteAccess; awake?: { set(working: boolean): void; stop(): void }; restartReason?: string | null; scratchRoot?: string | null; legacyScratchRoot?: string | null; usageFile?: string | null; scopes?: AgentScopes | null } = {}) {
     this.lastRestart = opts.restartReason ?? null;
     // The latest usage notice of each kind, kept across restarts so a new tab has them at once.
     this.usageFile = opts.usageFile !== undefined ? opts.usageFile : opts.store ? null : join(DATA_DIR, 'usage.json');
     if (this.usageFile) for (const n of loadUsage(this.usageFile)) this.usage.set(usageKey(n), n);
     // Agents' temporary folders: the real one for a real start; tests pass their own, or none.
-    this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : scratchRoot(process.platform, process.env, HOME, DATA_DIR);
+    const roots = scratchRoots(process.platform, process.env, HOME, DATA_DIR);
+    this.scratch = opts.scratchRoot !== undefined ? opts.scratchRoot : opts.store ? null : roots.root;
+    this.legacyScratch = opts.legacyScratchRoot !== undefined ? opts.legacyScratchRoot : opts.scratchRoot !== undefined || opts.store ? null : roots.legacy;
     this.remote = opts.remote ?? null;
     this.awake = opts.awake ?? null;
     // Local tabs see remote access change as it happens (requests, devices, the switch).
@@ -159,6 +176,7 @@ export class App implements ConversationHost {
     this.store = opts.store ?? new Store();
     // Limits come from whichever profile the tier belongs to.
     this.scheduler = new Scheduler((tier) => tierLimit(this.currentSettings, tier));
+    this.scheduler.onChange(() => this.slotsChanged());
     const saved = this.store.loadAll();
     // Programs left from before this start: kept for agents that still exist (keepAgentProcesses), else stopped.
     if (this.scopes) {
@@ -203,6 +221,7 @@ export class App implements ConversationHost {
 
   /** The root of the conversations' scratch folders, or null for none. */
   private readonly scratch: string | null;
+  private readonly legacyScratch: string | null;
 
   /** Agents' process groups (Linux, as a systemd user service), or null: agents run as before. */
   private readonly scopes: AgentScopes | null;
@@ -225,23 +244,29 @@ export class App implements ConversationHost {
    * changed inside for a week (never a busy one).
    */
   sweepScratch(now?: number): string[] {
-    if (!this.scratch) return [];
-    let removed: string[] = [];
-    this.safely('scratch folders', () => {
-      removed = sweepScratch(this.scratch!, { exists: (id) => this.conversations.has(id), busy: (id) => this.conversations.get(id)?.busy() ?? false, activeAt: (id) => this.conversations.get(id)?.meta.updatedAt, ...(now !== undefined ? { now } : {}) });
-    });
-    return removed;
+    const removed = new Set<string>();
+    const opts = { exists: (id: string) => this.conversations.has(id), busy: (id: string) => this.conversations.get(id)?.busy() ?? false, activeAt: (id: string) => this.conversations.get(id)?.meta.updatedAt, now };
+    for (const [root, short] of [[this.scratch, true], [this.legacyScratch, false]] as const) {
+      if (!root) continue;
+      this.safely('scratch folders', () => {
+        for (const id of sweepScratch(root, { ...opts, short })) removed.add(id);
+      });
+    }
+    return [...removed];
   }
 
-  scratchDir(convId: string): string | undefined {
+  scratchDir(convId: string, agentIndex: number): AgentScratch | undefined {
     if (!this.scratch) return undefined;
     try {
-      return ensureScratch(this.scratch, convId);
+      return ensureAgentScratch(this.scratch, this.legacyScratch, convId, agentIndex);
     } catch (e) {
-      // No scratch folder: the agent uses the system's temporary folder, as before.
       console.error(`Masthead could not make a scratch folder: ${(e as Error).message}`);
       return undefined;
     }
+  }
+
+  agentArchived(convId: string, agentIndex: number): void {
+    if (this.scratch) this.safely('agent scratch folder', () => removeAgentScratch(this.scratch!, convId, agentIndex));
   }
 
   // ---- ConversationHost ----
@@ -249,6 +274,13 @@ export class App implements ConversationHost {
   /** Backend `backendId` (an agent's own program), else the one tier `tier` names, if it can be used now. */
   backend(tier: string, backendId?: string): Backend | undefined {
     return this.registry.get(backendId ?? findTier(this.currentSettings, tier)?.backend ?? 'claude-code');
+  }
+
+  /** Whether `text` starts with a command program `backendId` runs in `cwd` (ConversationHost; app/composer.ts). */
+  isCommand(backendId: string, cwd: string, text: string): boolean {
+    // The backend that runs it (the registry may stand one in for another, e.g. the test program).
+    const backend = this.registry.get(backendId);
+    return !!backend && this.commands.isCommand(backend.id, cwd, text);
   }
 
   /** Why program `backendId` cannot be used now (missing, too old, signed out); undefined when it can. */
@@ -364,6 +396,7 @@ export class App implements ConversationHost {
       canAlways: !isQuestion && ask.canAlways,
       questions: isQuestion ? ask.questions : undefined,
       ts: Date.now(),
+      ...(!isQuestion && ask.standing?.length ? { standing: ask.standing } : {}),
     };
     return new Promise<PermissionAnswer>((resolvePermission) => {
       const settle = (answer: PermissionAnswer) => {
@@ -432,6 +465,19 @@ export class App implements ConversationHost {
   }
 
   /** How many conversations have agents working. */
+  /** Agent programs open now, and how many of them wait without a working place (parked), for the doctor. */
+  agentPrograms(): { open: number; parked: number } {
+    let open = 0;
+    let parked = 0;
+    for (const c of this.conversations.values()) {
+      for (const a of c.agents.values()) {
+        if (a.hasProcess) open++;
+        if (a.parked) parked++;
+      }
+    }
+    return { open, parked };
+  }
+
   workingCount(): number {
     let n = 0;
     for (const c of this.conversations.values()) if (c.busy()) n++;
@@ -476,8 +522,12 @@ export class App implements ConversationHost {
   }
 
   shutdown(): void {
+    this.shuttingDown = true;
     for (const wait of this.folderSends.values()) wait.abort();
     this.awake?.stop();
+    this.scheduler.onChange(null);
+    if (this.slotsTimer) clearTimeout(this.slotsTimer);
+    this.slotsTimer = null;
     // First, so stopping each agent below does not stop the programs keepAgentProcesses keeps.
     this.scopes?.shutdown();
     // The lead's questions stay open: they are saved with their conversations and shown again at start.
@@ -490,7 +540,11 @@ export class App implements ConversationHost {
   // ---- browser tabs ----
 
   private metas() {
-    return [...this.conversations.values()].map((c) => ({ ...c.meta, busy: c.busy() })).sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...this.conversations.values()].map((c) => {
+      // The snapshot and compact messages carry the history for the open conversation.
+      const { compactHistory: _history, ...meta } = c.meta;
+      return { ...meta, busy: c.busy() };
+    }).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   /** The image store, for the transport's /blob routes. */
@@ -551,7 +605,37 @@ export class App implements ConversationHost {
       return this.store.loadItems(convId, agentId).find((i) => i.id === itemId) ?? null;
     },
     state: (client) => this.state(client),
+    greeted: (client) => client.send(this.slotsMessage()),
   });
+
+  /** Working places and the queue changed: every version 2 tab hears of it, at most every SLOTS_MS. */
+  private slotsTimer: NodeJS.Timeout | null = null;
+  private lastSlots = '';
+  private slotsChanged(): void {
+    if (this.slotsTimer) return;
+    this.slotsTimer = setTimeout(() => {
+      this.slotsTimer = null;
+      const msg = this.slotsMessage();
+      const snapshot = JSON.stringify(msg);
+      if (snapshot === this.lastSlots) return;
+      this.lastSlots = snapshot;
+      this.hub.publishV2(msg);
+    }, SLOTS_MS);
+    this.slotsTimer.unref?.();
+  }
+
+  /** The scheduler's places across every chat, with each queued agent's chat (protocol-v2 `slots`). */
+  private slotsMessage(): { t: 'slots'; tiers: SlotTierV2[]; queue: QueuedAgentV2[] } {
+    const snap = this.scheduler.snapshot();
+    const convOf = new Map<string, string>();
+    for (const c of this.conversations.values()) for (const id of c.agents.keys()) convOf.set(id, c.meta.id);
+    const queue: QueuedAgentV2[] = [];
+    for (const w of snap.queue) {
+      const convId = convOf.get(w.id);
+      if (convId) queue.push({ convId, agentId: w.id, tier: w.tier, since: w.since, ...(w.resume ? { resume: true } : {}) });
+    }
+    return { t: 'slots', tiers: snap.tiers, queue };
+  }
 
   private broadcast(msg: ServerMsg): void {
     this.hub.publish(msg);
@@ -565,6 +649,8 @@ export class App implements ConversationHost {
   }
 
   disconnect(client: Client): void {
+    this.searchPending.delete(client);
+    this.searchVersions.set(client, (this.searchVersions.get(client) ?? 0) + 1);
     const wait = this.folderSends.get(client);
     this.hub.remove(client);
     wait?.abort();
@@ -572,6 +658,10 @@ export class App implements ConversationHost {
 
   /** Handles one message from a browser tab. Anything malformed is answered with an error, never thrown. */
   handle(client: Client, raw: unknown): void {
+    const fail = (error: unknown) => {
+      const ref = (raw as { ref?: unknown } | null)?.ref;
+      this.hub.error(client, error, typeof ref === 'string' ? ref.slice(0, 80) : undefined);
+    };
     try {
       const msg = raw as Record<string, unknown> | null;
       if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') throw new Error('Malformed message.');
@@ -586,11 +676,72 @@ export class App implements ConversationHost {
         return;
       }
       if (this.remoteMessage(client, msg)) return;
-      this.dispatch(client, raw as ClientMsg);
+      if (this.composerMessage(client, msg)) return;
+      if (msg.t !== 'send') {
+        this.dispatch(client, raw as ClientMsg);
+        return;
+      }
+      const key = typeof msg.convId === 'string' ? msg.convId : client;
+      const send = () => {
+        if (this.shuttingDown) return;
+        this.hub.admit(client, msg as { t: string; convId?: unknown });
+        return this.dispatch(client, raw as ClientMsg);
+      };
+      const previous = this.pendingSends.get(key);
+      const result = previous ? previous.then(send) : this.dispatch(client, raw as ClientMsg);
+      if (result) {
+        const pending = result.catch(fail).finally(() => {
+          if (this.pendingSends.get(key) === pending) this.pendingSends.delete(key);
+        });
+        this.pendingSends.set(key, pending);
+      }
     } catch (e) {
-      const ref = (raw as { ref?: unknown } | null)?.ref;
-      this.hub.error(client, e, typeof ref === 'string' ? ref.slice(0, 80) : undefined);
+      fail(e);
     }
+  }
+
+  /**
+   * The message box's menus (shared/composer.ts): the agent program's commands and the `@` file search,
+   * each answered to the asking tab only. The role gate already let only devices that may send through.
+   */
+  private composerMessage(client: Client, msg: Record<string, unknown>): boolean {
+    if (msg.t !== 'commands' && msg.t !== 'files') return false;
+    const ref = typeof msg.ref === 'string' ? msg.ref.slice(0, 80) : undefined;
+    const convId = typeof msg.convId === 'string' ? msg.convId : null;
+    const conv = convId ? this.conv(convId) : null;
+    const folder = () => conv?.meta.cwd ?? this.checkDir(typeof msg.cwd === 'string' && msg.cwd ? msg.cwd : this.currentSettings.defaultCwd);
+    if (msg.t === 'files') {
+      const query = typeof msg.query === 'string' ? msg.query : '';
+      const answer = (r: { files: string[]; more?: boolean; error?: string }) => client.send({ t: 'files', convId, query, ...r, ref } satisfies FilesReply);
+      void Promise.resolve()
+        .then(() => searchFiles(folder(), query))
+        .then((r) => answer({ files: r.files, ...(r.more ? { more: true } : {}) }), (e: Error) => answer({ files: [], error: e?.message ?? String(e) }));
+      return true;
+    }
+    let backend: Backend | undefined;
+    let agentId: string | null = null;
+    if (conv) {
+      // The program of the agent the message goes to (in a mixed team it may differ from the lead's).
+      const agent = typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : conv.lead;
+      if (!agent) throw new ClientError('not_found', 'That agent no longer exists.');
+      agentId = agent.id;
+      backend = conv.backend(agent);
+    } else {
+      const profiles = this.currentSettings.profiles;
+      const p = profiles.find((x) => x.id === msg.profile) ?? profiles.find((x) => x.id === this.currentSettings.defaultProfile) ?? profiles[0];
+      backend = this.registry.get(p?.tiers[0]?.backend ?? 'claude-code');
+    }
+    const cwd = folder();
+    void this.commands.menu(backend, cwd).then((commands) => client.send({ t: 'commands', convId, agentId, commands, ref } satisfies CommandsReply));
+    return true;
+  }
+
+  /** Wait for discovery when needed; refuse a gated command with one line before sending anything. */
+  private checkCommand(backend: Backend | undefined, cwd: string, text: string): Promise<unknown> | undefined {
+    const pending = this.commands.prepare(backend, cwd, text);
+    if (pending) return pending;
+    const why = this.commands.refusal(backend, cwd, text);
+    if (why) throw new ClientError('refused', why);
   }
 
   /** Remote access management, from the local browser only (the gate refuses it from devices). */
@@ -653,6 +804,10 @@ export class App implements ConversationHost {
         if (typeof msg.on !== 'boolean') throw new ClientError('invalid', 'Say on or off.');
         this.conv(msg.convId).setAutoCompact(msg.on);
         return true;
+      case 'allow_messages':
+        // Allow more on the message guard's card (approve and full devices; the gate refuses read-only ones).
+        this.conv(msg.convId).allowMoreMessages();
+        return true;
       case 'compact_cancel':
         this.conv(msg.convId).cancelCompact();
         return true;
@@ -675,9 +830,10 @@ export class App implements ConversationHost {
         return true;
       }
       case 'search': {
-        // The chat list's search in saved chats' text: read-only, capped (search.ts). Never logged.
-        const result = searchChats(this.searchSource(), typeof msg.query === 'string' ? msg.query : '');
-        client.send({ t: 'search_results', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), ...result } as unknown as ServerMsg);
+        const version = (this.searchVersions.get(client) ?? 0) + 1;
+        this.searchVersions.set(client, version);
+        this.searchPending.set(client, { query: typeof msg.query === 'string' ? msg.query : '', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), version });
+        void this.runSearches();
         return true;
       }
       case 'check_backends':
@@ -701,6 +857,25 @@ export class App implements ConversationHost {
   }
 
   /** Saved chats for searchChats: newest first, each chat's main agent first, then its helpers. */
+  private async runSearches(): Promise<void> {
+    if (this.searching) return;
+    this.searching = true;
+    try {
+      while (this.searchPending.size) {
+        const [client, job] = this.searchPending.entries().next().value!;
+        this.searchPending.delete(client);
+        const cancelled = () => this.searchVersions.get(client) !== job.version;
+        let result;
+        try { result = await searchChats(this.searchSource(), job.query, { cancelled }); }
+        catch { result = { hits: [], partial: true }; }
+        if (!cancelled()) {
+          try { client.send({ t: 'search_results', ...(job.ref === undefined ? {} : { ref: job.ref }), ...result }); }
+          catch { /* The socket may have closed. */ }
+        }
+      }
+    } finally { this.searching = false; }
+  }
+
   private searchSource(): SearchSource {
     return {
       chats: () =>
@@ -713,7 +888,7 @@ export class App implements ConversationHost {
               .sort((x, y) => (x.id === c.meta.leadId ? -1 : y.id === c.meta.leadId ? 1 : x.createdAt - y.createdAt))
               .map((i) => i.id),
           })),
-      items: (convId, agentId, limit) => this.store.readItems(convId, agentId, { limit }).items,
+      items: (convId, agentId, limit, deadline) => this.store.searchItems(convId, agentId, limit, deadline),
     };
   }
 
@@ -752,7 +927,7 @@ export class App implements ConversationHost {
     return true;
   }
 
-  private dispatch(client: Client, msg: ClientMsg): void {
+  private dispatch(client: Client, msg: ClientMsg): void | Promise<void> {
     if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') throw new Error('Malformed message.');
     switch (msg.t) {
       case 'hello':
@@ -785,11 +960,18 @@ export class App implements ConversationHost {
         return;
       }
       case 'send': {
+        if (this.shuttingDown) return;
         const text = typeof msg.text === 'string' ? msg.text : '';
         let images = this.checkImages(msg.images);
         const sentRefs = (msg as { blobs?: unknown }).blobs;
         if (!text.trim() && images.length === 0 && !(Array.isArray(sentRefs) && sentRefs.length)) throw new Error('The message is empty.');
         if (text.length > MAX_TEXT) throw new ClientError('too_large', 'The message is too long.');
+        const resumeSend = () => {
+          if (this.shuttingDown) return;
+          this.hub.admit(client, msg);
+          return this.dispatch(client, msg);
+        };
+        const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
         let conv: Conversation;
         let firstRefs: BlobRef[] | undefined;
         if (msg.convId === null || msg.convId === undefined) {
@@ -801,8 +983,11 @@ export class App implements ConversationHost {
           if (typeof wanted === 'string' && profile !== wanted) throw new ClientError('not_found', `There is no team profile "${wanted.slice(0, 40)}".`);
           // The lead's backend must be usable before a conversation starts on it.
           const leadBackend = (profiles.find((p) => p.id === profile) ?? profiles[0])?.tiers[0]?.backend ?? 'claude-code';
-          if (!this.registry.get(leadBackend)) throw new Error(leadBackend === 'claude-code' ? (this.claude.error ?? 'Claude Code was not found.') : this.registry.unavailableReason(leadBackend));
+          const backend = this.registry.get(leadBackend);
+          if (!backend) throw new Error(leadBackend === 'claude-code' ? (this.claude.error ?? 'Claude Code was not found.') : this.registry.unavailableReason(leadBackend));
           if (this.deferSend(client, { ...msg, cwd, profile }, cwd, leadBackend)) return;
+          const pending = this.checkCommand(backend, cwd, text);
+          if (pending) return pending.then(resumeSend);
           conv = Conversation.create(this, cwd, profile);
           this.conversations.set(conv.meta.id, conv);
           if (cwd !== this.currentSettings.defaultCwd) this.updateSettings({ ...this.currentSettings, defaultCwd: cwd });
@@ -816,8 +1001,14 @@ export class App implements ConversationHost {
           firstRefs = refs;
         } else {
           conv = this.conv(msg.convId);
+          // `/compact` on its own to the lead is Masthead's own (below); anything else that names a command is checked first.
           const target = (typeof msg.agentId === 'string' ? conv.agents.get(msg.agentId) : undefined) ?? conv.lead;
           if (!target.hasProcess && this.deferSend(client, msg, conv.cwd, conv.backendId(target))) return;
+          const pictures = images.length > 0 || (Array.isArray(sentRefs) && sentRefs.length > 0);
+          if (target && !(target === conv.lead && !pictures && compact)) {
+            const pending = this.checkCommand(conv.backend(target), conv.meta.cwd, text);
+            if (pending) return pending.then(resumeSend);
+          }
           // Pictures uploaded beforehand (POST /blob), plus any still sent inline: all become files of
           // this conversation, go on the person's item, and reach the agent as image content.
           const uploaded = this.checkRefs(conv.meta.id, sentRefs, images.length);
@@ -835,7 +1026,6 @@ export class App implements ConversationHost {
         // The stored refs go on the person's item; `images` (base64) is what the agent receives.
         // `/compact` (optionally with words) to the main assistant is not chat: it starts tidying the team.
         const toLead = typeof msg.agentId !== 'string' || msg.agentId === conv.lead.id;
-        const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
         if (toLead && compact && images.length === 0 && msg.convId) {
           conv.startCompact((compact[1] ?? '').trim());
           return;
@@ -859,7 +1049,7 @@ export class App implements ConversationHost {
         this.folderChecks.answer(msg.id, msg.decision === 'trust', client);
         return;
       case 'permission':
-        this.answerPermission(msg);
+        this.answerPermission(msg, client);
         return;
       case 'settings':
         // A partial update changes only the fields it names.
@@ -894,7 +1084,8 @@ export class App implements ConversationHost {
         this.keepAwake();
         this.store.deleteConversation(conv.meta.id);
         this.scopes?.conversationDeleted(conv.meta.id);
-        if (this.scratch) this.safely('scratch folder', () => removeScratch(this.scratch!, conv.meta.id));
+        if (this.scratch) this.safely('scratch folder', () => removeShortScratch(this.scratch!, conv.meta.id));
+        if (this.legacyScratch) this.safely('legacy scratch folder', () => removeScratch(this.legacyScratch!, conv.meta.id));
         this.broadcast({ t: 'deleted', convId: conv.meta.id });
         this.broadcast({ t: 'conversations', conversations: this.metas() });
         return;
@@ -928,20 +1119,12 @@ export class App implements ConversationHost {
     }
   }
 
-  private answerPermission(msg: Extract<ClientMsg, { t: 'permission' }>): void {
+  private answerPermission(msg: Extract<ClientMsg, { t: 'permission' }>, client: Client): void {
     const p = this.pending.get(String(msg.requestId));
     if (!p) return; // already answered, perhaps from another tab
-    if (msg.decision === 'deny') {
-      p.resolve({ decision: 'deny', message: (typeof msg.message === 'string' && msg.message.trim()) || 'The person declined this.' });
-    } else if (p.request.kind === 'question') {
-      const answers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(msg.answers ?? {})) if (typeof v === 'string') answers[k] = v;
-      p.resolve({ decision: 'allow', answers });
-    } else if (msg.decision === 'always' && p.request.canAlways) {
-      p.resolve({ decision: 'always' });
-    } else {
-      p.resolve({ decision: 'allow' });
-    }
+    const answer = answerFor(p.request, msg, client.role);
+    if ('refused' in answer) throw new ClientError('refused', answer.refused);
+    p.resolve(answer);
   }
 
   /**

@@ -98,3 +98,33 @@ test('codex restart in the app: an open approval card is withdrawn, then the tur
   assert.doesNotMatch(JSON.stringify(msgs), /secret-plan|leakMe/);
   app.shutdown();
 });
+
+/** The person writes while the main assistant works, then presses Stop (`down`: while Codex is being started again). */
+async function writeThenStop(down: boolean) {
+  const { app, fake, msgs, client, until, start, items, lead } = await setup('bypassPermissions');
+  const conv = await start('HANG');
+  await until('the command runs', () => items(conv).some((i) => i.kind === 'tool' && !i.done));
+  if (down) {
+    fake.server.exit(STDERR);
+    await until('waiting', () => /Codex stopped/.test(lead(conv)?.activity ?? ''));
+  }
+  app.handle(client, { t: 'send', convId: conv, text: 'Reply with exactly the word MANGO' } as never);
+  if (!down) await until('steered', () => fake.server.calls('turn/steer').length === 1);
+  app.handle(client, { t: 'interrupt', convId: conv } as never);
+  await until('stopped', () => lead(conv)?.status === 'idle');
+  if (down) await until('reopened', () => fake.servers.length === 2 && fake.server.calls('thread/resume').length === 1);
+  await new Promise((r) => setTimeout(r, 100));
+  // What the page shows, but the command's own card (its result says how it ended).
+  const shown = items(conv).filter((i) => i.kind !== 'tool').map((i) => `${i.kind}:${i.text ?? ''}`);
+  const status = lead(conv)?.status;
+  const turnStarts = fake.servers.reduce((n, x) => n + x.calls('turn/start').length, 0);
+  app.shutdown();
+  return { shown, status, turnStarts };
+}
+
+test('codex restart in the app: written while Codex is down, then Stop: the page shows what it shows for written mid-turn, then Stop, on a healthy server', async () => {
+  const ordinary = await writeThenStop(false);
+  // The ordinary case: the two messages and "Stopped.", nothing else (no Codex notice, no "counts it as answered"); idle; one turn only.
+  assert.deepEqual(ordinary, { shown: ['user:HANG', 'user:Reply with exactly the word MANGO', 'notice:Stopped.'], status: 'idle', turnStarts: 1 });
+  assert.deepEqual(await writeThenStop(true), ordinary);
+});

@@ -103,6 +103,9 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
 | `permissionMode` | `inherit`, `default`, `acceptEdits`, `auto`, `bypassPermissions` |
 | `autoEffort`, `collapseReports`, `keepAwake`, `autoCompact` | boolean (a `keepAwake` or `autoCompact` still missing becomes `true`) |
 | `maxRunMinutes` | integer, clamped to 0–1440 |
+| `messageRateLimit`, `messageLoopLimit` | integer, clamped to 0–10,000 (`MESSAGE_LIMIT_MAX`); missing (a 0.2.x file) becomes 200 / 100 (`MESSAGE_RATE_LIMIT`, `MESSAGE_LOOP_LIMIT`). 0.3.0, optional in the type |
+| `backgroundWaitMinutes` | integer, clamped to 0–1440; missing becomes 0 (no limit). 0.3.0, optional |
+| `parkWhileWaiting` | boolean; missing becomes `true`. 0.3.0, optional |
 | `keepAgentProcesses` | boolean (still missing: `false`); 0.3.0 |
 | `agentMemoryLimitMb` | whole MB, clamped to 0–1,048,576, then 1–255 raised to 256; 0.3.0 |
 | `compactTokens` | integer, clamped to 20,000–2,000,000; missing becomes 200,000 (0.3.0) |

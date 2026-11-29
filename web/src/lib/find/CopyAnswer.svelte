@@ -55,7 +55,7 @@
   @media (pointer: coarse) {
     .answer-tools {
       opacity: 1;
-      margin: -6px 0 -10px -8px;
+      margin: 2px 0 0;
     }
     .copy-answer {
       min-height: 44px;

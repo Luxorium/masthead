@@ -63,7 +63,7 @@ export function taskXml(o: InstallOptions, user: string): string {
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Masthead: a local app for a tiered team of Claude agents</Description>
+    <Description>Masthead: local teams of Claude Code and Codex agents</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

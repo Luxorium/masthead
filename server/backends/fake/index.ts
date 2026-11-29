@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { EFFORTS, type Effort } from '../../../shared/protocol.js';
-import type { Backend, BackendCaps, BackendInfo, Content, ModelInfo, Session, SessionEvents, SessionSpec } from '../types.js';
+import type { Backend, BackendCaps, BackendCommand, BackendInfo, Content, ModelInfo, Session, SessionEvents, SessionSpec } from '../types.js';
 import { plan, type Step } from './script.js';
 
 export { plan, type Step } from './script.js';
@@ -58,6 +58,14 @@ export interface FakeOptions {
   backgroundMs?: number;
 }
 
+export const FAKE_COMMANDS: BackendCommand[] = [
+  { name: 'greet', description: 'Says hello (a skill)', builtin: false, prefix: '/' },
+  { name: 'hello', description: 'A command of your own', hint: '<word>', builtin: false, prefix: '/' },
+  { name: 'model', description: 'Set the model', hint: '<model>', builtin: true, prefix: '/' },
+  { name: 'clear', description: 'Start a new session', aliases: ['new'], builtin: true, prefix: '/' },
+  { name: 'compact', description: 'Free up context', builtin: true, prefix: '/' },
+];
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -71,7 +79,7 @@ export function secondFake(mode: string | undefined, stepMs: number): FakeBacken
     id: 'fake-2',
     label: 'Second fake program',
     stepMs,
-    caps: { sessionEnv: false, background: false, liveEffort: false },
+    caps: { sessionEnv: false, background: false, liveEffort: false, declineReason: false },
     models: [{ id: 'fake-2-mini', label: 'Fake Mini', efforts: ['low', 'medium', 'high'], nativeEffort: { low: 'low', medium: 'medium', high: 'high' }, contextWindow: 100_000, default: true }],
     ...(mode === 'missing' ? { detected: { available: false, signedIn: false, error: 'Second fake program is not signed in. Sign in to it, then press “Check again”.' } } : {}),
   });
@@ -108,6 +116,11 @@ export class FakeBackend implements Backend {
     return this.modelList.map((m) => ({ ...m, efforts: [...m.efforts], nativeEffort: { ...m.nativeEffort } }));
   }
 
+  /** A fixed list, as Claude Code reports one: two of the person's own and three built in (which the team rules refuse). */
+  async commands(_cwd: string): Promise<BackendCommand[]> {
+    return FAKE_COMMANDS.map((c) => ({ ...c }));
+  }
+
   open(spec: SessionSpec, events: SessionEvents): Session {
     const s = new FakeSession(this, spec, events);
     this.sessions.push(s);
@@ -141,6 +154,8 @@ export class FakeSession implements Session {
   private turns = 0;
   private background = new Set<string>();
   private dead = false;
+  /** Commands the person said not to ask about again, in this session (like Claude Code's session rules). */
+  private standing = new Set<string>();
 
   constructor(
     private backend: FakeBackend,
@@ -392,10 +407,11 @@ export class FakeSession implements Session {
         const input = step.kind === 'command' ? { command: step.command } : { questions: [{ question: 'Which colour?', options: [{ label: 'teal' }, { label: 'red' }] }] };
         if (step.kind === 'question' && !this.spec.canAskPerson) return { text: 'I may not ask the person.' };
         this.ev.toolStarted({ id, name, input });
-        if (step.kind === 'command' && this.permissionMode === 'bypassPermissions') {
+        if (step.kind === 'command' && (this.permissionMode === 'bypassPermissions' || this.standing.has(step.command))) {
           this.ev.toolFinished({ id, result: `ran: ${step.command}`, isError: false });
-          return { text: `Ran ${step.command}.` };
+          return { text: `Ran ${step.command}${this.standing.has(step.command) ? ' (not asked again)' : ''}.` };
         }
+        const always = step.kind === 'command' && this.backend.caps.approvalsAlways;
         const ctl = new AbortController();
         this.asks.add(ctl);
         const answer = await this.ev.askPermission({
@@ -403,14 +419,16 @@ export class FakeSession implements Session {
           toolName: name,
           input,
           title: step.kind === 'command' ? `Run ${step.command}` : 'A question for you',
-          canAlways: step.kind === 'command' && this.backend.caps.approvalsAlways,
+          canAlways: always,
+          ...(always ? { standing: [{ id: 'session', where: 'session' as const, covers: [{ kind: 'command' as const, text: step.command }] }] } : {}),
           questions: step.kind === 'question' ? (input as { questions: never }).questions : undefined,
           signal: ctl.signal,
         });
         this.asks.delete(ctl);
         if (ctl.signal.aborted) return { stopTurn: true };
         if (answer.decision === 'deny') {
-          this.ev.toolFinished({ id, result: answer.message ?? 'Denied.', isError: true });
+          // A program whose decline has no reason (caps.declineReason false, like Codex) never sees the message.
+          this.ev.toolFinished({ id, result: (this.backend.caps.declineReason !== false && answer.message) || 'Denied.', isError: true });
           return { text: 'Permission denied.' };
         }
         if (step.kind === 'question') {
@@ -418,6 +436,7 @@ export class FakeSession implements Session {
           this.ev.toolFinished({ id, result: a, isError: false });
           return { text: `COLOUR=${a}` };
         }
+        if (answer.decision === 'always' && answer.standing === 'session') this.standing.add(step.command);
         this.ev.toolFinished({ id, result: `ran: ${step.command}`, isError: false });
         return { text: `Ran ${step.command}${answer.decision === 'always' ? ' (always allowed)' : ''}.` };
       }
@@ -437,11 +456,12 @@ export class FakeSession implements Session {
         if (this.permissionMode !== 'bypassPermissions') {
           const ctl = new AbortController();
           this.asks.add(ctl);
-          const answer = await this.ev.askPermission({ kind: 'file', toolName: 'Edit', input, canAlways: this.backend.caps.approvalsAlways, signal: ctl.signal });
+          // Claude Code's accept-edits suggestion does not qualify as a standing rule.
+          const answer = await this.ev.askPermission({ kind: 'file', toolName: 'Edit', input, canAlways: false, signal: ctl.signal });
           this.asks.delete(ctl);
           if (ctl.signal.aborted) return { stopTurn: true };
           if (answer.decision === 'deny') {
-            this.ev.toolFinished({ id, result: answer.message ?? 'Denied.', isError: true });
+            this.ev.toolFinished({ id, result: (this.backend.caps.declineReason !== false && answer.message) || 'Denied.', isError: true });
             return { text: 'Edit denied.' };
           }
         }

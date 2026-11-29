@@ -211,6 +211,27 @@ export const T = {
     paused: (time: string) => `Paused until ${time} · usage limit`,
     failedWith: (reason: string) => `Failed: ${reason}`,
     stoppedWith: (reason: string) => `Stopped · ${reason}`,
+    /** Inside the wait tool (0.3.0): it waits on purpose until about `time`. */
+    waitUntil: (time: string) => `Waiting · until ${time}`,
+    waitHelpersUntil: (n: number, time: string) => `Waiting for ${plural(n, 'helper', 'helpers')} · until ${time}`,
+    /** A waiting helper that gave its working place to the next one in line (0.3.0). */
+    parked: 'place freed',
+  },
+  /** The Team panel's queue (0.3.0): helpers waiting for one of their level's places, shared by all chats. */
+  queue: {
+    title: 'Waiting for a place',
+    help: 'Each level lets only so many helpers work at once, across all chats. The others start as places free up.',
+    working: (n: number, limit: number) => `${n} of ${limit} working across all chats`,
+    workingAll: (n: number) => `${n} working across all chats`,
+    /** Before the server says how many work in other chats: only this chat's own count is known. */
+    workingHere: (n: number, limit: number) => `${n} working in this chat, ${limit} at a time across all chats`,
+    list: (n: number, level: string) => `${plural(n, `${level} helper`, `${level} helpers`)} waiting in this chat`,
+    waited: (span: string) => `waiting ${span}`,
+    others: (n: number) => (n === 1 ? '1 more waiting in another chat' : `${n} more waiting in other chats`),
+    limit: 'Helpers at a time (all chats)',
+    fewer: (level: string) => `Fewer ${level} helpers at a time, in all chats`,
+    more: (level: string) => `More ${level} helpers at a time, in all chats`,
+    gone: 'This chat’s team was removed in Settings, so its limits cannot be changed here.',
   },
 
   team: {
@@ -224,6 +245,13 @@ export const T = {
     finishedGroup: (n: number, names: string) => `${n} finished: ${names}`,
     mainAssistant: 'Main assistant',
     memory: (pct: number) => `Memory used: ${pct}%`,
+    outputEstimate: 'Older output counts may be too high.',
+    cost: (value: string) => `Reported cost ${value}`,
+    costHelp: 'An estimate from the agent program. Subscription usage does not incur this charge.',
+    costUncertain: 'Older cost may be too high.',
+    costPartial: 'An interrupted turn may be missing cost.',
+    noCost: 'No cost reported.',
+    codexCost: 'Codex does not report cost.',
     memoryDetail: (used: string, max: string, out: string) => `${used} of ${max} tokens. All agents have written ${out}.`,
     folder: 'Folder',
     stop: (name: string) => `Stop ${name}`,
@@ -331,6 +359,13 @@ export const T = {
     runLimitHelp: 'A helper still working after this long is stopped, and the one that started it is told.',
     noLimit: 'No limit',
     minutes: (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`),
+    /** Advanced (0.3.0): messages between agents, a helper waiting on its background command, parking. */
+    messageRate: 'Most messages between agents in a minute, in one chat',
+    messageLoop: 'Most messages between two agents in 10 minutes',
+    backgroundWait: 'Longest wait on a background command',
+    backgroundWaitHelp: 'A helper that has finished its work but still waits on a command it started is stopped after this long.',
+    parkWhileWaiting: 'Waiting helpers give their place to others',
+    parkWhileWaitingHelp: 'Off: a helper waiting for its own helpers keeps its place. Choose off on a computer short on memory: on can mean up to twice as many programs open.',
     claude: (v: string) => `Claude Code ${v}`,
     claudeMissing: 'Claude Code not found',
   },
@@ -391,10 +426,39 @@ export const T = {
     several: 'choose any',
     deny: 'Deny',
     allow: 'Allow',
+    /** From an older server that does not say what "always" covers. */
     always: 'Allow for this session',
     alwaysTitle: 'Allow, and stop asking for this in this session',
     showDetails: 'Show details',
     hideDetails: 'Hide details',
+    cancel: 'Cancel',
+    /** Opens the note field under an approval card. */
+    denyNote: 'Deny with a note…',
+    noteLabel: (name: string) => `Tell ${name} what to do instead (optional)`,
+    noteKeys: 'Enter denies; Shift+Enter starts a new line.',
+    noteCount: (n: number, max: number) => `${n} of ${max} characters`,
+    noteSend: 'Deny and send note',
+    /** Opens what "don't ask again" would cover. */
+    dontAsk: 'Don’t ask again…',
+    dontAskHead: 'Allow, and don’t ask again for:',
+    whereKeep: 'Where to keep it',
+    allowStanding: 'Allow and don’t ask again',
+  },
+
+  /** What a "don't ask again" rule covers and where it is kept (the approval card). */
+  standing: {
+    command: 'This exact command:',
+    prefix: 'Any command starting with:',
+    tool: 'Every use of:',
+    site: 'Fetching pages from:',
+    read: 'Reading files in:',
+    edit: 'Changing files in:',
+    file: 'Changes to:',
+    where: {
+      session: (name: string) => `For ${name} only, until it stops or restarts.`,
+      thread: (name: string) => `For ${name} only, until Codex or Masthead restarts.`,
+      codexRules: (_name: string) => 'Saved in your Codex rules: every Codex session on this computer, from now on, also outside Masthead.',
+    },
   },
 
   device: {
@@ -410,6 +474,8 @@ export const T = {
     cannotAnswer: 'This device is read only, so it cannot answer. Answer on the computer.',
     /** On the tidy-up card a read-only device sees. */
     cannotTidy: 'This device is read only, so it cannot choose. Choose on the computer.',
+    /** On the held-back messages card a read-only device sees. */
+    cannotAllow: 'This device is read only, so it cannot allow more. Allow more on the computer.',
     /** The reply stop control for a device that may stop but not send. */
     stopReply: 'Stop reply',
   },
@@ -664,6 +730,7 @@ export const T = {
       removesBreak: 'Removes the line break at the end.',
       nothing: 'No change.',
     },
+    lineEnding: { crlf: 'CRLF', none: 'No line break' },
     spaces: 'Some lines differ only in spaces or tabs. In those lines · is a space and → is a tab.',
     /** A failed or denied change on its closed line: what it would have done (several files). */
     changeFiles: (n: number) => `Change ${n} files`,
@@ -731,14 +798,13 @@ export const T = {
     archivedNote: 'This helper was archived when the team was tidied. You can read its chat; to give it work again, restore it.',
     restore: 'Restore',
     restoreTitle: 'Bring this helper back into the team',
-    slashHint: 'Commands',
     slashCompact: '/compact',
     slashCompactHelp: 'Tidy the team now: archive finished helpers and free up memory',
     /** The memory size setting (Settings.compactTokens), shown below "Tidy the team automatically". */
     tokens: 'Tidy an assistant’s memory when it reaches',
     tokensChoice: (amount: string) => `${amount} tokens`,
     tokensDefault: (amount: string) => `${amount} tokens (default)`,
-    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    tokensHelp: 'With automatic tidying on, Masthead checks the main assistant at the end of a reply and helpers between jobs. With it off, this size helps the main assistant decide when to suggest /compact.',
     /** The tidying history in the team panel (store.compactHistory). */
     historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
     historyArchived: (n: number) => `archived ${n}`,
@@ -756,13 +822,37 @@ export const T = {
     },
     /** What set a run off (CompactTrigger). */
     triggers: {
-      person: 'You typed /compact',
+      person: 'Someone sent /compact',
       'turn-end': 'The main assistant finished a reply',
       report: 'A helper’s report reached the main assistant',
       finished: 'A helper finished its work',
       timer: 'A regular check while the team worked',
       'helper-memory': 'A helper’s memory was full',
     } as Record<string, string>,
+  },
+
+  /** The card when Masthead holds back messages between agents (0.3.0, meta.messageGuard). */
+  guard: {
+    title: 'Messages between agents held back',
+    loop: (a: string, b: string, n: number) => `${a} and ${b} sent each other ${n} messages in 10 minutes, which looks like a loop, so Masthead stopped passing them on.`,
+    rate: (limit: number) => `Agents in this chat sent more than ${limit} messages in a minute, so Masthead is holding some back.`,
+    more: (pairs: number, held: number) => `${plural(pairs, 'more pair', 'more pairs')} stopped for the same reason (${held} held back).`,
+    held: (n: number, time: string) => `${plural(n, 'message', 'messages')} held back, the last at ${time}.`,
+    help: 'Allow more lets them carry on and doubles the limit for this chat.',
+    allow: 'Allow more',
+  },
+
+  /** The message box's menus: `/` for commands, `@` for files. */
+  menus: {
+    commands: 'Commands',
+    files: 'Files in this chat’s folder',
+    looking: 'Looking…',
+    lookingCommands: 'Looking for more commands…',
+    noFiles: 'No matching files',
+    fileError: (reason: string) => `Could not search files: ${reason}`,
+    announcement: (status: string) => `Suggestions: ${status}`,
+    more: 'More files match: keep typing to narrow it down',
+    found: (n: number) => (n === 1 ? '1 suggestion' : `${n} suggestions`),
   },
 
   errors: {

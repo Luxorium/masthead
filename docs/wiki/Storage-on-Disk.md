@@ -42,13 +42,13 @@ them before automatic resume. A page's settings patch cannot set this field. See
 ### Usage notices and scratch folders (0.2.1)
 
 - **`<data>/usage.json`**: `{ "version": 1, "notices": [...] }`, the latest usage-limit notice per program and window, so a newly opened tab shows them at once. Since 0.3.0 each notice may carry `backend` (the program that sent it), and notices are kept by `usageKey()`, `<backend>|<type>` (before: by `type` only). Rewritten with `writeFileAtomic` (mode 0600, folder 0700) every time a backend reports one (`App.rateLimit()`, `server/app/app.ts:254-259`). On start `loadUsage()` keeps only notices whose `status` is `allowed`, `allowed_warning` or `rejected` and whose `resetsAt` is still in the future, and gives a notice without `backend` one from its window id: a `type` with a `:` (Codex's `<limit>:<span>`) is `codex`, anything else `claude-code`. A missing, unreadable or other-version file gives none (`server/app/app.ts:42-61`, `:111`). Not written when `App` is given its own store (tests).
-- **Scratch folders**: one private temporary folder per conversation, `<scratch root>/<conversation id>/`, given to its agents as `TMPDIR` (Claude Code; a Codex agent is told the folder and may write in it, without `TMPDIR`) ([server/service/scratch.ts](Source-Service.md#scratchts)). Not in the data folder: they live in the cache folder, which is not backed up or roaming (`scratchRoot()`, `server/service/scratch.ts:16-22`):
+- **Scratch folders**: a short folder for each agent and a `shared` folder for its chat. Claude Code gets its own folder as `TMPDIR`; Codex is told where to put its files because sessions share an app-server. The locations are:
 
-  | Linux | macOS | Windows | `MASTHEAD_DATA_DIR` set |
+  | Linux | macOS | Windows | Custom `MASTHEAD_DATA_DIR` |
   |---|---|---|---|
-  | `$XDG_CACHE_HOME/masthead/scratch`, default `~/.cache/masthead/scratch` | `~/Library/Caches/Masthead/scratch` | `%LOCALAPPDATA%\Masthead\Cache\scratch` | `<data>/scratch` |
+  | `$XDG_CACHE_HOME/mh` (default `~/.cache/mh`) | `~/Library/Caches/mh` | `%LOCALAPPDATA%\Masthead\Cache\s` | `<data>/s` |
 
-  Each folder is made with mode 0700 when an agent of that conversation starts, removed when the conversation is deleted, and swept 10 seconds after start when its conversation is gone, or when the conversation was not active and nothing in the folder changed for 7 days (`newestChange()` looks at most 2000 entries, 4 levels deep; past that the folder is kept). Nothing in it is kept: it is not part of a conversation's saved state.
+  A chat folder uses an eight-character name reserved by a `.chat` marker holding the full id. An agent's folder name is based on its position in the chat. The previous full-id folder under `masthead/scratch` (Linux), `Masthead/scratch` (macOS), `Masthead\Cache\scratch` (Windows), or `<data>/scratch` stays at its original path and is available to resumed agents. Archiving removes the agent's own folder. Deleting the chat removes both layouts. The startup sweep removes the folders of deleted chats and keeps the existing seven-day policy for inactive chats whose files have not changed. See [scratch.ts](Source-Service.md#scratchts).
 - **Restart marker** (Linux service only): `$XDG_RUNTIME_DIR/masthead-last-stop`, written by the unit's `ExecStopPost=` line after each stop, read and removed by the next start (`server/service/laststop.ts:46-57`). `XDG_RUNTIME_DIR` is the per-user runtime folder (normally `/run/user/<uid>`), emptied at logout or reboot.
 
 A backend's own session files are not Masthead's. Claude Code and Codex keep the actual model history that a resume uses in their own folders. Masthead stores only the `sessionId` that points to it.
@@ -65,11 +65,12 @@ There are two version markers:
 A `StoredConversation`, written as compact JSON:
 
 - `format`: 2.
-- `meta`: `id`, `title`, `cwd` (the folder the agents work in), `createdAt`, `updatedAt`, `leadId`, `profileId` (the team profile, new in 0.2.0; missing means `claude`), `team` (the profile's tiers copied at creation), and the optional [team-compaction](Compact-Team.md) fields described below (`compact`, `compactMark`, `compactSuggested`, `autoCompact`). `busy` is never stored.
-- `agents`: one `StoredAgent` each: `info` (the full `AgentInfo`, with `backend` since 0.3.0, see below), `sessionId` (or null), `owesReport` (saved, but ignored on load: after a restart nobody is waiting for a report), and `seed` (only for an agent that never started, so a later wake-up still has its task).
+- `meta`: `id`, `title`, `cwd` (the folder the agents work in), `createdAt`, `updatedAt`, `leadId`, `profileId` (the team profile, new in 0.2.0; missing means `claude`), `team` (the profile's tiers copied at creation), and the optional [team-compaction](Compact-Team.md) fields described below (`compact`, `compactMark`, `compactSuggested`, `autoCompact`), and the optional `messageGuard` (0.3.0, below). `busy` is never stored.
+- `agents`: one `StoredAgent` each: `info` (the full `AgentInfo`, with `backend` since 0.3.0, see below), `sessionId` (or null), `owesReport` (saved, but ignored on load: after a restart nobody is waiting for a report), and `seed` (only for an agent that never started, so a later wake-up still has its task). The optional `meter` records the current program session's last cumulative cost or output total alongside the agent. Older recordings with no meter keep their figures and mark affected usage as uncertain once loaded.
   An archived helper is an ordinary entry here whose `info.archived` holds when it was archived (ms since 1970). On load, `Conversation`'s state for it is rebuilt with `archived` set, so it stays out of the team, cannot be woken and is left out of the "closed while working" note.
 - `stoppedByPerson` (since 0.1.4): ids of agents the person stopped, which other agents may not wake.
-- `agentMessages` (since 0.1.4): how many messages the agents have sent each other, counted against the limit of 1000.
+- `agentMessages` (since 0.1.4): how many messages the agents have sent each other. Since 0.3.0 it is still counted and saved, up to 1,000,000 (`MAX_AGENT_MESSAGES`), but nothing is refused because of it: the [message guard](Team-Rules.md#message-guard) does the limiting. Before 0.3.0 the limit was 1000.
+- `info.waitUntil` and `info.parked` (0.3.0): saved with `info` as they are, but they mean nothing after a restart. `Conversation.restore()` (`server/core/conversation.ts` line 312) clears both, since the wait and the place belonged to the old process.
 - `ask` (0.3.0, optional): the lead's `ask_person` question still waiting for the person, an `OpenAsk` `{id, agentId, questions, ts}`. On load `readOpenAsk()` (`server/core/ask.ts`) checks it again and drops it unless `agentId` is the lead and the questions are valid; a kept one comes back as a card ([Permissions and questions](Permissions-and-Questions.md)).
 - `askDismissed` (0.3.0, optional): `true` when the person closed that question without answering and the lead has not been told yet. Ignored when `ask` is also there.
 
@@ -82,7 +83,7 @@ What [Compact team](Compact-Team.md) saves, all in `conversation.json` and all o
 | Field | Holds | Written when |
 |---|---|---|
 | `agents[].info.archived` | When the helper was archived. Removed (`undefined`) when the person restores it. | Archiving (`Conversation.archiveAndCompact()`), restoring (`restoreAgent()`). |
-| `meta.compact` | The `CompactState` of the flow under way or last ended: `phase`, `auto`, `reason`, `keep`, `archive`, `note`, `pending`, `failed`, `startedAt`, `askedAnswered`, and since 0.3.0 `trigger` (what set it off; missing in older files, then read as `turn-end` for an automatic flow and `person` otherwise). A finished flow stays as `done` or `cancelled` until the next one replaces it. | Every phase change (`setCompact()`). |
+| `meta.compact` | The `CompactState` of the flow under way or last ended: `phase`, `auto`, `reason`, `keep`, `archive`, `note`, `pending`, `compacted` (optional, completed agents), `failed`, `startedAt`, and since 0.3.0 `trigger` (what set it off; missing in older files, then read as `turn-end` for an automatic flow and `person` otherwise). A finished flow stays as `done` or `cancelled` until the next one replaces it. | Every phase change (`setCompact()`). |
 | `meta.compactHistory` | New in 0.3.0. The last 20 tidying runs, oldest first (`CompactRun`: `at`, `ms`, `trigger`, `reason`, `outcome`, `archived`, `compacted`, `failed`; at most 30 names per list). Team tidies and helpers' own compactions. | When a team tidy ends or is cancelled, and after each helper's own compaction (`Conversation.addRun()`). |
 | `meta.compactMark` | `{finished, memoryArmed}`: the cool-down for automatic tidying. | When automatic tidying fires, when the person types `/compact`, and when memory is no longer full (under 70 % and under the `compactTokens` setting). |
 | `meta.compactSuggested` | `true` once the lead has been told it may suggest `/compact` (automatic tidying off). | That one time. |
@@ -95,6 +96,36 @@ No format change came with the 0.3.0 fields: both are optional, `conversation.js
 On start-up `Conversation.resumeCompact()` carries on from the saved phase: `asked` becomes `cancelled` (a cancelled run in the history) with a note to type `/compact` again; `archiving` runs the archiving again (it is idempotent); `compacting` continues with `pending`; `proposed` keeps its card.
 
 **Older builds.** 0.2.0-beta.1 does not know these fields. Read from its code (`Conversation.restore()` at tag `v0.2.0-beta.1` copies `meta` and each `info` whole): it keeps them and writes them back, but ignores them, so archived helpers show up again as ordinary finished helpers and a flow under way is not resumed. Going forward again to beta.2 finds the fields still there. Not tried with a beta.1 build.
+
+### Message guard (new in 0.3.0)
+
+`meta.messageGuard` (optional, `MessageGuardState` in `shared/protocol.ts` line 348, kept by `server/core/guard.ts`) holds the trips and allowances of the [message guard](Team-Rules.md#message-guard) for this conversation:
+
+| Field | Holds |
+|---|---|
+| `rate` | The chat-wide trip: more messages between agents in a minute than the limit. `{ at, last, held, limit }`. |
+| `loops` | Pairs of agents stopped as a loop, each `{ a, b, at, last, held, limit }`. At most 10 (`MAX_LOOPS`, `guard.ts` line 17). |
+| `more` | Looping pairs past those 10. `pairs` and `held` are the card's counts. `stopped` holds the pair keys so they remain stopped until Allow more, including after a restart. |
+| `rateFactor`, `loopFactor` | How often Allow more has doubled that limit: 2, 4 … 64. Absent is 1. |
+
+`at` and `last` are ms since 1970; `held` counts the messages held back since the trip; `limit` is the setting times the chat's factor when it tripped.
+
+- It is saved when a trip, a held-back count or an Allow more changes (`MessageGuard`'s `save` sets `meta.messageGuard` and calls `metaChanged`), so it goes into `conversation.json` with the rest of the meta.
+- The rolling counts behind it (messages in the last minute, and per pair in the last 10 minutes) are memory only. A restart starts them afresh.
+- On load it goes through `sanitizeGuardState()` (`guard.ts` line 50): a malformed value is dropped, and a longer `loops` list keeps only its last 10 entries.
+
+### Settings (new in 0.3.0)
+
+Four optional fields in `settings.json`. The file stays at settings format 2 (`SETTINGS_FORMAT`, `server/settings/settings.ts` line 247).
+
+| Field | Default | Range |
+|---|---|---|
+| `messageRateLimit` | 200 | 0 (off) to 10,000 |
+| `messageLoopLimit` | 100 | 0 (off) to 10,000 |
+| `backgroundWaitMinutes` | 0 (no limit) | 0 to 1440 |
+| `parkWhileWaiting` | `true` | `true` or `false` |
+
+`sanitizeSettings()` (line 211) fills any missing one with its default when the file loads and clamps the numbers to their range. A settings file from before 0.3.0 has none of them, so it loads with the defaults. They are set in Settings, Advanced.
 
 ### `items/<agent>.jsonl`
 

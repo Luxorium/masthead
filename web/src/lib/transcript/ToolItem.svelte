@@ -18,6 +18,8 @@
     if (open && clipped && store.viewAgent) store.fetchFull(store.viewAgent.id, item.id);
   }
   const line = $derived(toolLine(item.name, item.input, !item.done));
+  /** The wait tool (0.3.0) waits on purpose: its line shows the waiting dot, not the working one. */
+  const waits = $derived(item.name === 'mcp__masthead__wait_for_news');
   /** A file change drawn as a diff, or a shell command as its text; anything else stays JSON. */
   const files = $derived(fileChangesOnce(item.name, item.input));
   const command = $derived(files ? null : shellCommand(item.name, item.input));
@@ -53,7 +55,7 @@
 
 <div class="tool" class:err={item.isError}>
   <button class="tool-line" onclick={toggle} aria-expanded={open}>
-    {#if !item.done}<span class="dot running"></span>{/if}
+    {#if !item.done}<span class="dot {waits ? 'waiting' : 'running'}"></span>{/if}
     <span class="verb">{verb}</span>
     {#if line.target}<span class="target mono">{files || command ? showHidden(line.target) : line.target}</span>{/if}
     {#if stat}

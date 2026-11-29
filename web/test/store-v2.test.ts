@@ -64,4 +64,18 @@ describe('store, protocol version 2', () => {
     expect(store.items.L?.map((i) => (i as { text: string }).text)).toEqual(['a', 'new b', 'c']);
     expect(store.pages.L?.more).toBe(false);
   });
+
+  it('loads older archived helper pages through the archive endpoint', () => {
+    const { store, sent, state } = v2store();
+    const helper = { ...lead, id: 'B', name: 'bravo', parentId: 'L', archived: 1 } as unknown as AgentInfo;
+    store.receive({ t: 'state', protocol: 2, state: { ...state, pending: [] } } as never);
+    store.receive({ t: 'conversation', conv, agents: [lead, helper], pending: [], drafts: {}, seq: 1 } as never);
+    store.viewOf('B');
+    store.receive({ t: 'archive_items', convId: 'c1', agentId: 'B', items: [{ id: 'b', ts: 2, kind: 'text', text: 'new' }], cursor: 2, more: true } as never);
+    store.loadEarlier('B');
+    expect(sent.at(-1)).toMatchObject({ t: 'archive_items', agentId: 'B', before: 2 });
+    store.receive({ t: 'archive_items', convId: 'c1', agentId: 'B', items: [{ id: 'a', ts: 1, kind: 'text', text: 'old' }], cursor: null, more: false } as never);
+    expect(store.items.B?.map((i) => i.id)).toEqual(['a', 'b']);
+    expect(store.pages.B?.more).toBe(false);
+  });
 });

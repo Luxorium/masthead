@@ -21,6 +21,7 @@ const ROOTS = [
   'v2/ModelListParams', 'v2/ModelListResponse', 'v2/DynamicToolCallParams', 'v2/DynamicToolCallResponse',
   'v2/CommandExecutionRequestApprovalResponse', 'v2/FileChangeRequestApprovalResponse',
   'v2/PermissionsRequestApprovalResponse', 'v2/ToolRequestUserInputResponse', 'v2/McpServerElicitationRequestResponse',
+  'v2/SkillsListParams', 'v2/SkillsListResponse',
 ];
 const keep = new Set();
 const visit = (rel) => {

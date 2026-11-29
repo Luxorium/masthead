@@ -19,9 +19,11 @@
       </li>
     {/each}
   </ul>
-  {#if find.partial}<p class="more">{T.find.mayBeMore}</p>{/if}
 {:else if find.searching && find.shown.length === 0}
   <p class="more">{T.find.searching}</p>
+{/if}
+{#if !find.searching && find.partial && find.hitsQuery === find.query.trim()}
+  <p class="more">{T.find.mayBeMore}</p>
 {/if}
 
 <style>

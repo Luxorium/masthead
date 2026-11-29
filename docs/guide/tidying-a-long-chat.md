@@ -30,31 +30,36 @@ While it runs, the page shows **Tidying the team…** and you can press **Cancel
   a helper finishes, and every few minutes while the team works. So tidying also happens during a
   long reply: the main assistant picks who to keep as it goes, and its own memory is shortened once
   that reply is done.
-- When the main assistant's own memory is full, tidying waits for the end of its reply. During a very
-  long reply, the program it runs on shortens its memory by itself when it gets close to the limit.
+- When the main assistant's own memory is full, team tidying waits for the end of its reply. Claude
+  Code also shortens its memory during a long reply using the window set the next time it launches.
+  Codex uses its own window.
+- An open approval or question for the main assistant, or a usage-limit pause, holds automatic
+  tidying until a later check. Stop all cancels a team tidy and pauses automatic checks until your next message.
 - A helper whose memory gets full is tidied on its own, between two jobs: when it is waiting for its
   own helpers, or just before it starts on new work you or another assistant gave it. Never in the
-  middle of a job, and its report is never lost. Meanwhile it shows **Waiting its turn**.
+  middle of a job. It shows **Waiting** when its own helpers are working and **Waiting its turn**
+  when it is preparing for a new job.
 
 ## How full is full
 
 > New in 0.3.0.
 
 In the settings, **Tidy an assistant's memory when it reaches** sets the size: 100k, 150k, 200k
-(the default), 300k or 500k tokens. Lower costs less; higher keeps more detail. It is greyed out
-while **Tidy the team automatically** is off.
+(the default), 300k or 500k tokens. A lower size can reduce cost, while a higher size keeps more
+detail. With automatic tidying off, the setting still affects when the main assistant suggests `/compact`.
 
 ## When was it last tidied?
 
 > New in 0.3.0.
 
 The Team panel shows a line like **Last tidied 14:05: archived 3, compacted 5**. Click it to see the
-earlier times: what started each one, which helpers were archived, whose memory was compacted, and
+latest and earlier runs and see what started each one, which helpers were archived, whose memory was compacted, and
 anyone who could not be.
 
 ## Tidy now: /compact
 
-Type `/compact` in the message box and send it to tidy the team at once.
+Type `/compact` in the message box and send it to tidy the team at once. Typing `/` lists it as
+**/compact** ([Commands and files in the message box](commands-and-files.md)).
 
 ## Archived helpers
 

@@ -1,8 +1,7 @@
 # 0.3.0: clickable answer choices
 
-Written 2026-11-28 by quebec, for 0.3.0-beta.1. Background: 0.2.1 Nitro finding 6 ("the main
-assistant's questions got buried; the person pasted them back") and its Deferred list
-(`docs/plans/0.2.1/README.md`).
+Written 2026-11-28 for 0.3.0-beta.1. In long chats, the main assistant's questions could get
+buried in the transcript. See the [0.2.1 plan](../0.2.1/README.md).
 
 **Status:** built on `work/choices`. The lead (alpha) accepted the design with changes, applied
 below: storage stays at format 2 (optional fields only, as `leadCut` and `autoCompact` were added);

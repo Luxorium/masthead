@@ -18,6 +18,13 @@
   /** Choices for the longest a helper may work, in minutes; 0 is no limit. */
   const RUN_LIMITS = [0, 15, 30, 60, 120, 240];
   const runLabel = (m: number) => (m === 0 ? T.settings.noLimit : T.settings.minutes(m));
+  /** Advanced (0.3.0): the message guard's limits (0 is off) and the longest wait on a background command. */
+  const RATE_CHOICES = [0, 50, 100, 200, 500, 1000];
+  const LOOP_CHOICES = [0, 25, 50, 100, 250, 500];
+  const BACKGROUND_WAITS = [0, 10, 30, 60, 120];
+  const countLabel = (n: number) => (n === 0 ? T.settings.noLimit : String(n));
+  /** The choices, with the current value added when it is not one of them (set in the file, say). */
+  const withCurrent = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
   /** Choices for the memory limit per agent, in MB; 0 is off. */
   const MEMORY_LIMITS = [0, 1024, 2048, 4096, 8192, 16384];
   const memoryLabel = (mb: number) => (mb === 0 ? T.settings.memoryOff : T.settings.memorySize(mb));
@@ -98,11 +105,10 @@
           </label>
         {/if}
         {#if 'compactTokens' in s}
-          <!-- Only used while automatic tidying is on, so it is greyed out when that is off. -->
           {@const tokens = s.compactTokens ?? DEFAULT_COMPACT_TOKENS}
           <label class="mode">
             <span>{T.compact.tokens}</span>
-            <select value={tokens} disabled={s.autoCompact === false} onchange={(e) => store.updateSettings((n) => (n.compactTokens = Number(e.currentTarget.value)))}>
+            <select value={tokens} onchange={(e) => store.updateSettings((n) => (n.compactTokens = Number(e.currentTarget.value)))}>
               {#each COMPACT_TOKENS.includes(tokens) ? COMPACT_TOKENS : [...COMPACT_TOKENS, tokens].sort((a, b) => a - b) as n (n)}<option value={n}>{tokensLabel(n)}</option>{/each}
             </select>
             <small>{T.compact.tokensHelp}</small>
@@ -141,6 +147,38 @@
             <input type="checkbox" checked={s.autoEffort} onchange={(e) => store.updateSettings((n) => (n.autoEffort = e.currentTarget.checked))} />
             <span><b>{T.settings.autoEffort}</b><small>{T.settings.autoEffortHelp}</small></span>
           </label>
+          {#if typeof s.parkWhileWaiting === 'boolean'}
+            <label class="check">
+              <input type="checkbox" checked={s.parkWhileWaiting} onchange={(e) => store.updateSettings((n) => (n.parkWhileWaiting = e.currentTarget.checked))} />
+              <span><b>{T.settings.parkWhileWaiting}</b><small>{T.settings.parkWhileWaitingHelp}</small></span>
+            </label>
+          {/if}
+          {#if typeof s.backgroundWaitMinutes === 'number'}
+            {@const wait = s.backgroundWaitMinutes}
+            <label class="mode">
+              <span>{T.settings.backgroundWait}</span>
+              <select value={wait} onchange={(e) => store.updateSettings((n) => (n.backgroundWaitMinutes = Number(e.currentTarget.value)))}>
+                {#each withCurrent(BACKGROUND_WAITS, wait) as m (m)}<option value={m}>{runLabel(m)}</option>{/each}
+              </select>
+              <small>{T.settings.backgroundWaitHelp}</small>
+            </label>
+          {/if}
+          {#if typeof s.messageRateLimit === 'number' && typeof s.messageLoopLimit === 'number'}
+            {@const rate = s.messageRateLimit}
+            {@const loop = s.messageLoopLimit}
+            <label class="row">
+              <span>{T.settings.messageRate}</span>
+              <select value={rate} onchange={(e) => store.updateSettings((n) => (n.messageRateLimit = Number(e.currentTarget.value)))}>
+                {#each withCurrent(RATE_CHOICES, rate) as m (m)}<option value={m}>{countLabel(m)}</option>{/each}
+              </select>
+            </label>
+            <label class="row">
+              <span>{T.settings.messageLoop}</span>
+              <select value={loop} onchange={(e) => store.updateSettings((n) => (n.messageLoopLimit = Number(e.currentTarget.value)))}>
+                {#each withCurrent(LOOP_CHOICES, loop) as m (m)}<option value={m}>{countLabel(m)}</option>{/each}
+              </select>
+            </label>
+          {/if}
           </fieldset>
         {/if}
       </section>
@@ -252,6 +290,16 @@
   .mode span {
     font-size: 13px;
     color: var(--muted);
+  }
+  /* One line each: the words, then the choice (wraps on a narrow screen). */
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin-top: 10px;
+    font-size: 14px;
   }
   .mode small,
   .check small {

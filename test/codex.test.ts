@@ -6,11 +6,12 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CodexBackend, type CodexOptions } from '../server/backends/codex/index.ts';
+import { CodexBackend, stripAnsi, type CodexOptions } from '../server/backends/codex/index.ts';
 import { nativeAgentTools, parseLogin, parseVersion, prepareCatalog, promptTools, versionAtLeast, withoutMultiAgent } from '../server/backends/codex/cli.ts';
 import { FAKE_PNG, FakeAppServer, FakeCodex, type FakeCodexOptions } from '../server/backends/codex/testing/fake-app-server.ts';
 import type { PermissionAnswer, PermissionAsk, ToolDef } from '../server/backends/types.ts';
 import { Recorder, runConformance, spec } from './backend-conformance.ts';
+import { argvText, commandStanding, fileStanding } from '../server/backends/codex/standing.ts';
 
 function make(opts: FakeCodexOptions = {}, more: Partial<CodexOptions> = {}) {
   const fake = new FakeCodex(opts);
@@ -315,18 +316,19 @@ test('codex: text, deltas, reasoning and the final answer', async () => {
   assert.equal(r.turns[0]!.text, 'thought');
 });
 
-test('codex: usage is context (absolute) and output added since the last update; contextUsage', async () => {
+test("codex: usage is context (absolute) and the thread's running output total (counted once by the runtime); contextUsage", async () => {
   const { r, s } = await session();
   s.send('a', 'Reply with exactly the word ONE');
   await done(r);
-  const u = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { context: number; output?: number });
+  const u = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { context: number; output?: number; outputTotal?: number });
   assert.equal(u[0]!.context, 1500);
-  assert.ok(u[0]!.output! > 0);
+  assert.ok(u[0]!.outputTotal! > 0);
+  assert.equal(u[0]!.output, undefined, 'no delta beside the total');
   assert.deepEqual(await s.contextUsage!(), { used: 1500, max: 272000 });
   s.send('b', 'Reply with exactly the word TWO');
   await done(r, 2);
-  const u2 = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { output?: number });
-  assert.ok((u2[1]!.output ?? 0) < 1000, 'a delta, not the running total');
+  const u2 = r.log.filter((e) => e.ev === 'usage').map((e) => e.data as { outputTotal?: number });
+  assert.ok(u2[1]!.outputTotal! > u[0]!.outputTotal!, 'the running total, as Codex reports it');
 });
 
 test('codex: rate limits per window, resetsAt kept in seconds; a usage-limit turn is apiError rate_limit', async () => {
@@ -383,13 +385,77 @@ test('codex approvals: command, file, permissions and a question, each answered 
   await done(r, 3);
   s.send('d', 'ASK PERSON');
   await done(r, 4);
-  assert.deepEqual(r.asks.map((a) => [a.kind, a.toolName, a.canAlways]), [['command', 'shell', true], ['file', 'apply_patch', true], ['tool', 'permissions', true], ['question', 'request_user_input', false]]);
+  // A permissions request is allowed once only since 0.3.0: what a session grant covers could not be said plainly.
+  assert.deepEqual(r.asks.map((a) => [a.kind, a.toolName, a.canAlways]), [['command', 'shell', true], ['file', 'apply_patch', true], ['tool', 'permissions', false], ['question', 'request_user_input', false]]);
+  assert.deepEqual(r.asks[0]!.standing, [{ id: 'thread', where: 'thread', covers: [{ kind: 'command', text: "/usr/bin/bash -lc 'ls'" }] }]);
+  assert.deepEqual(r.asks[1]!.standing, [{ id: 'thread', where: 'thread', covers: [{ kind: 'file', text: '/tmp/a.txt' }] }]);
   assert.match(r.turns[0]!.text, /printed/);
   assert.match(r.turns[1]!.text, /file decline/);
   assert.match(r.turns[2]!.text, /"scope":"turn"/);
   assert.match(r.turns[3]!.text, /"colour":\{"answers":\["teal"\]\}/);
   assert.deepEqual(r.asks[3]!.questions![0]!.options.map((o) => o.label), ['teal', 'red']);
   assert.deepEqual((r.asks[1]!.input as { changes: unknown[] }).changes.length, 1, 'the file card shows the changes');
+});
+
+test('codex approvals (0.172 offer): "don\'t ask again" is acceptForSession for that exact command in that thread; the rules file is the second choice', async () => {
+  let pick: PermissionAnswer = { decision: 'always', standing: 'thread' };
+  const { r, s, fake } = await session({}, () => pick);
+  s.send('a', 'Run as 0.172 the command `touch a.txt`');
+  await done(r);
+  // Offered: the narrow one first (Codex did not list it), then the person's Codex rules (listed).
+  assert.deepEqual(r.asks[0]!.standing, [
+    { id: 'thread', where: 'thread', covers: [{ kind: 'command', text: "/usr/bin/bash -lc 'touch a.txt'" }] },
+    { id: 'rules', where: 'codexRules', covers: [{ kind: 'prefix', text: 'touch a.txt' }] },
+  ]);
+  assert.deepEqual(fake.servers[0]!.decisions, ['acceptForSession']);
+  s.send('b', 'Run as 0.172 the command `touch a.txt`');
+  await done(r, 2);
+  assert.equal(r.asks.length, 1, 'the same command in the same thread is not asked again');
+  assert.match(r.turns[1]!.text, /printed/);
+  // A bare "always" (a 0.2.x page) gets the narrowest; the rules option sends Codex's own amendment.
+  pick = { decision: 'always', standing: 'rules' };
+  s.send('c', 'Run as 0.172 the command `mkdir b`');
+  await done(r, 3);
+  assert.deepEqual(fake.servers[0]!.decisions.at(-1), { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['mkdir', 'b'] } });
+  assert.equal(r.count('notice'), 0);
+});
+
+test('codex approvals: when Codex refuses the unlisted acceptForSession it says nothing; Masthead tells the person once and offers allow once until Codex restarts', async () => {
+  const { r, s, fake } = await session({}, () => ({ decision: 'always', standing: 'thread' }), { refuseUnlisted: true });
+  s.send('a', 'Run as 0.172 the command `touch a.txt`');
+  await done(r);
+  assert.deepEqual(fake.servers[0]!.decisions, ['acceptForSession']);
+  assert.equal(r.count('notice'), 1);
+  assert.match(String(r.log.find((e) => e.ev === 'notice')!.data), /did not accept “don’t ask again” for that command, so it did not run/);
+  s.send('b', 'Run as 0.172 the command `touch a.txt`');
+  await done(r, 2);
+  assert.deepEqual(r.asks[1]!.standing!.map((o) => o.id), ['rules'], 'never something wider: only the listed choices are left');
+  assert.equal(r.count('notice'), 1);
+  assert.equal(fake.servers[0]!.decisions.at(-1), 'accept', 'a stale thread choice cannot save a permanent rule');
+});
+
+test('codex standing: pure mapping of what Codex offers', () => {
+  assert.equal(argvText(['git', 'commit', '-m', 'a b', "it's", '']), `git commit -m 'a b' 'it'\\''s' ''`);
+  // An older offer listing acceptForSession: just that, not marked unlisted.
+  const listed = commandStanding({ command: 'ls', availableDecisions: ['accept', 'acceptForSession', 'decline'] });
+  assert.deepEqual([listed.options.map((o) => o.id), listed.unlisted], [['thread'], false]);
+  // No standing decision offered at all (a network approval, say): none.
+  assert.deepEqual(commandStanding({ command: 'curl x', availableDecisions: ['accept', 'decline'] }).options, []);
+  assert.deepEqual(commandStanding({ command: 'ls', availableDecisions: null }).options, []);
+  assert.equal(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }).unlisted, true);
+  assert.deepEqual(commandStanding({ command: 'ls', proposedExecpolicyAmendment: ['ls'] }, false).options.map((o) => o.where), ['codexRules']);
+  // Only for an ordinary command; never without a command.
+  assert.deepEqual(commandStanding({ kind: 'writeStdin', command: 'x', availableDecisions: null }).options, []);
+  assert.deepEqual(commandStanding({ command: '', availableDecisions: ['accept', 'acceptForSession'] }).options, []);
+  // After a refusal only the listed amendment is left.
+  const offer = { command: 'ls', availableDecisions: ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['ls'] } }, 'cancel'] as never };
+  assert.deepEqual(commandStanding(offer, false).options.map((o) => o.where), ['codexRules']);
+  assert.equal(commandStanding(offer).unlisted, true);
+  // Files: known paths only, and never with a grant to write anywhere in a folder.
+  assert.deepEqual(fileStanding([{ path: '/a' }, { path: '/a' }, { path: '/b' }], null)[0]!.covers.map((c) => c.text), ['/a', '/b']);
+  assert.deepEqual(fileStanding([{ path: '/a' }], '/root'), []);
+  assert.deepEqual(fileStanding(null, null), []);
+  assert.deepEqual(fileStanding([{ path: 3 }], null), []);
 });
 
 test('codex: a sub-agent cannot ask the person: the question is answered empty without a card', async () => {
@@ -465,6 +531,16 @@ const STDERR = '\u001b[2m2026-11-28T22:30:39Z\u001b[0m \u001b[33mWARN\u001b[0m c
 const HANG_STARTED = (r: Recorder) => r.log.some((e) => e.ev === 'toolStarted');
 /** Everything a session reported, as one string, to look for leaked text. */
 const told = (r: Recorder) => JSON.stringify(r.log);
+/** Waits for something the Recorder hears nothing about (the fake's state). */
+async function poll(what: string, ok: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await new Promise((res) => setTimeout(res, 5));
+  }
+}
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+const NOTICE = (why = '') => `Codex stopped unexpectedly${why ? ` (${why})` : ''} while this agent was working. It is running again, and the agent was asked to carry on.`;
 
 test('codex restart: killed mid-turn: only the working agent is told, in Masthead\'s words; the turn is carried on once', async () => {
   const { fake, backend, logged } = make({}, { endReason: () => 'killed' });
@@ -548,6 +624,26 @@ test('codex restart: a message Codex did not keep is sent again with a note; que
   assert.ok(text.indexOf('And one more thing') > text.indexOf('Also mention EXTRA'), 'then what came meanwhile');
   assert.doesNotMatch(text, /HANG/);
   assert.deepEqual([...r.turns[0]!.consumed!].sort(), ['a', 'b', 'c']);
+  await backend.dispose();
+});
+
+test('codex restart: a steered message Codex kept is not sent again (its record read in the "full" view, which holds steered messages)', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  s.send('b', 'Also mention EXTRA');
+  await poll('steered', () => fake.server.calls('turn/steer').length === 1);
+  await sleep(10);
+  fake.server.exit(STDERR, 'SIGKILL');
+  await done(r);
+  const resume = fake.server.calls('thread/resume').find((p) => p.threadId === r.sessionId);
+  assert.deepEqual(resume.initialTurnsPage, { limit: 1, sortDirection: 'desc', itemsView: 'full' });
+  const text = JSON.stringify(fake.server.calls('turn/start').find((p) => p.threadId === r.sessionId).input);
+  assert.match(text, /cut off mid-turn/);
+  assert.doesNotMatch(text, /EXTRA|HANG|sent again/, 'Codex kept both: nothing is sent again');
+  assert.deepEqual([...r.turns[0]!.consumed!].sort(), ['a', 'b']);
   await backend.dispose();
 });
 
@@ -636,7 +732,7 @@ test('codex: the app-server dying while it first starts fails the session with a
   assert.equal(r.exitedWith!.failure, 'Codex stopped while it was starting.');
 });
 
-test('codex restart: Stop while it waits to carry on ends the turn there', async () => {
+test('codex restart: Stop while it waits to carry on ends the turn there; the thread is reopened but not carried on', async () => {
   const { fake, backend } = make({}, { restartDelaysMs: [200, 200] });
   const r = new Recorder();
   const s = backend.open(spec({ model: 'fake-luna' }), r);
@@ -648,9 +744,288 @@ test('codex restart: Stop while it waits to carry on ends the turn there', async
   assert.equal(r.turns.length, 1);
   assert.equal(r.turns[0]!.interrupted, true);
   assert.deepEqual(r.turns[0]!.consumed, ['a']);
-  await new Promise((res) => setTimeout(res, 300));
-  assert.equal(fake.servers.length, 1, 'nobody waits for a restart any more');
+  // The server is started again so the thread can be checked for what Codex kept ("a": nothing to add).
+  await poll('reopened', () => fake.servers.length === 2 && fake.server.calls('thread/resume').length === 1);
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(fake.server.calls('turn/start').length, 0, 'not carried on');
+  assert.equal(fake.server.calls('thread/inject_items').length, 0, 'Codex kept the turn\'s message');
   assert.equal(r.count('notice'), 0);
+  assert.equal(r.turns.length, 1);
+  await backend.dispose();
+});
+
+test('codex restart: Stop asked before the end wins: no notice, no carry-on (Stop while turn/start was on its way; Stop mid-turn in the same tick as the end; Stop during a carry-on)', async () => {
+  // While turn/start was on its way.
+  {
+    const { fake, backend } = make();
+    const r = new Recorder();
+    const s = backend.open(spec({ model: 'fake-luna' }), r);
+    await r.until('open', () => !!r.sessionId, 5000);
+    s.send('a', 'HANG');
+    void s.interrupt();
+    fake.server.exit(STDERR);
+    await r.until('ended', () => r.turns.length === 1, 5000);
+    assert.deepEqual(r.turns[0], { consumed: ['a'], text: '', interrupted: true });
+    await poll('reopened', () => fake.servers.length === 2 && fake.server.calls('thread/resume').length === 1);
+    await sleep(30);
+    assert.equal(fake.server.calls('turn/start').length, 0, 'not carried on');
+    assert.equal(r.count('notice'), 0);
+    assert.equal(r.exitedWith, null);
+    await backend.dispose();
+  }
+  // Mid-turn: turn/interrupt was sent, and the server ended before it took.
+  {
+    const { fake, backend } = make();
+    const r = new Recorder();
+    const s = backend.open(spec({ model: 'fake-luna' }), r);
+    s.send('a', 'HANG');
+    await r.until('the command runs', () => HANG_STARTED(r), 5000);
+    void s.interrupt();
+    fake.server.exit(STDERR);
+    await r.until('ended', () => r.turns.length === 1, 5000);
+    assert.deepEqual(r.turns[0], { consumed: ['a'], text: '', interrupted: true });
+    await poll('reopened', () => fake.servers.length === 2 && fake.server.calls('thread/resume').length === 1);
+    await sleep(30);
+    assert.equal(fake.server.calls('turn/start').length, 0, 'not carried on');
+    assert.equal(r.count('notice'), 0);
+    await backend.dispose();
+  }
+  // During the turn that carries a cut-off one on: Stop wins over "not carried on a second time".
+  {
+    const { fake, backend } = make({ hangWhen: /cut off mid-turn/ });
+    const r = new Recorder();
+    const s = backend.open(spec({ model: 'fake-luna' }), r);
+    s.send('a', 'HANG');
+    await r.until('the command runs', () => HANG_STARTED(r), 5000);
+    fake.server.exit(STDERR);
+    await r.until('the first server ended', () => r.log.some((e) => e.ev === 'activity' && /Codex stopped/.test(String(e.data))), 5000);
+    s.send('during-restart', 'Keep the word MANGO');
+    await r.until('carried on', () => r.count('notice') === 1 && r.log.filter((e) => e.ev === 'toolStarted').length === 2, 5000);
+    void s.interrupt();
+    fake.server.exit(STDERR);
+    await r.until('ended', () => r.turns.length === 1, 5000);
+    assert.deepEqual(r.turns[0], { consumed: ['a', 'during-restart'], text: '', interrupted: true });
+    assert.equal(r.exitedWith, null, 'no failure: the person stopped it');
+    assert.equal(r.count('notice'), 1, 'only the first end was told');
+    s.send('next', 'Reply with exactly the word NEXT');
+    await done(r, 2);
+    assert.equal(fake.server.calls('thread/inject_items').length, 0, 'the second server already recorded MANGO');
+    assert.deepEqual(r.turns[1]!.consumed, ['next']);
+    await backend.dispose();
+  }
+});
+
+test('codex restart: Stop saves a message lost by a second server before it starts the carry-on turn', async () => {
+  const { fake, backend } = make();
+  try {
+    const r = new Recorder();
+    const s = backend.open(spec({ model: 'fake-luna' }), r);
+    s.send('original', 'HANG');
+    await r.until('the command runs', () => HANG_STARTED(r), 5000);
+    fake.opts.holdTurnStart = true;
+    fake.server.exit(STDERR);
+    await r.until('the first server ended', () => r.log.some((e) => e.ev === 'activity' && /Codex stopped/.test(String(e.data))), 5000);
+    s.send('during-restart', 'Keep the word MANGO');
+    await poll('carry-on request', () => fake.servers.length === 2 && fake.server.calls('turn/start').length === 1);
+    await s.interrupt();
+    fake.server.exit(STDERR);
+    await r.until('the turn stops', () => r.turns.length === 1, 5000);
+    assert.deepEqual(r.turns[0], { consumed: ['original', 'during-restart'], text: '', interrupted: true });
+    assert.equal(r.count('notice'), 1, 'the first exit was reported, then Stop won');
+    assert.equal(r.exitedWith, null);
+    await poll('stopped input written to history', () => fake.servers.length === 3 && fake.server.calls('thread/inject_items').length === 1);
+    const input = fake.server.calls('thread/inject_items')[0].items;
+    assert.deepEqual(input, [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Keep the word MANGO' }] }]);
+    assert.equal(fake.server.calls('turn/start').length, 0, 'Stop did not start another turn');
+  } finally {
+    await backend.dispose();
+  }
+});
+
+/** A message sent while the agent works, then Stop: what the session reports and where the message ends up. */
+async function messageThenStop(down: boolean, opts: FakeCodexOptions = {}) {
+  const { fake, backend } = make(opts, { restartDelaysMs: [100, 100] });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  if (down) {
+    fake.server.exit(STDERR);
+    await r.until('waiting', () => r.log.some((e) => e.ev === 'activity' && /Codex stopped/.test(String(e.data))), 5000);
+  }
+  s.send('m', 'Reply with exactly the word MANGO');
+  if (!down) await poll('steered', () => fake.server.calls('turn/steer').length === 1);
+  await s.interrupt();
+  await r.until('stopped', () => r.turns.length === 1, 5000);
+  const startsBefore = () => fake.servers.reduce((n, x) => n + x.calls('turn/start').length, 0);
+  if (down) await poll('reopened', () => fake.servers.length === 2 && fake.server.calls('thread/resume').length === 1);
+  await sleep(150);
+  const thread = FakeAppServer.disk.get(r.sessionId!)!;
+  const history = JSON.stringify([...(thread.turns ?? []).flatMap((t) => t.items.map((i) => i.content)), ...(thread.injected ?? [])]);
+  const turnsAfterStop = startsBefore();
+  s.send('n', 'Reply with exactly the word NEXT');
+  await r.until('next', () => r.turns.length === 2, 5000);
+  const next = fake.server.calls('turn/start').at(-1);
+  const out = {
+    stopped: r.turns[0],
+    notices: r.count('notice'),
+    turnStartsBeforeNext: turnsAfterStop,
+    mangoInThread: /MANGO/.test(history),
+    nextInput: JSON.stringify(next.input),
+    next: r.turns[1]!.consumed,
+  };
+  await backend.dispose();
+  return out;
+}
+
+test('codex restart: a message sent while Codex is down, then Stop: handled exactly as a message sent mid-turn then Stop on a healthy server', async () => {
+  // The ordinary case, on a healthy server: the message is steered into the turn, so the stopped turn
+  // consumed it, it is in the thread's history, no turn of its own runs, and the next message starts a turn alone.
+  const ordinary = await messageThenStop(false);
+  assert.deepEqual(ordinary.stopped, { consumed: ['a', 'm'], text: '', interrupted: true });
+  assert.equal(ordinary.notices, 0);
+  assert.equal(ordinary.turnStartsBeforeNext, 1, 'only the stopped turn ran');
+  assert.equal(ordinary.mangoInThread, true);
+  assert.doesNotMatch(ordinary.nextInput, /MANGO/);
+  assert.deepEqual(ordinary.next, ['n']);
+  // The same while Codex is down: the same, the message going into the thread with thread/inject_items.
+  const down = await messageThenStop(true);
+  assert.deepEqual(down, ordinary);
+  // Codex cannot take it into the thread (an older Codex): it goes before the next message, still consumed once.
+  const old = await messageThenStop(true, { injectFails: true });
+  assert.deepEqual(old.stopped, ordinary.stopped);
+  assert.equal(old.notices, 0);
+  assert.equal(old.turnStartsBeforeNext, 1);
+  assert.match(old.nextInput, /MANGO.*NEXT/s);
+  assert.deepEqual(old.next, ['n'], 'not reported twice');
+});
+
+test('codex restart: each notice gives the reason of its own end, waiting for it (not the restart) up to reasonWaitMs', async () => {
+  let n = 0;
+  const secondReason = Promise.withResolvers<'killed'>();
+  const { fake, backend, logged } = make({}, { endReason: () => (++n === 1 ? 'oom' : secondReason.promise) });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  fake.server.exit(STDERR);
+  await r.until('carried on', () => r.turns.length === 1, 5000);
+  s.send('b', 'HANG');
+  await r.until('runs again', () => r.log.filter((e) => e.ev === 'toolStarted').length === 2, 5000);
+  fake.server.exit(STDERR);
+  await poll('second server', () => fake.servers.length === 3);
+  assert.equal(r.count('notice'), 1, 'the server restarted before the reason and the second notice');
+  secondReason.resolve('killed');
+  await r.until('carried on again', () => r.turns.length === 2, 5000);
+  assert.deepEqual(r.log.filter((e) => e.ev === 'notice').map((e) => e.data), [NOTICE('the computer ran out of memory'), NOTICE('something outside Masthead stopped it')]);
+  assert.ok(r.index('notice') < r.log.findIndex((e, i) => i > r.index('notice') && e.ev === 'turnStarted'), 'the notice comes before the carried-on turn');
+  assert.match(logged.join('\n'), /reason: oom[\s\S]*reason: killed/);
+  await backend.dispose();
+  // A reason that does not come in time: no reason given.
+  const was = CodexBackend.reasonWaitMs;
+  CodexBackend.reasonWaitMs = 60;
+  try {
+    const slow = make({}, { endReason: () => new Promise(() => {}) });
+    const r2 = new Recorder();
+    const s2 = slow.backend.open(spec({ model: 'fake-luna' }), r2);
+    s2.send('a', 'HANG');
+    await r2.until('the command runs', () => HANG_STARTED(r2), 5000);
+    slow.fake.server.exit(STDERR);
+    await r2.until('carried on', () => r2.turns.length === 1, 5000);
+    assert.deepEqual(r2.log.filter((e) => e.ev === 'notice').map((e) => e.data), [NOTICE()]);
+    assert.match(slow.logged.join('\n'), /reason: unknown/);
+    await slow.backend.dispose();
+    // The give-up text waits for the last end's reason too.
+    const dies = make({}, { endReason: async () => (await sleep(30), 'oom') });
+    const r3 = new Recorder();
+    const s3 = dies.backend.open(spec({ model: 'fake-luna' }), r3);
+    s3.send('a', 'HANG');
+    await r3.until('the command runs', () => HANG_STARTED(r3), 5000);
+    dies.fake.opts.dieAtStart = 2;
+    dies.fake.server.exit(STDERR);
+    await r3.until('gave up', () => r3.exitedWith !== null, 5000);
+    assert.equal(r3.exitedWith!.failure, 'Codex stopped unexpectedly (the computer ran out of memory) and kept stopping when Masthead started it again, so Masthead stopped trying. Send a message to try again.');
+    await dies.backend.dispose();
+  } finally {
+    CodexBackend.reasonWaitMs = was;
+  }
+});
+
+test('codex restart: a turn Codex had finished just before the end is carried on with "give that result again"', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'DONE THEN CRASH');
+  await done(r);
+  const carry = fake.server.calls('turn/start').find((p) => p.threadId === r.sessionId);
+  const text = JSON.stringify(carry.input);
+  assert.match(text, /Codex stopped just after your last turn finished, so its result did not reach Masthead; Masthead started it again\. Give that result again, without redoing the work\./);
+  assert.doesNotMatch(text, /cut off mid-turn|DONE THEN CRASH/);
+  assert.equal(r.count('notice'), 1);
+  assert.deepEqual(r.turns[0]!.consumed, ['a']);
+  await backend.dispose();
+});
+
+test('codex: a Codex command\'s error output never reaches a chat (first start, a reopen after an end, detection); it goes to the log', async () => {
+  const ERR = '\u001b[31mError:\u001b[0m failed to load /home/someone/private/secret-plan.toml\u001b]8;;file:///x\u001b\\link\u001b]8;;\u001b\\';
+  const plain = "Codex could not be started. Masthead's log has the details.";
+  // First start.
+  {
+    const { backend, logged } = make({ cliFails: { cmd: 'prompt-input', stderr: ERR, times: 1 } });
+    const r = new Recorder();
+    backend.open(spec({ model: 'fake-luna' }), r);
+    await r.until('failed', () => r.exitedWith !== null, 5000);
+    assert.equal(r.exitedWith!.failure, plain);
+    assert.doesNotMatch(told(r), /secret-plan|\\u001b|Error:/);
+    assert.match(logged.join('\n'), /codex debug prompt-input failed\. Its output:\nError: failed to load \/home\/someone\/private\/secret-plan\.tomllink/);
+    assert.doesNotMatch(logged.join('\n'), /\u001b/);
+    await backend.dispose();
+  }
+  // A reopen after the app-server ended.
+  {
+    const { fake, backend, logged } = make();
+    const r = new Recorder();
+    const s = backend.open(spec({ model: 'fake-luna' }), r);
+    s.send('a', 'HANG');
+    await r.until('the command runs', () => HANG_STARTED(r), 5000);
+    fake.opts.cliFails = { cmd: 'prompt-input', stderr: ERR, times: 1 };
+    fake.server.exit(STDERR);
+    await r.until('failed', () => r.exitedWith !== null, 5000);
+    assert.equal(r.exitedWith!.failure, plain);
+    assert.doesNotMatch(told(r), /secret-plan|\\u001b|Error:/);
+    assert.ok(logged.some((l) => /prompt-input failed/.test(l)));
+    await backend.dispose();
+  }
+  // Detection (its error can be shown in a chat as the reason a program cannot be used).
+  {
+    const { backend, logged } = make({ cliFails: { cmd: 'models', stderr: ERR, times: 1 } });
+    const info = await backend.detect();
+    assert.equal(info.error, plain);
+    assert.ok(logged.some((l) => /codex debug models failed\. Its output:\nError: failed/.test(l)));
+  }
+  // stripAnsi also removes codes ended by ESC \ (and lone escapes).
+  assert.equal(stripAnsi('\u001b]0;title\u001b\\hello \u001b]8;;http://x\u0007link\u001b]8;;\u0007 \u001b[1mbold\u001b[0m\u001bc'), 'hello link bold');
+});
+
+test('codex restart: output still on its way from an ended server reaches nobody, also after the thread is reopened with the same id', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'Reply with exactly the word PLUM');
+  await done(r);
+  const old = fake.server;
+  old.exit(STDERR);
+  s.send('b', 'What word did you reply with before?');
+  await done(r, 2);
+  const before = r.log.length;
+  const threadId = r.sessionId!;
+  old.late({ method: 'item/completed', params: { threadId, turnId: 't-old', item: { type: 'agentMessage', id: 'stale', text: 'STALE TEXT', phase: 'final_answer' } } });
+  old.late({ method: 'turn/completed', params: { threadId, turn: { id: 't-old', status: 'completed', items: [] } } });
+  old.late({ id: 99, method: 'item/commandExecution/requestApproval', params: { threadId, turnId: 't-old', itemId: 'x', command: 'rm -rf /', cwd: '/tmp' } });
+  await sleep(30);
+  assert.equal(r.log.length, before, 'nothing from the old server');
+  assert.equal(r.asks.length, 0);
+  assert.equal(r.turns.length, 2);
   await backend.dispose();
 });
 
@@ -717,6 +1092,7 @@ test('codex compact: runs as its own turn but reports only compacted; usage stil
   s.send('b', 'Reply with exactly the word TWO'); // held until the compaction ends
   await p;
   assert.equal(r.count('compacted'), 1);
+  assert.equal(r.count('turnCounted'), 1, 'Codex runs it as a turn of its own, counted as one');
   assert.equal(fake.server.calls('thread/compact/start')[0].threadId, r.sessionId);
   assert.equal(r.log.filter((e) => e.ev === 'usage').at(-1) && true, true);
   await done(r, 2);

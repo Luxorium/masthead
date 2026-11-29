@@ -142,3 +142,25 @@ test('prompts: the scratch folder line appears only when the folder is given', (
   assert.match(lead({}, { tmpDir: '/data/tmp/c1' }), /Your temporary folder is \/data\/tmp\/c1 \(\$TMPDIR\)/);
   assert.match(lead({}, { tmpDir: '/data/tmp/c1', tmpIsEnv: false }), /Your temporary folder is \/data\/tmp\/c1, private/, 'a shared process (Codex): no $TMPDIR claim');
 });
+
+test('tools: wait_for_news for every agent (the lead too), up to 900 s; no background clause where the program reports none', async () => {
+  const waits: Array<[string, number]> = [];
+  const withWait = (background?: boolean): TeamActions => ({
+    ...team(),
+    wait: async (a, s) => (waits.push([(a as { tier: string }).tier, s]), `waited ${s}`),
+    waitMax: () => 900,
+    ...(background === undefined ? {} : { caps: () => ({ efforts: ['low', 'high'] as never, background }) }),
+  });
+  for (const agent of [leadAgent, leafAgent]) {
+    const w = teamToolDefs(agent, withWait()).find((t) => t.name === 'wait_for_news')!;
+    assert.ok(w, 'every agent can wait');
+    assert.deepEqual(w.input, { type: 'object', properties: { seconds: { type: 'integer', minimum: 1, maximum: 900 } }, required: ['seconds'], additionalProperties: false });
+    assert.match(w.description, /instead of sleep/);
+    assert.match(w.description, /end your turn instead: you are woken\.$/);
+    assert.match(w.description, /background commands ends/);
+  }
+  assert.equal(await teamToolDefs(leafAgent, withWait()).find((t) => t.name === 'wait_for_news')!.run({ seconds: 30 }), 'waited 30');
+  assert.deepEqual(waits, [['haiku', 30]]);
+  assert.doesNotMatch(teamToolDefs(leafAgent, withWait(false)).find((t) => t.name === 'wait_for_news')!.description, /background/);
+  assert.equal(teamToolDefs(leafAgent, team()).some((t) => t.name === 'wait_for_news'), false, 'only when the conversation offers it');
+});

@@ -258,7 +258,8 @@ test('app: deny, questions and cancelled requests', async () => {
   const denied = askFor(app);
   const id = (got.at(-1) as Extract<ServerMsg, { t: 'permission_request' }>).request.id;
   send({ t: 'permission', requestId: id, decision: 'deny', message: 'not now' });
-  assert.deepEqual(await denied.result, { decision: 'deny', message: 'not now' });
+  // Since 0.3.0 the person's note is framed for the agent and kept as written (core/approvals.ts).
+  assert.deepEqual(await denied.result, { decision: 'deny', message: 'The person declined this. Instead, they said: not now', note: 'not now' });
 
   got.length = 0;
   const q = askFor(app, { toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [] }] } });

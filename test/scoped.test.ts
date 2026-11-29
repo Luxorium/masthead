@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, type Readable } from 'node:stream';
 import { test } from 'node:test';
-import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { GO_SCRIPT } from '../server/service/scopes.ts';
 import type { TreeDeps } from '../server/backends/proctree.ts';
 import { SCOPE_START_MS, SERVICE_VARS, startProgram, withoutServiceVars } from '../server/backends/scoped.ts';
 import { exitReason, formatLimit } from '../server/backends/exitreason.ts';
@@ -73,6 +74,32 @@ function exits(c: ChildProcess) {
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 const OPTS = (): SpawnOptions => ({ cwd: '/work', env: { PATH: '/bin' }, stdio: ['pipe', 'pipe', 'pipe'] });
+
+test('scope wrapper waits for acknowledgement and never starts after its control pipe closes', async () => {
+  if (process.platform === 'win32') return;
+  const child = spawn('/bin/sh', ['-c', GO_SCRIPT, '/bin/sh', '-c', 'printf started'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
+  const control = child.stdio[3] as PassThrough;
+  const out = collect(child.stdout);
+  await new Promise<void>((resolve) => control.once('data', () => resolve()));
+  assert.equal(out.text, '', 'the program has not started before acknowledgement');
+  control.end();
+  const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
+  assert.notEqual(code, 0);
+  assert.equal(out.text, '', 'closing the control pipe cannot launch the program');
+});
+
+test('scope wrapper starts its program only after acknowledgement', async () => {
+  if (process.platform === 'win32') return;
+  const child = spawn('/bin/sh', ['-c', GO_SCRIPT, '/bin/sh', '-c', 'printf started'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
+  const control = child.stdio[3] as PassThrough;
+  const out = collect(child.stdout);
+  await new Promise<void>((resolve) => control.once('data', () => resolve()));
+  assert.equal(out.text, '');
+  control.end('go\n');
+  const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
+  assert.equal(code, 0);
+  assert.equal(out.text, 'started');
+});
 
 test('scoped start: without a scope it is exactly spawnTree, and stop is killTree', () => {
   const child = fakeChild(4242);
@@ -177,6 +204,21 @@ test('scoped start: systemd-run failing to start at all (error) also falls back'
   assert.deepEqual(calls, ['wrap claude ', 'failed spawn systemd-run ENOENT']);
   assert.equal(spawned.length, 2);
   assert.equal(st.child.pid, 5002);
+});
+
+test('scoped start: a synchronous systemd-run spawn failure falls back', () => {
+  const b = fakeChild(5002);
+  const { d, spawned } = deps([b]);
+  const spawnChild = d.spawn;
+  d.spawn = (command, args, options) => {
+    if (command === 'systemd-run') throw new Error('scope spawn failed');
+    return spawnChild(command, args, options);
+  };
+  const { scope, calls } = fakeScope();
+  const st = startProgram('claude', [], OPTS(), scope, d);
+  assert.equal(st.child, b);
+  assert.equal(spawned[0]!.command, 'claude');
+  assert.deepEqual(calls, ['wrap claude ', 'failed scope spawn failed']);
 });
 
 test('scoped start: no "go" in time: the old way, systemd-run is ended, a late "go" is ignored', async () => {
