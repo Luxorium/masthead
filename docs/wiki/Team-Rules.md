@@ -186,7 +186,7 @@ Walkthrough: [Stopping an agent](Walkthrough-Stopping-an-Agent.md).
 
 ## Archived helpers and tidying the team
 
-A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself at the end of a lead turn once about 10 helpers have finished or the lead's memory is past 70 % or 200k tokens, or at once when the person types `/compact`; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
+A team compaction ("tidying the team") archives finished helpers the lead chose not to keep and compacts the memory of everyone who stays, the lead last. By default it starts by itself once about 10 helpers have finished (checked at the lead's turn ends, when reports arrive, when helpers end and every 2 minutes while the team works) or, between the lead's turns, once the lead's memory is past 70 % or the `compactTokens` setting (200k tokens by default), or at once when the person types `/compact`; since 0.3.0 a helper whose own memory is full also compacts between two pieces of work; with the setting "Tidy the team automatically" off, the person confirms on a card. Full flow: [Compact team](Compact-Team.md).
 
 An archived helper is a finished helper that has left the team:
 

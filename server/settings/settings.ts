@@ -19,6 +19,7 @@ import {
 } from '../../shared/protocol.js';
 import { HOME, SETTINGS_FILE } from '../paths.js';
 import { writeFileAtomic } from '../storage/atomic.js';
+import { DEFAULT_COMPACT_TOKENS, MAX_COMPACT_TOKENS, MIN_COMPACT_TOKENS } from '../core/tidy.js';
 
 const MODEL_ID = /^[A-Za-z0-9._\-\[\]:]{1,80}$/;
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -63,6 +64,7 @@ export function defaultSettings(): Settings {
     maxRunMinutes: 0,
     keepAwake: true,
     autoCompact: true,
+    compactTokens: DEFAULT_COMPACT_TOKENS,
     defaultCwd: HOME,
   });
 }
@@ -221,6 +223,8 @@ export function sanitizeSettings(raw: unknown, base: Settings = defaultSettings(
   if (r.leanNoticeDone === true) d.leanNoticeDone = true;
   if (typeof d.autoCompact !== 'boolean') d.autoCompact = true;
   d.maxRunMinutes = clampInt(r.maxRunMinutes, 0, 24 * 60, d.maxRunMinutes);
+  // 0.3.0; settings saved before have none and get the default.
+  d.compactTokens = clampInt(r.compactTokens, MIN_COMPACT_TOKENS, MAX_COMPACT_TOKENS, d.compactTokens ?? DEFAULT_COMPACT_TOKENS);
   if (absoluteFolder(r.defaultCwd)) d.defaultCwd = r.defaultCwd;
   return withCompat(d);
 }
