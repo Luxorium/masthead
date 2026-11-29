@@ -82,7 +82,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `seed` | The first message of a brand-new session (a sub-agent's task); dropped once a session id is known. |
 | `closing` | Masthead asked the process to end, so its end is not a crash. Stays true for a finished agent. |
 | `exited` | Settles when the current process has fully exited (`session.ended`); a new launch waits for it. |
-| `costBefore` | Cost of earlier processes; the backend reports `costUsd` per session process. |
+| `meter` | The most recent cumulative cost or token reports for this program session. |
 | `openTools` | Tool items waiting for their result, by tool id. |
 | `draft`, `draftTimer` | The block being streamed and its throttle timer. |
 | `runTexts`, `runAnswers`, `runTextsCut` | Final texts of the turns of the current run; per text, whether its turn answered a message it was sent (false for a turn the backend started by itself); and whether older ones were dropped. |
@@ -116,7 +116,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 
 | Method | Line | What it does |
 |---|---|---|
-| `constructor(info, host, opts)` | 215 | `opts`: `sessionId`, `owesReport`, `seed` (default none/false). Sets `costBefore` from the saved usage, so cost keeps adding up across restarts. The conversation creates every agent (create, restore, spawn). |
+| `constructor(info, host, opts)` | 215 | `opts`: `sessionId`, `owesReport`, `seed` (default none/false). Restores the optional `meter` baseline so resuming a session does not add its earlier totals again. The conversation creates every agent (create, restore, spawn). |
 | `setStatus(status, error?)` | 261 | Sets `info.activitySince` to now when the status changes or an activity line is cleared; sets status and error; clears the activity line unless `running`; sets `endedAt` for done/failed/stopped and clears it otherwise; calls `agentChanged` only if something changed. |
 | `addItem(item)` | 272 | Gives a `NewItem` an id (unless it has one) and a timestamp, sets `info.lastOutputAt` to that timestamp for a `text`, `thinking` or `tool` item, and passes it to `itemChanged`. |
 | `start()` | 280 | `ensureProcess()`. |
@@ -148,7 +148,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `onSessionStarted(id)` | 593 | Clears `freshRetried`; a new id is stored, the seed dropped and the change broadcast. |
 | `tierSettings(settings)` | 603 | `findTier(settings, tier)` from the profiles; if the profiles do not list the tier, the 0.1.x `settings.tiers` view, with `lean` from `leanSubagents` (sonnet, haiku) and `leanOpus` (opus); if that has no such tier either (its profile was deleted), the agent's own model and effort with `lean: false`. |
 | `onDraft(d)` | 613 | Non-empty streamed text sets `info.lastOutputAt` (sent with the agent's next change, not on its own). `null` ends the draft; `append: ''` starts a new block (clears the activity line, empty draft sent now); text of the same kind is appended (throttled); a different kind starts a new draft. |
-| `onUsage(u)` | 625 | Adds `output`, sets `context`, sets `costUsd` to `costBefore + u.costUsd`. |
+| `onUsage(u)` | 625 | Adds incremental Claude Code output, sets the latest context size and passes cumulative backend counters to the usage meter. |
 | `sessionGone()` | 633 | Clean-up when a session ends either way: a turn still open (`inTurn`) is counted in `usage.turns` and sets `usage.costPartial` (its cost, reported only at a turn's end, is lost); no session, `afterTurn` emptied, cost carried forward, draft cleared, open tools closed, `inTurn` off, background cleared. |
 | `onExited(r)` | 650 | The `exited` event: see [Every rule](#every-rule-kept-from-01x-and-where-it-lives-now) (fresh session, usage limit, process lost). With `r.outOfMemory` (0.3.0) it calls `processLost(this, 'Stopped because it ' + exitReason({ outcome }).text + '. A message resumes it.', undefined, true)` instead of the usual failure, and nothing restarts the agent ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)). |
 | `startFresh()` | 674 | Once per missing session: forgets session and seed, adds the info notice, launches with a note to the agent, the unanswered messages from `sent`, then the backlog. |
@@ -183,13 +183,19 @@ flowchart TD
 
 - `lean` is the tier's `lean` flag, never for the lead.
 - `instructions` is `systemAppend()` from `server/core/prompts.ts`, given the effort the agent launches at, the scratch folder (`tmpDir`, with `tmpIsEnv` = `caps.sessionEnv`), and the backend's `efforts`, `background` and `midTurnDelivery` caps, so the prompt names only what the backend can do.
-- The scratch folder: `launch()` asks `host.scratchDir?.(this)` (the conversation's folder, made if need be; line 475). With one, the spec gets `dirs: [dir]` and, only when the backend's `caps.sessionEnv` is true (Claude Code, fake; not Codex, whose one app-server is shared), `env: scratchEnv(dir)` (`TMPDIR` and `CLAUDE_CODE_TMPDIR`, plus `TMP`/`TEMP` on Windows); the system text tells the agent to put temporary files there, naming `$TMPDIR` only when it is set. Otherwise `env` is `{}`; without a folder the agent uses the system temporary folder.
+- `launch()` gives the backend the agent and shared directories plus any existing legacy chat path. Claude Code receives the agent path as `TMPDIR`; Codex receives the paths in its instructions and sandbox configuration. See [scratch.ts](Source-Service.md#scratchts).
 - The scope (0.3.0): for a backend with `caps.sessionEnv` it asks `host.processScope?.(this)` and, with an answer, adds `scope` to the spec, so the process starts in a systemd scope of its own (Linux, Masthead as a user service; [scopes.ts](Source-Service.md#scopests)). Codex (`sessionEnv` false) never gets one here.
 - `permissionMode` is noted as the mode the session has, for `applySettings()`.
 - `memoryWindow` is `host.memoryWindow?.(this)`, passed only when set (the lead with automatic tidying on) and noted as `launchedWindow`. A backend that has such a setting makes its program compact by itself near the window's end, also mid-turn; Claude Code takes it only at launch, so a change makes the process `stale` (see `applySettings()`).
 - A backend's `open()` should not throw for an ordinary failure (it reports `exited({ failure })`); the catch is for the rest.
 
-### Events from the session
+### Usage meter
+
+`server/runtime/meter.ts` keeps cumulative Claude Code cost and Codex output high-water marks per program session. The runtime adds only growth under the same session id. When a new id starts, the previous lifetime usage stays and the next session counts from zero. Failed or stale reports cannot push the high-water mark back. A restored pre-0.3.0 figure stays marked when Masthead lacks the session history to recover it. A resumed session's first report then provides the baseline for future growth. Claude Code's own post-compaction context snapshot includes the prompt and tools and is distinct from the compacted transcript's token count.
+
+A Codex compaction that runs as a separate turn counts once. Claude Code notices reporting zero model turns and no consumed messages do not count or resolve a pending request.
+
+## Events from the session
 
 | Event | What the runtime does |
 |---|---|

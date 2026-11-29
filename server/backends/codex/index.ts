@@ -557,7 +557,6 @@ export class CodexSession implements Session {
   private policed = false;
   private childTurns = new Map<string, string>(); // native sub-agent thread -> its turn
   private tempFiles: string[] = [];
-  private outputSeen = 0;
   private endedResolve!: () => void;
   readonly ended: Promise<void> = new Promise((r) => (this.endedResolve = r));
   /** The app-server the thread is open on; requests go there and nowhere else. */
@@ -1154,10 +1153,10 @@ export class CodexSession implements Session {
         const used = u?.last?.totalTokens ?? 0;
         const max = u?.modelContextWindow ?? this.usage?.max ?? 0;
         this.usage = { used, max };
-        const total = u?.total?.outputTokens ?? this.outputSeen;
-        const output = Math.max(0, total - this.outputSeen);
-        this.outputSeen = Math.max(this.outputSeen, total);
-        this.ev.usage({ context: used, ...(output ? { output } : {}) });
+        // The thread's running total, which a resumed thread goes on from (seen live, codex-cli 0.172.0):
+        // the runtime counts its growth once (runtime/meter.ts).
+        const total = u?.total?.outputTokens;
+        this.ev.usage({ context: used, ...(typeof total === 'number' ? { outputTotal: total } : {}) });
         return;
       }
       case 'thread/compacted':

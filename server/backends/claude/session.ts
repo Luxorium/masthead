@@ -181,6 +181,7 @@ export class ClaudeSession implements Session {
   private turnError: string | undefined;
   private turnApiError: string | undefined;
   private context = 0;
+  private streamOutput = 0;
   /** With a scope: settles when the process has exited, with what its scope says when nobody asked it to end. */
   private procEnd: Promise<ScopeOutcome | null> | null = null;
   /**
@@ -522,6 +523,7 @@ export class ClaudeSession implements Session {
 
   private stream(e: Record<string, any>): void {
     if (e.type === 'message_start') {
+      this.streamOutput = 0;
       const u = e.message?.usage;
       if (u) {
         this.context = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -529,9 +531,11 @@ export class ClaudeSession implements Session {
       }
     } else if (e.type === 'message_delta') {
       const out = e.usage?.output_tokens;
-      if (typeof out === 'number') {
-        this.context += out;
-        this.ev.usage({ context: this.context, output: out });
+      if (typeof out === 'number' && out > this.streamOutput) {
+        const added = out - this.streamOutput;
+        this.streamOutput = out;
+        this.context += added;
+        this.ev.usage({ context: this.context, output: added });
       }
     } else if (e.type === 'content_block_start') {
       const t = e.content_block?.type;
@@ -544,6 +548,8 @@ export class ClaudeSession implements Session {
   }
 
   private result(m: Record<string, any>): void {
+    // /clear returns a new session id, even when it runs in the same CLI process.
+    if (typeof m.session_id === 'string') this.ev.sessionStarted(m.session_id);
     const c = this.compacting;
     const started = [...this.started];
     this.started.clear();
@@ -581,10 +587,13 @@ export class ClaudeSession implements Session {
     }
     const text = typeof m.result === 'string' && m.result ? m.result : this.turnText;
     const apiError = this.turnApiError;
+    // No model request and none of our messages (num_turns 0, sdk.d.ts): seen live as the first result of
+    // a resume whose background command a stop ended. Claude Code does not count it as a turn either.
+    const empty = m.num_turns === 0 && named.length === 0 && !interrupted && !error && !apiError;
     this.turnText = '';
     this.turnError = undefined;
     this.turnApiError = undefined;
     this.interrupted = false;
-    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted });
+    this.ev.turnEnded({ consumed, text, ...(error ? { error } : {}), ...(apiError ? { apiError } : {}), interrupted, ...(empty ? { empty } : {}) });
   }
 }

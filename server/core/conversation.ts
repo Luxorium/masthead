@@ -28,9 +28,11 @@ import {
   type TierSpec,
 } from '../../shared/protocol.js';
 import { Agent, clip, type AgentHost, type TurnOutcome } from '../runtime/agent.js';
+import { costFact, storedMeter } from '../runtime/meter.js';
 import { backgroundOnly, initial, live, statusOf, step, type AgentState, type Effect, type Event, type StopBy } from './machine.js';
 import { messageEnvelope, reportEnvelope } from './prompts.js';
 import type { Scheduler } from './scheduler.js';
+import type { AgentScratch } from '../service/scratch.js';
 import type { StoredConversation } from '../storage/store.js';
 import { teamToolDefs, type TeamActions } from './tools.js';
 import { ASK_CLOSED, ASK_CLOSED_NOTICE, ASK_SHOWN, ASK_STILL_OPEN, answerMessage, readOpenAsk, readQuestions } from './ask.js';
@@ -63,8 +65,8 @@ export interface ConversationHost {
   isCommand?(backendId: string, cwd: string, text: string): boolean;
   /** Stores an image from a tool result as a blob of this conversation. */
   storeImage?(convId: string, data: string, mediaType: string): { ref: unknown } | { error: string };
-  /** The conversation's scratch folder, made if need be; undefined when there is none. */
-  scratchDir?(convId: string): string | undefined;
+  scratchDir?(convId: string, agentIndex: number): AgentScratch | undefined;
+  agentArchived?(convId: string, agentIndex: number): void;
   /** Agents' process groups (Linux service, service/scopes.ts): the next run's group, an agent ended, Stop all, after a restart. */
   processScope?(convId: string, agentId: string, name: string): ProcessScope | undefined;
   agentProcessesEnded?(convId: string, agentId: string): void;
@@ -319,7 +321,7 @@ export class Conversation implements AgentHost, TeamActions {
         if (info.parentId !== null) info.error = CLOSED_WHILE_WORKING;
       }
       // Nobody is waiting for a report after a restart; a parent that messages the agent asks for one again.
-      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
+      const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null), meter: storedMeter(a.meter) });
       // What the restart did to the programs it had left running, told with its next message: a helper the
       // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
       if (info.archived === undefined && host.restartLine) {
@@ -487,7 +489,7 @@ export class Conversation implements AgentHost, TeamActions {
   toStored(): StoredConversation {
     return {
       meta: { ...this.meta, busy: undefined },
-      agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}) })),
+      agents: [...this.agents.values()].map((a) => ({ info: a.info, sessionId: a.sessionId, owesReport: a.owesReport, ...(a.pendingSeed ? { seed: a.pendingSeed } : {}), ...(a.meterStored ? { meter: a.meterStored } : {}) })),
       stoppedByPerson: [...this.states].filter(([id, st]) => st.stoppedByPerson && this.agents.has(id)).map(([id]) => id),
       agentMessages: this.agentMessages,
       ...this.storedAsk(),
@@ -752,8 +754,13 @@ export class Conversation implements AgentHost, TeamActions {
   claudePath(): string | null {
     return this.host.claudePath();
   }
-  scratchDir(_agent: Agent): string | undefined {
-    return this.host.scratchDir?.(this.meta.id);
+  /** Agents are stored and restored in creation order, including archived helpers. */
+  private agentIndex(agent: Agent): number {
+    return [...this.agents.keys()].indexOf(agent.id);
+  }
+
+  scratchDir(agent: Agent): AgentScratch | undefined {
+    return this.host.scratchDir?.(this.meta.id, this.agentIndex(agent));
   }
   processScope(agent: Agent): ProcessScope | undefined {
     return this.host.processScope?.(this.meta.id, agent.id, agent.name);
@@ -1374,6 +1381,7 @@ export class Conversation implements AgentHost, TeamActions {
         a.info.archived = now;
         this.host.agentChanged(this, a);
         this.host.agentProcessesEnded?.(this.meta.id, a.id);
+        this.host.agentArchived?.(this.meta.id, this.agentIndex(a));
       }
       if (this.archivedAgent(a)) archived.push(name);
     }
@@ -1794,7 +1802,7 @@ export class Conversation implements AgentHost, TeamActions {
       if (a.live && since !== undefined) facts.push(`for ${duration(awake - since)}`);
       else if (a.info.endedAt) facts.push(`ended ${duration(now - a.info.endedAt)} ago`);
       if (a.info.usage.context > 0) facts.push(`${Math.round(a.info.usage.context / 1000)}k ctx`);
-      if (a.info.usage.costUsd > 0) facts.push(`$${a.info.usage.costUsd.toFixed(2)}`);
+      if (a.info.usage.costUsd > 0) facts.push(costFact(a.info.usage));
       facts.push(`${a.info.effort} effort`);
       if (by) facts.push(`started by ${by}`);
       const on = mixed ? ` on ${this.host.backendLabel?.(this.backendId(a)) ?? this.backendId(a)}` : '';

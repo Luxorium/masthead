@@ -16,6 +16,11 @@ export interface StoredAgent {
   owesReport: boolean;
   /** The task of an agent that never got to start, so it is not lost if it is woken later. */
   seed?: string;
+  /**
+   * The running totals (cost, output tokens) its program last reported for `sessionId`, so a resumed
+   * session's are counted once (runtime/meter.ts). Since 0.3.0; absent before, when costs were summed per process.
+   */
+  meter?: { cost?: number; output?: number };
 }
 
 export interface StoredConversation {

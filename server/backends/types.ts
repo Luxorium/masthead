@@ -173,10 +173,15 @@ export interface Session {
   readonly ended: Promise<void>;
 }
 
-/** `context` is the current size (absolute); `output` is tokens added since the last update; `costUsd` is this session's total so far. */
+/**
+ * `context` is the current size (absolute); `output` is tokens added since the last update. `outputTotal`
+ * (instead of `output`) and `costUsd` are the session's running totals as the program counts them, which a
+ * resumed session goes on from: the runtime adds only their growth (runtime/meter.ts).
+ */
 export interface UsageUpdate {
   context?: number;
   output?: number;
+  outputTotal?: number;
   costUsd?: number;
 }
 
@@ -189,6 +194,8 @@ export interface TurnResult {
   /** How the backend classed an API error, e.g. 'rate_limit'. The runtime decides what a usage limit is. */
   apiError?: 'rate_limit' | (string & {});
   interrupted: boolean;
+  /** The program made no model request for it (Claude Code's num_turns 0, e.g. a resume reporting a background command that a stop ended): not counted as a turn. */
+  empty?: boolean;
 }
 
 /** Neutral events: an adapter reports what happened; it never builds protocol Items or UI text. */

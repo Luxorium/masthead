@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION } from '../shared/protocol.js';
 import { App } from './app/app.js';
 import { UsageError, commandPort, onPath, openSignedIn, parseCommand, parseDevWebPort, parsePort, serverProves, signInDir, signInUrl, unitPortFrom, type Opener } from './cli.js';
-import { DATA_DIR, DEFAULT_PORT, LOG_FILE, mastheadCommand, SECRET_FILE } from './paths.js';
+import { DATA_DIR, DEFAULT_PORT, HOME, LOG_FILE, mastheadCommand, SECRET_FILE } from './paths.js';
 import { isPrivate, loadSecret, readSecret } from './transport/auth.js';
 import { serve } from './transport/http.js';
 import { chooseTarget, startRemote } from './transport/remote.js';
@@ -15,6 +15,8 @@ import { RemoteAccess, targetUrl } from './remote/access.js';
 import { tailscaleFor } from './remote/tailscale.js';
 import { serviceFor, ServiceError, systemDeps } from './service/index.js';
 import { serviceUsage, tmpInfo } from './service/usage.js';
+import { scratchRoots } from './service/scratch.js';
+import { scratchUsageForRoots } from './service/scratch-size.js';
 import { statusSummary } from './service/common.js';
 import { Awake, awakeCommand } from './service/awake.js';
 import { lastStopNotice, takeLastStop } from './service/laststop.js';
@@ -159,6 +161,7 @@ async function serviceCommand(p: number): Promise<void> {
 
 /** `masthead doctor`: one line per check, exit 1 when something is wrong. */
 async function doctorCommand(p: number): Promise<void> {
+  const { root, legacy } = scratchRoots(process.platform, process.env, HOME, DATA_DIR);
   const checks = await doctor({
     platform: process.platform,
     nodeVersion: process.versions.node,
@@ -191,6 +194,8 @@ async function doctorCommand(p: number): Promise<void> {
       const c = awakeCommand(process.platform, process.pid);
       return { cmd: c?.cmd ?? null, found: c ? onPath(c.cmd, process.env, process.platform, existsSync) : false };
     },
+    scratchRoot: root,
+    scratch: () => scratchUsageForRoots(root, legacy),
   });
   if (process.argv.includes('--json')) console.log(JSON.stringify(checks, null, 2));
   else console.log(formatChecks(checks));

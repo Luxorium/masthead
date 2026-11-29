@@ -1,4 +1,5 @@
-import { scratchEnv } from '../service/scratch.js';
+import { scratchEnv, type AgentScratch } from '../service/scratch.js';
+import { markLegacyUsage, UsageMeter, type Meter } from './meter.js';
 import { randomUUID } from 'node:crypto';
 import { exitReason } from '../backends/exitreason.js';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
@@ -61,7 +62,7 @@ export interface AgentHost {
   /** Stores an image from a tool result; optional until the blob store is wired. */
   storeImage?(agent: Agent, data: string, mediaType: string): { ref: unknown } | { error: string };
   /** The conversation's scratch folder (its TMPDIR); undefined when there is none. */
-  scratchDir?(agent: Agent): string | undefined;
+  scratchDir?(agent: Agent): AgentScratch | string | undefined;
   /** Linux service: the group the agent's next process runs in (service/scopes.ts); undefined elsewhere. */
   processScope?(agent: Agent): ProcessScope | undefined;
   /** The agent ended: what its programs left running goes too. */
@@ -160,7 +161,8 @@ export class Agent {
   private closing = false;
   /** Settles when the current process has fully exited; a resume waits for it. */
   private exited: Promise<void> | null = null;
-  private costBefore = 0;
+  /** The running totals its program last reported, so a resumed session's are counted once (meter.ts). */
+  private meter: UsageMeter;
   private openTools = new Map<string, Item & { kind: 'tool' }>();
   private draft: Draft | null = null;
   private draftTimer: NodeJS.Timeout | null = null;
@@ -228,12 +230,19 @@ export class Agent {
   constructor(
     readonly info: AgentInfo,
     private host: AgentHost,
-    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null } = {},
+    opts: { sessionId?: string | null; owesReport?: boolean; seed?: Content | null; meter?: Meter | null } = {},
   ) {
     this.sessionId = opts.sessionId ?? null;
     this.owesReport = opts.owesReport ?? false;
     this.seed = opts.seed ?? null;
-    this.costBefore = info.usage.costUsd;
+    // meter: undefined for a new agent; null for one saved before 0.3.0 (its figures were summed per process).
+    this.meter = new UsageMeter(opts.meter === undefined ? {} : opts.meter, this.sessionId);
+    if (opts.meter === null) markLegacyUsage(info.usage, info.backend);
+  }
+
+  /** The program's running totals to store with the agent (meter.ts); undefined while it holds a pre-0.3.0 figure. */
+  get meterStored(): Meter | undefined {
+    return this.meter.stored;
   }
 
   get id(): string {
@@ -501,7 +510,9 @@ export class Agent {
     this.clearBackground();
     this.closing = false;
 
-    const tmpDir = this.host.scratchDir?.(this);
+    const scratch = this.host.scratchDir?.(this);
+    const tmpDir = typeof scratch === 'string' ? scratch : scratch?.tmp;
+    const sharing = typeof scratch === 'object' ? scratch : undefined;
     // A backend with a process per session (Claude Code) runs it in a group of its own where there is one.
     const scope = backend.caps.sessionEnv ? this.host.processScope?.(this) : undefined;
     const memoryWindow = this.host.memoryWindow?.(this);
@@ -515,8 +526,8 @@ export class Agent {
           effort: this.info.effort,
           cwd: this.host.cwd,
           env: tmpDir && backend.caps.sessionEnv ? scratchEnv(tmpDir) : {},
-          ...(tmpDir ? { dirs: [tmpDir] } : {}),
-          instructions: systemAppend({ tier: this.tier, name: this.name, parentName: this.host.parentName(this), settings, effort: this.info.effort, tmpDir, tmpIsEnv: backend.caps.sessionEnv, caps: { efforts: backend.caps.efforts, background: backend.caps.background, midTurnDelivery: backend.caps.midTurnDelivery } }),
+          ...(tmpDir ? { dirs: [tmpDir, ...(sharing ? [sharing.shared, ...(sharing.legacy ? [sharing.legacy] : [])] : [])] } : {}),
+          instructions: systemAppend({ tier: this.tier, name: this.name, parentName: this.host.parentName(this), settings, effort: this.info.effort, tmpDir, sharedDir: sharing?.shared, legacyDir: sharing?.legacy, tmpIsEnv: backend.caps.sessionEnv, caps: { efforts: backend.caps.efforts, background: backend.caps.background, midTurnDelivery: backend.caps.midTurnDelivery } }),
           tools: this.toolsForSession(),
           canAskPerson: this.isLead,
           permissionMode: settings.permissionMode,
@@ -621,6 +632,7 @@ export class Agent {
 
   private onSessionStarted(id: string): void {
     this.freshRetried = false;
+    this.meter.sessionStarted(id);
     if (this.sessionId !== id) {
       this.sessionId = id;
       this.seed = null;
@@ -653,8 +665,9 @@ export class Agent {
 
   private onUsage(u: UsageUpdate): void {
     if (typeof u.output === 'number') this.info.usage.output += u.output;
+    if (typeof u.outputTotal === 'number') this.meter.apply(this.info.usage, 'output', u.outputTotal);
     if (typeof u.context === 'number') this.info.usage.context = u.context;
-    if (typeof u.costUsd === 'number') this.info.usage.costUsd = this.costBefore + u.costUsd;
+    if (typeof u.costUsd === 'number') this.meter.apply(this.info.usage, 'cost', u.costUsd);
     this.host.agentChanged(this);
   }
 
@@ -668,7 +681,6 @@ export class Agent {
     }
     this.session = null;
     this.afterTurn = [];
-    this.costBefore = this.info.usage.costUsd;
     this.setDraft(null, true);
     this.closeOpenTools();
     this.inTurn = false;
@@ -720,6 +732,7 @@ export class Agent {
   }
 
   private handleResult(r: TurnResult): void {
+    if (r.empty) return; // a backend notice answered no message and did no model work
     // Messages kept back during the turn (a backend without mid-turn delivery) go out now; they are still
     // unanswered, so the run goes on into the turn they start.
     const later = this.afterTurn.splice(0);

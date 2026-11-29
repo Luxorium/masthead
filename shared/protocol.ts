@@ -227,6 +227,13 @@ export interface AgentUsage {
    * reports cost only when a turn finishes, so that turn's cost was never received. Absent = complete.
    */
   costPartial?: boolean;
+  /**
+   * costUsd was summed by Masthead before 0.3.0, which counted a resumed session's cost again for each
+   * process it started, so it may be too high. Masthead did not store enough history to recover it.
+   */
+  costOld?: boolean;
+  /** Older Codex output figures may also include usage counted on earlier resumes. */
+  outputUncertain?: boolean;
   turns: number;
 }
 

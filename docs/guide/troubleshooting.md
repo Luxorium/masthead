@@ -25,6 +25,8 @@ Open a terminal and run `masthead doctor`. It checks your set-up and prints one 
 | **SDK private binary** | A `[WARN]`, not a failure: an unused private copy of Claude Code was installed with Masthead. Harmless, but you can reinstall without it: run the install command from [Installing Masthead](installing.md) again (it includes `--os=none --cpu=none`). |
 | **Keep awake** | The tool that keeps the computer awake was not found, so it may sleep while agents work. On Linux: "Install systemd (systemd-inhibit), or keep the computer awake yourself". See [Keeping the computer awake](keeping-awake.md). |
 | **Log file** | Never a problem: where Masthead's own log is and how big it is (see [Masthead's own log](#mastheads-own-log) below). "made on the next start" means Masthead has not run since it was installed or updated. |
+| **Agent temporary folder path** | A `[WARN]` when the path is too long for browsers and other programs that make local sockets. Use the shorter on-disk cache path suggested by doctor. |
+| **Scratch folders** | How much the agents' scratch folders hold (their temporary files and browser profiles), and the three largest chats. A `[WARN]` past 5 GB. A chat's folder goes when you delete the chat, and when Masthead starts once the chat has been idle 7 days; delete chats you no longer need, or remove a chat's folder (the fix line names where they are) when none of its agents is working. |
 
 ## Common problems
 

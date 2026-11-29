@@ -142,3 +142,10 @@ Check the settings the run actually uses. Live runs made before the profile fix 
 ## Related pages
 
 [Tests](Source-Tests.md) · [Backend interface](Backend-Interface.md) · [server/backends/claude/](Source-Backend-Claude.md) · [server/backends/codex/](Source-Backend-Codex.md) · [server/backends/fake/](Source-Backend-Fake.md)
+
+
+## Claude Code `test/costs.live.ts`
+
+Run `node --import tsx test/costs.live.ts` with Claude Code signed in and able to run Haiku.
+This uses one short Haiku turn and two resumes, verifying that three CLI processes retain one Claude
+Code session id and that Masthead's agent total agrees with the SDK result after each turn.

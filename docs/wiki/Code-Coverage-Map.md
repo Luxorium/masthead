@@ -90,6 +90,8 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `server/service/systemd.ts` | [Service](Source-Service.md): [systemd.ts](Source-Service.md#systemdts) | [Platforms](Platforms.md#background-service) |
 | `server/service/laststop.ts` | [Service](Source-Service.md#laststopts) | |
 | `server/service/scratch.ts` | [Service](Source-Service.md#scratchts) | [Security model](Security-Model.md#in-short-how-masthead-stays-safe) |
+| `server/runtime/meter.ts` | [Usage meter](Source-Runtime.md#usage-meter) | [Storage](Storage-on-Disk.md#format-2) |
+| `server/service/scratch-size.ts` | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) | [Service](Source-Service.md#scratchts) |
 | `server/service/usage.ts` | [Service](Source-Service.md#usagets) | |
 | `server/service/scopes.ts` | [Service](Source-Service.md#scopests) | [Platforms](Platforms.md#agents-programs-in-their-own-groups), [Agent life cycle](Agent-Life-Cycle.md#9-stop-end-dispose), [Doctor](Source-Doctor.md) |
 | `server/service/logfile.ts` | [Service](Source-Service.md#logfilets) | [server/paths.ts](Source-Paths.md), [Platforms](Platforms.md#background-service) |
@@ -314,13 +316,16 @@ Every source file of Masthead 0.2.0 and the wiki page and section that explains 
 | `test/service-health.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md) |
 | `test/restart.test.ts` | [Restarting the app](Walkthrough-Restarting-the-App.md#the-leads-turn-after-a-restart) | [Tests](Source-Tests.md) |
 | `test/review-restart.test.ts` | [Runtime](Source-Runtime.md#every-rule-kept-from-01x-and-where-it-lives-now) | [Tests](Source-Tests.md) |
+| `test/costs.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Usage meter](Source-Runtime.md#usage-meter) |
 | `test/scratch-app.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scratchts) |
+| `test/scratch-size.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [masthead doctor](Source-Doctor.md#scratch-folder-sizes-serverservicescratch-sizets) |
 | `test/scopes.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#scopests) |
 | `test/scopes-runtime.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Agent life cycle](Agent-Life-Cycle.md#8-process-lost), [Service](Source-Service.md#scopests) |
 | `test/codex-scope.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Codex backend](Source-Backend-Codex.md) |
 | `test/scoped.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [server/backends/scoped.ts](Backend-Interface.md#serverbackendsscopedts) |
 | `test/logfile.test.ts` | [Tests](Source-Tests.md#server-tests-npm-test) | [Service](Source-Service.md#logfilets) |
 | `test/restart.live.ts` | [Live tests](Live-Tests.md#claude-code-testrestartlivets) | [Restarting the app](Walkthrough-Restarting-the-App.md) |
+| `test/costs.live.ts` | [Live tests](Live-Tests.md#claude-code-testcostslivets) | |
 | `test/settings.live.ts` | [Live tests](Live-Tests.md#claude-code-testsettingslivets) | |
 | `test/scopes.live.ts` | [Live tests](Live-Tests.md#claude-code-and-systemd-testscopeslivets) | [Service](Source-Service.md#scopests) |
 

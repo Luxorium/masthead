@@ -145,6 +145,8 @@ What each service manager writes and runs is on [server/service](Source-Service.
 - `logFile`: `{ path: LOG_FILE, size }`, the size from `statSync`, null when the file does not exist (every platform);
 - `totalMemory`: `os.totalmem()`.
 
+- Current and legacy scratch roots for the size check, plus the current root for the Unix temporary path length warning.
+
 With `--json` anywhere in the arguments it prints the checks as a JSON array (2-space indent); otherwise `formatChecks()`. It exits with `doctorExitCode()`: 0 when every check is ok (warnings count as ok), else 1.
 
 ## Control flow of open

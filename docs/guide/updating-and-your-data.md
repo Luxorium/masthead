@@ -109,3 +109,21 @@ the program they started on. An agent whose saved memory belongs to the other pr
 once.
 
 Making a backup first (above) is still the safest way back.
+
+
+## Temporary files and reported cost
+
+Every agent gets a short on-disk folder for its temporary files, downloads and browser profiles.
+Agents can pass files through their chat's shared folder. Masthead removes an agent's temporary
+folder when it is archived. Move files you want to keep into your working folder before archiving
+an agent or deleting the chat. Existing scratch files stay at their old paths.
+
+New scratch files are under `~/.cache/mh` on Linux (or `$XDG_CACHE_HOME/mh`),
+`~/Library/Caches/mh` on macOS, and `%LOCALAPPDATA%\Masthead\Cache\s` on Windows.
+A custom `MASTHEAD_DATA_DIR` places scratch under its `s` subfolder. Masthead deletes scratch with
+its chat and sweeps inactive chats after seven days if their files have not changed.
+`masthead doctor` reports scratch size and warns when the path would prevent a browser from starting.
+
+With **Show team controls** enabled, the Team panel shows the chat's reported cost estimate. For
+subscription users this is an estimate of what the same usage would cost. Codex does not report
+a dollar amount. Older recordings and interrupted turns can leave the estimate uncertain.
