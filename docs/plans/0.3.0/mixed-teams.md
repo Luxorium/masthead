@@ -1,6 +1,7 @@
 # 0.3.0: mixed teams
 
-Status: design, 2026-11-28, by hotel, on branch `work/mixed-teams`. A **mixed team** is one team profile
+Status: built, 2026-11-28, by hotel, on branch `work/mixed-teams` (design accepted by the lead with the
+additions in §7). A **mixed team** is one team profile
 whose levels run on different agent programs: for example a Claude Code main assistant with Codex
 helpers, or a Codex main assistant with Claude Code helpers. Deferred from 0.2.1
 ([0.2.1 plan](../0.2.1/README.md#deferred)).
@@ -128,7 +129,7 @@ for a person with one program.
 - **Browser** (`scripts/ci-e2e.mjs`): make a mixed team with the second fake program on level 2, start a
   chat, spawn a helper, see it run on the second program; with the second program missing, the level note
   shows and the main assistant still answers.
-- **Live**: `test/mixed-team.live.ts`, both ways (Claude Code Haiku lead with a Codex helper on the
+- **Live**: `test/mixed-team.live.ts` (run: `node --import tsx test/mixed-team.live.ts`), both ways (Claude Code Haiku lead with a Codex helper on the
   cheapest Codex model, and a Codex lead with a Claude Code Haiku helper), each through the real App; every
   Codex thread it makes is deleted afterwards. `npm run test:live` as required.
 
@@ -148,13 +149,51 @@ for a person with one program.
 - Tests as in §4; docs: `docs/guide/teams-and-agent-programs.md` and the wiki pages for team profiles,
   team rules, thinking effort, permissions, backend interface, storage, the source pages touched.
 
-## 6. Open questions
+## 6. Going back to 0.2.x
 
-1. No version bumps for the optional fields (§3), to keep a downgrade to 0.2.x working. The alternative is
-   storage format 3 and `usage.json` version 2, at the cost of 0.2.x refusing every chat after an update.
-2. Should a main assistant follow its level to another program in chats already started (a fresh session
-   on the new program, its memory lost) instead of keeping its program? This design keeps it.
-3. Should Masthead offer a ready-made mixed team when both programs are ready? Not done: it would change
+Nothing is rewritten in a way 0.2.x cannot read (§3). What a downgrade does:
+
+- **Chats** open as before. 0.2.x ignores `AgentInfo.backend` and looks each agent's program up by its
+  level at every start, as it always did. A mixed team's chat therefore still runs level by level on the
+  programs its levels name.
+- An agent whose **level was moved to another program after it started** is resumed by 0.2.x on the
+  level's new program, with its old model and session: the resume fails, it starts afresh, and if its model
+  does not exist on that program it fails.
+- Chats of a **deleted Codex team** run on Claude Code again (the 0.2.x behaviour this branch fixes).
+- 0.2.x's **team editor** will not save a mixed team ("Every level of a team uses the same agent program
+  for now") until every level uses one program, and lists the team as unusable while any of its levels'
+  programs is not ready.
+- 0.2.x drops `leanNoticeDone` when it next saves the settings, so after coming back to 0.3.0 the
+  connected-services notice can show once more (only if a second level still leaves services out).
+- `usage.json`: 0.2.x ignores `backend` on each notice.
+
+## 7. Decisions after review (lead, 2026-11-28)
+
+1. No version bumps (§3), with tests that load real 0.2.1 files: `test/fixtures/v0.2.1/` was written by
+   0.2.1's own code (commit 7acb504) on its fake backend: four chats (Claude, Codex, a deleted Codex team,
+   a hand-made mixed team), `settings.json` and `usage.json`; `test/mixed-team.test.ts` loads them and
+   sends a 0.2.1 page's hello and settings patch.
+2. The main assistant keeps its program in chats already started; the editor says so in one line when
+   the main assistant's program is changed.
+3. `masthead doctor` reports each program a saved team uses: found or not, version, and signed in as far
+   as its CLI says (Codex detected as the server does at start). A program no team uses is a note; used
+   only by helper levels, a warning; a team's main assistant's program not usable, a failure.
+4. The team panel, its preview and `list_agents` name each agent's program in a mixed team only.
+5. The renamed words are used everywhere the person sees them; the guide keeps the old ones once.
+6. A one-time notice outside the settings for saved teams whose second level still leaves out connected
+   services (the default before 0.2.1): "Let them use connected services" or "Keep as it is", remembered in
+   `leanNoticeDone`. Nothing changes without a click.
+7. Not done here: recovery from a Codex app-server that died (another builder). The hook is
+   `CodexBackend.ensureServer()`'s exit handling in `server/backends/codex/index.ts`, which calls `lost()`
+   on every open session; a restart-and-resume would start there.
+
+## 8. Open questions
+
+1. Should Masthead offer a ready-made mixed team when both programs are ready? Not done: it would change
    what people see by default.
-4. `masthead doctor` checks only Claude Code. A Codex check for teams that use Codex fits here but is not
-   needed for mixed teams to work; left for later unless asked.
+2. A new level added in the editor still leaves out connected services by default (`addLevel()`, every
+   level after the first), unlike the built-in teams since 0.2.1, where only the third level on does. A
+   one-line change, left as it is because it changes a default.
+3. A running session keeps the team tools it was launched with: when a level's program changes, the
+   `effort` choices of the level above follow at its next launch (the conversation still refuses a level
+   the target's program lacks).
