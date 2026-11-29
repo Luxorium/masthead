@@ -605,6 +605,21 @@ test('codex restart: a server that dies at start: two tries with a back-off, the
   await backend.dispose();
 });
 
+test('codex: a session without an environment of its own starts the app-server with the backend\'s (also after an end)', async () => {
+  const fake = new FakeCodex();
+  const envs: Array<Record<string, string | undefined>> = [];
+  const backend = new CodexBackend({ path: '/fake/codex', dataDir: mkdtempSync(join(tmpdir(), 'masthead-codex-test-')), runCli: fake.runCli, spawnAppServer: (p, a, env) => (envs.push(env), fake.spawnAppServer(p, a, env)), env: { MARK: 'backend' }, log: () => {} });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna', env: {} }), r);
+  s.send('a', 'Reply with exactly the word ONE');
+  await done(r);
+  fake.server.exit('gone');
+  s.send('b', 'Reply with exactly the word TWO');
+  await done(r, 2);
+  assert.deepEqual(envs.map((e) => e.MARK), ['backend', 'backend']);
+  await backend.dispose();
+});
+
 test('codex: the app-server dying while it first starts fails the session with a plain message', async () => {
   const { r } = await session({}, undefined, { dieAtStart: 1 });
   await r.until('failed', () => r.exitedWith !== null, 5000);

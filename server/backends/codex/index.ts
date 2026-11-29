@@ -8,8 +8,8 @@
  * at one however large the team. If it ends without Masthead asking, nothing of its output reaches any chat:
  * agents that were working get one short notice, the process is started again (with a back-off, giving up
  * after repeated ends) and their threads are reopened and carried on once; idle agents' threads are reopened
- * when next needed (see serverEnded). Its environment is the one given to the first open() after a start
- * (threads cannot have their own); Masthead gives every session the same environment anyway.
+ * when next needed (see serverEnded). Its environment is the backend's own, or a session's when it brings
+ * one (threads cannot have their own; the runtime gives Codex sessions none).
  *
  * What Codex lacks next to Claude Code, as caps say:
  * - effort changes apply from the agent's next turn (`turn/start` carries the effort), not mid-turn;
@@ -249,11 +249,15 @@ export class CodexBackend implements Backend {
 
   // ---- used by sessions ----
 
-  /** Starts the shared app-server (with a freshly rebuilt catalogue) if it is not running. */
+  /**
+   * Starts the shared app-server (with a freshly rebuilt catalogue) if it is not running. A session without
+   * an environment of its own (the runtime gives Codex sessions none: `{}`) starts it with the backend's,
+   * so a server started again by an agent after an end runs like the first one.
+   */
   ensureServer(env: Record<string, string | undefined>): Promise<Server> {
     if (this.disposed) return Promise.reject(new Error('The Codex backend was shut down.'));
     if (!this.server) {
-      const p = this.startServer(env);
+      const p = this.startServer(Object.keys(env).length > 0 ? env : this.env);
       this.server = p;
       p.catch(() => {
         if (this.server === p) this.server = null;
