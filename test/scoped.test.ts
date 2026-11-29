@@ -273,6 +273,10 @@ test('scoped start: stop before systemd-run even has a pid ends the stand-in at 
   assert.deepEqual(kills, []);
   assert.deepEqual(calls, ['wrap claude ', 'stop']);
   assert.equal(spawned.length, 1);
+  // Node then reports the failed spawn (an 'error', no 'exit'): the stand-in has ended once already.
+  a.emit('error', new Error('spawn systemd-run EAGAIN'));
+  a.exit(-11);
+  assert.deepEqual(ended, [[null, 'SIGTERM']], 'exit is emitted once');
 });
 
 test('scoped start: the service variables are removed from an agent\'s environment', () => {

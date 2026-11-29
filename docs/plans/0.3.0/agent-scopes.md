@@ -4,6 +4,37 @@ Written 2026-11-28 by papa, on branch `work/agent-scopes`. Background: the real 
 `docs/plans/0.2.1/README.md` (an out-of-memory kill of two browser processes stopped the whole
 `masthead.service`), listed there under "Deferred".
 
+## Changes after the lead's answers (2026-11-28), as built
+
+- **Agent-life, not process-run.** Today the main assistant's process stays up between the person's
+  messages, and a program that left its process group outlives even that process (until the service
+  stops). So what a run leaves behind is tied to the **agent**: it is stopped when the agent ends (done,
+  failed, stopped), is archived, its chat is deleted, or Stop on the main assistant / Stop all is pressed.
+  Kept scopes after a restart join the same set (6 h if the agent is not woken).
+- **Stop all reaches the main assistant's strays.** Stop on the lead only interrupts it, so its own scope
+  keeps running; programs in that scope that no longer descend from its program (daemonized, `setsid`,
+  `nohup … &` after the shell ended) get SIGTERM, then SIGKILL after 3 s. Its MCP servers and the commands
+  it tracks are its descendants and stay (`strays()` in scopes.ts).
+- **Never fail because of scopes.** systemd-run execs `/bin/sh -c 'printf go >&3; exec "$0" "$@" 3>&-'`
+  inside the scope; nothing is passed on until "go" arrives. If systemd-run exits first or "go" does not
+  come within 3 s, the program starts the old way (backends/scoped.ts), logged once, scopes rest 10 min.
+- **Only the unit's main process is the service** (`SYSTEMD_EXEC_PID`): a Masthead started from a shell
+  inside some service inherits its `INVOCATION_ID`. The same guard now protects the last-stop marker.
+- **Journal.** Agents' programs never inherited Masthead's stdout/stderr (they are pipes, with a 4 KB tail
+  kept per program), but they did inherit `JOURNAL_STREAM`, `INVOCATION_ID` and friends, and programs
+  that log natively were attributed to the service by cgroup. Now those variables are removed from agent
+  programs' environment and their native lines are attributed to their scope. Each scope adds 1–4 lines
+  of its own (started, consumed, out of memory). Masthead's own lines also go to `<data folder>/masthead.log`
+  (1 MB, one older file kept), shown by the doctor.
+- **Doctor memory** is `memory.stat` `anon` (programs' own memory, not page cache), naming the largest
+  programs (service) or agents (scopes).
+- **Restart line**: an agent cut off by a restart (and the lead) gets one short line with its next
+  message: "(Masthead restarted: programs you had left running were stopped.)" or "…are still running.)".
+- **Codex**: only the app-server's scope and stop; `exitReason()` (backends/exitreason.ts) is exposed as
+  `AppServerProcess.exitReason()` for the branch that owns the app-server's exit handling. It should be
+  called from the `proc.onExit` callback in `CodexBackend.startServer()` (codex/index.ts), before
+  `serverLost()`, to word the notice and decide on a restart.
+
 ## The problem
 
 Every agent's processes (Claude Code, the commands it runs, its MCP servers and browsers) live in

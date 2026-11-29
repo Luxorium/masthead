@@ -32,7 +32,12 @@ test('last stop: the marker is read once, and only under systemd', () => {
     writeFileSync(join(dir, LAST_STOP_FILE), 'oom-kill killed TERM 2\n');
     assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir }), null, 'not a systemd service: left alone');
     assert.ok(existsSync(join(dir, LAST_STOP_FILE)));
-    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' })?.result, 'oom-kill');
+    // A Masthead started from a shell inside the service inherits INVOCATION_ID; it is not the unit's main process.
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x', SYSTEMD_EXEC_PID: '41' }, 42), null, 'not the main process: left alone');
+    assert.ok(existsSync(join(dir, LAST_STOP_FILE)));
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x', SYSTEMD_EXEC_PID: '42' }, 42)?.result, 'oom-kill');
+    writeFileSync(join(dir, LAST_STOP_FILE), 'oom-kill killed TERM 2\n');
+    assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' })?.result, 'oom-kill', 'an older systemd without SYSTEMD_EXEC_PID');
     assert.ok(!existsSync(join(dir, LAST_STOP_FILE)), 'removed after reading');
     assert.equal(takeLastStop({ XDG_RUNTIME_DIR: dir, INVOCATION_ID: 'x' }), null);
   } finally {

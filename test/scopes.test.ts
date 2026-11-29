@@ -297,6 +297,13 @@ test('scopes: stop() stops the scope at once, then resets it', async () => {
   run.stop();
   await flush();
   assert.deepEqual(f.calls, [`systemctl --user stop ${unit}`, `systemctl --user reset-failed ${unit}`]);
+  // Its program then exits, a second stop comes, the agent ends: the stopped scope is not stopped again.
+  run.exited();
+  run.stop();
+  await flush();
+  sc.agentEnded('chat-1', 'ag-1');
+  await flush();
+  assert.deepEqual(f.calls, stopped(unit), 'not a leftover: stopped once');
 });
 
 test('scopes: Stop all in a chat stops the leftovers of that chat only', async () => {
@@ -641,6 +648,8 @@ test('scopes: strays: what descends from the agent program stays; what left it g
   const two = (p: number) => (p === 201 ? MASTHEAD : parentOf(p));
   assert.deepEqual(strays([200, 201, 300], two, MASTHEAD), [], 'two candidates: touch nothing');
   assert.deepEqual(strays([], parentOf, MASTHEAD), []);
+  // 400 ended between reading cgroup.procs and its /proc/<pid>/stat: its parent cannot be read, so it is left alone.
+  assert.deepEqual(strays([200, 201, 400, 300], parentOf, MASTHEAD), [300]);
 });
 
 function strayDeps(f: Fake, withKill = true) {

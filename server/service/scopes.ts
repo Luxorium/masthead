@@ -192,10 +192,13 @@ export type ScopeSupport = { on: true; service: string } | { on: false; why: str
  * process (INVOCATION_ID); pure cgroup v2; this process is a user service; and systemd-run can make a
  * scope here (one probe that runs `true`).
  */
-export function scopeSupport(platform: NodeJS.Platform, env: Record<string, string | undefined>, deps: Pick<ScopeDeps, 'readFile' | 'exists' | 'runSync' | 'random'>, instance: string): ScopeSupport {
+export function scopeSupport(platform: NodeJS.Platform, env: Record<string, string | undefined>, deps: Pick<ScopeDeps, 'readFile' | 'exists' | 'runSync' | 'random' | 'pid'>, instance: string): ScopeSupport {
   if (platform !== 'linux') return { on: false, why: `not used on ${platform}` };
   if (env.MASTHEAD_AGENT_SCOPES === 'off') return { on: false, why: 'switched off with MASTHEAD_AGENT_SCOPES=off' };
   if (!env.INVOCATION_ID) return { on: false, why: 'Masthead is not running as a systemd service' };
+  // A Masthead started from a shell inside some service inherits its variables: only the unit's own main
+  // process is the service (SYSTEMD_EXEC_PID, systemd 248 and later).
+  if (env.SYSTEMD_EXEC_PID && Number(env.SYSTEMD_EXEC_PID) !== (deps.pid ?? process.pid)) return { on: false, why: 'Masthead was started from inside another service, not as one' };
   if (!deps.exists('/sys/fs/cgroup/cgroup.controllers')) return { on: false, why: 'the system does not use cgroup v2 only' };
   let cgroup = '';
   try {
