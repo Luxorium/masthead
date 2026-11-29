@@ -76,7 +76,7 @@ This page explains the machine for someone reading the code for the first time. 
 | `Input { from: 'agent' \| 'person' \| 'masthead' }` | Something is about to be delivered. Emits `send`; a person's input during a pause sets `pause.personWoke`. It does not change the phase. | Yes: `deliverTo()` and `userSend()`. |
 | `TurnStarted` | A turn began. | No: the runtime's `turnStarted()` sets status `running` (unless paused), which arrives as `Status`. |
 | `TurnEnded { text, error?, interrupted, usageLimit? }` | A turn ended. | Yes: `turnEnded()`. |
-| `ProcessLost { error, usageLimit? }` | The process died, or could not be started. | Yes: `processLost()`. |
+| `ProcessLost { error, usageLimit?, brief? }` | The process died, or could not be started. `brief` (a program gone at launch) replaces `error` in the parent's report; the notice and the end keep `error`. | Yes: `processLost()`. |
 | `Asked { from }` | It sent `send_message` with `wait` to `from`. | Yes: `message()`. |
 | `AnswerArrived` | A message from the agent it waits on, or from the person, arrived. | Yes: `message()`, `userSend()`, both with `busy: true`. |
 | `RecipientTurnEnded { recipientIsLead, interrupted }` | The agent it waits on finished a turn. | Yes: `checkWaitsOn()`. |

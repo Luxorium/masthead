@@ -175,7 +175,8 @@ Nothing is rewritten in a way 0.2.x cannot read (§3). What a downgrade does:
   `backend` would launch the old program with the new program's model on every message.
   `storedProgram()` (`restore()`) moves a lead to its level's program when its model is the level's and its
   stored program is not; in 0.3.0 itself a lead whose level moved keeps its old program's model, so this
-  never matches. Its `sessionId` is kept: a session 0.2.x started there resumes; one from the old program is
+  never matches. The level is the settings', else the one in the chat's copy of its team (0.2.x kept the
+  copy up to date, so a team switched there and then deleted is covered). Its `sessionId` is kept: a session 0.2.x started there resumes; one from the old program is
   not found, and the lead starts fresh once (the runtime's existing retry, both programs report a missing
   session). Model lists are not used: they are read after start-up, and 0.2.x's rule (a lead always gets
   its level's model) is what marks the case.

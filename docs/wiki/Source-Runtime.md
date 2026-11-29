@@ -22,12 +22,12 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `itemChanged(agent, item)`, `draftChanged(agent, draft)`, `rateLimit(notice)` | Change notifications. | Passed up to the app. |
 | `askPermission(agent, ask)` | An approval or question from the backend. | Feeds `ApprovalOpened`/`ApprovalClosed` around the app's request (approval time does not count toward the run-time limit). |
 | `turnEnded(agent, outcome)` | A turn finished and nothing the agent was sent is still unanswered, or the turn hit the usage limit. Also called when background work still runs. | `TurnEnded` event (`conversation.ts` line 559); reads the lead's context size; reminds or releases agents waiting for this one's answer. |
-| `processLost(agent, message, usageLimit?)` | The process went away without being asked, or a start failed. | Cancels open approvals; `ProcessLost` event (`conversation.ts` line 571). |
+| `processLost(agent, message, usageLimit?, brief?)` | The process went away without being asked, or a start failed. `brief`: what the parent's report says instead (a program gone at launch). | Cancels open approvals; `ProcessLost` event (`conversation.ts` line 803). |
 | `helperNotice?(agent, text)` | Optional. A helper's backend sent `notice(text)` (Codex was started again under it). | The lead's transcript gets it named (`conversation.ts` `helperNotice`). |
 | `backgroundIdle?(agent)` | Optional. Background work ended, the last turn is over, and no new turn started within `BACKGROUND_GRACE_MS`. | `BackgroundIdle` event (`conversation.ts` line 576). |
 | `storeImage?(agent, data, mediaType)` | Optional. Stores an image from a tool result; returns `{ ref }` or `{ error }`. | Stores it as a blob of the conversation, or `{ error: 'images are not stored here' }` when the app has no store. |
 | `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with `backendProblem()`'s reason, or a neutral not-found error (tests use `query`). | `host.backend(agent.tier, backendId(agent))`: the agent's own program (`info.backend`, fixed when it was created; since 0.3.0), else its tier's `backend`; the registry returns undefined for one that is not available. |
-| `backendProblem?(agent)` | Optional (0.3.0). Why this agent's program cannot be used now, as a sentence, for the failure it is given (`noBackend()`). | `Conversation.backendProblem(agent)`: "<Program> is not available on this computer.", without the registry's install or sign-in steps, since the failure also reaches the parent's report. |
+| `backendProblem?(agent)` | Optional (0.3.0). Why this agent's program cannot be used now: `{ person, agents }`, for the failure it is given (`noBackend()`). | `Conversation.backendProblem(agent)`: `person` is the registry's reason with its install or sign-in step; `agents` is "<Program> is not available on this computer.", for the parent's report. |
 | `query?` | Optional test seam: a stand-in for the Agent SDK's `query()`. Only tests set it. | Not set. |
 
 ### `UsageLimit` (line 57)
@@ -132,7 +132,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `ensureProcess()` | 300 | Returns if a start is in progress or a usable process exists. Sets `starting`, notes `generation`, asks the scheduler for a slot (owner = parent id, or the conversation id for the lead), shows `queued` only if the slot was not granted by the next microtask, then waits for `exited`. If the generation changed meanwhile, gives the slot back (unless a newer start or a session now holds it) and does not launch. Otherwise `launch()`; an exception becomes `processLost`. A refused slot: `SlotCancelled` is dropped quietly, anything else (e.g. `TierOff`) goes to `processLost`. |
 | `backendFor()` | 340 | `host.backend?.(this)`; if that gives nothing and `host.query` is set (tests), a `ClaudeBackend` with that `query` and `claudePath()`; otherwise null. There is no silent default. |
 | `markedUnusable()` | 384 | The tier's settings entry when the settings mark it `unusable` (an invalid program name) and the agent runs on that tier's program (or has none recorded); else undefined. An agent kept on another program is not stopped by its tier's mark. |
-| `noBackend()` | 390 | The failure text when no backend can be had: `host.backendProblem?.(this)` (the program's own reason, since 0.3.0), else "No agent backend is available: the program this tier runs on was not found on this machine." |
+| `noBackend()` | 395 | The failure texts when no backend can be had: `host.backendProblem?.(this)` (since 0.3.0: the program's own reason for the person, a short one for the parent's report), else "No agent backend is available: the program this tier runs on was not found on this machine." for both. `launch()` passes `person` as the error and `agents` as `brief`; a compaction refused for it says `person`. |
 | `followsTierModel(settings)` | 398 | True for the lead while its tier stays on the lead's program (or the tier is not found, or the lead has no program recorded). A lead whose tier moved to another program keeps its program and model: its session belongs to that program. |
 | `launch()` | 348 | See below. |
 | `events()` | 431 | The `SessionEvents` given to `backend.open()`; see the table below. |
@@ -163,7 +163,7 @@ flowchart TD
   A[launch] --> A0{"markedUnusable():<br/>tier marked unusable, on this agent's program?"}
   A0 -- yes --> A1["clear unanswered and backlog, release slot,<br/>processLost('This team's … level can't be used: …')"]
   A0 -- no --> B{backendFor}
-  B -- null --> B1["clear unanswered and backlog, release slot,<br/>processLost(noBackend())"]
+  B -- null --> B1["clear unanswered and backlog, release slot,<br/>processLost(noBackend().person, brief: .agents)"]
   B -- backend --> C["tierSettings(settings): lead takes the tier's model<br/>while followsTierModel()"]
   C --> D["effort = autoEffort ? capEffort(effort, ceiling) : ceiling"]
   D --> E["sent = seed (new session only) + backlog; backlog emptied<br/>(a compaction run sends nothing yet and keeps the backlog)"]

@@ -88,7 +88,8 @@ things work differently after going back:
 - **A question card still waiting for your answer** is not shown in 0.2.x: the question stays in the
   chat, so answer it by typing. Answers you gave on cards show there as plain messages.
 
-Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there, and helpers run on
+Back in 0.3.0, a main assistant that 0.2.x moved to another program stays there (also if you removed
+its team since), and helpers run on
 the program they started on. An agent whose saved memory belongs to the other program starts afresh
 once.
 

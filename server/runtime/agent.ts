@@ -40,7 +40,7 @@ export interface AgentHost {
   /** A turn finished and no further input is queued for the agent. */
   turnEnded(agent: Agent, outcome: TurnOutcome): void;
   /** The backend process went away without being asked to. */
-  processLost(agent: Agent, message: string, usageLimit?: UsageLimit): void;
+  processLost(agent: Agent, message: string, usageLimit?: UsageLimit, brief?: string): void;
   /**
    * The agent's background commands have all ended, its last turn is over and the backend did not
    * start a new turn within a short grace time. A host that kept the agent waiting for that work
@@ -58,8 +58,8 @@ export interface AgentHost {
   scratchDir?(agent: Agent): string | undefined;
   /** The backend to run this agent on. Undefined: the agent fails with a neutral not-found error (tests use `query`). */
   backend?(agent: Agent): Backend | undefined;
-  /** Why this agent's program cannot be used now, as a sentence (for the failure it is given). */
-  backendProblem?(agent: Agent): string | undefined;
+  /** Why this agent's program cannot be used now: the person's sentence (with what to do) and a short one for agents. */
+  backendProblem?(agent: Agent): { person: string; agents: string } | undefined;
   /** Starts a Claude Code session in the default backend. Only tests set this. */
   query?: typeof query;
 }
@@ -391,9 +391,10 @@ export class Agent {
     return marked?.unusable && (!this.info.backend || this.info.backend === marked.backend) ? marked : undefined;
   }
 
-  /** Not found, or missing or signed out: said with the program's own reason when the host knows it. */
-  private noBackend(): string {
-    return this.host.backendProblem?.(this) ?? 'No agent backend is available: the program this tier runs on was not found on this machine.';
+  /** Not found, or missing or signed out: the program's own reason when the host knows it (agents get it without the steps). */
+  private noBackend(): { person: string; agents: string } {
+    const none = 'No agent backend is available: the program this tier runs on was not found on this machine.';
+    return this.host.backendProblem?.(this) ?? { person: none, agents: none };
   }
 
   /**
@@ -423,7 +424,8 @@ export class Agent {
       this.unanswered.clear();
       this.backlog = [];
       this.host.scheduler.release(this.tier, this.id);
-      this.host.processLost(this, this.noBackend());
+      const why = this.noBackend();
+      this.host.processLost(this, why.person, undefined, why.agents);
       return;
     }
     const settings = this.host.settings();
@@ -1020,7 +1022,7 @@ export class Agent {
       // Fail at once when no session can be started, instead of reporting a lost process later.
       const marked = this.markedUnusable();
       if (marked) return { ok: false, error: `This team's ${marked.label || 'helper'} level can't be used: ${marked.unusable}` };
-      if (!this.backendFor()) return { ok: false, error: this.noBackend() };
+      if (!this.backendFor()) return { ok: false, error: this.noBackend().person };
       this.ensureProcess();
       const end = Date.now() + 60_000;
       while (this.starting && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
