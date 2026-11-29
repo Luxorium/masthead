@@ -70,6 +70,22 @@ test('codex restart in the app: only the working chat gets one notice; nothing o
   app.shutdown();
 });
 
+test('codex restart in the app: a helper cut off is named in the main chat; the main assistant, only waiting, is not told it was cut off', async () => {
+  const { app, fake, msgs, until, start, lead } = await setup('bypassPermissions');
+  const conv = await start('Call the tool spawn_agent with input {"title":"leaf","task":"HANG"}');
+  const helperTool = () => fake.server.calls('turn/start').some((p) => /HANG/.test(JSON.stringify(p.input)) && !/spawn_agent/.test(JSON.stringify(p.input)));
+  await until('the helper runs its command', helperTool);
+  await new Promise((r) => setTimeout(r, 30));
+  fake.server.exit(STDERR);
+  const leadId = lead(conv)!.id as string;
+  const notices = (mine: boolean) => msgs.filter((m) => m.t === 'item' && m.convId === conv && (m.agentId === leadId) === mine && m.item.kind === 'notice').map((m) => m.item.text as string);
+  await until('named in the main chat', () => notices(true).length > 0);
+  assert.deepEqual(notices(true).map((t) => t.replace(/^\w+/, 'NAME')), ['NAME (leaf): Codex stopped unexpectedly while this agent was working. It is running again, and the agent was asked to carry on.']);
+  await until('in the helper\'s own transcript too', () => notices(false).length > 0);
+  assert.deepEqual(notices(false), ['Codex stopped unexpectedly while this agent was working. It is running again, and the agent was asked to carry on.']);
+  app.shutdown();
+});
+
 test('codex restart in the app: an open approval card is withdrawn, then the turn carries on', async () => {
   const { app, fake, msgs, until, start, items, lead } = await setup('default');
   const conv = await start('Run the shell command `rm -rf build`');

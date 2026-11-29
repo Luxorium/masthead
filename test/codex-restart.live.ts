@@ -209,7 +209,10 @@ try {
   check("the helper's transcript has exactly one 'Codex stopped unexpectedly' notice", helperNotices.filter((x) => STOPPED.test(x.item.text)).length === 1);
   check("the helper's report reached the lead with LIME-DONE", reportsA().some((x) => /LIME-DONE/i.test(x.item.text)));
   check('the lead said LIME-DONE', leadSaysA().some((x) => /LIME-DONE/i.test(x.item.text)));
-  check("A's lead (waiting at the kill, not working) got no such notice", !itemsOf(convA, leadA.id).some((x) => x.item.kind === 'notice' && STOPPED.test(x.item.text)));
+  // The lead was only waiting: it is not told it was cut off, but the main chat names the helper that was.
+  const leadNotices = itemsOf(convA, leadA.id).filter((x) => x.item.kind === 'notice' && STOPPED.test(x.item.text)).map((x) => x.item.text as string);
+  for (const t of leadNotices) log('A lead notice:', t);
+  check("A's main chat names the cut-off helper once (the waiting lead itself was not cut off)", leadNotices.length === 1 && leadNotices[0]!.startsWith(`${helper.name} (`));
   const bNotices = itemsOf(convB).filter((x) => x.item.kind === 'notice' && x.item.ts > killAt);
   for (const n of bNotices) log(`B notice after the kill (${n.item.level}):`, n.item.text);
   check("B's lead (idle at the kill) got no notice", bNotices.length === 0);

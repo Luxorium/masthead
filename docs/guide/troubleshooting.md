@@ -84,7 +84,8 @@ All Codex agents share one Codex program that Masthead runs in the background. I
 Masthead asking (another program stopped it, or the computer ran out of memory), Masthead starts it
 again within a few seconds:
 
-- An agent that was working gets this notice, and is asked to carry on where it was. Something it
+- An agent that was working gets this notice, and is asked to carry on where it was. For a helper,
+  the main chat shows the same line with the helper's name. Something it
   had sent shortly before may be sent to it again, with a note to check before repeating work.
 - A permission card that was open goes away; the agent asks again if it still needs to.
 - Agents that were not working are told nothing; they pick up again the next time they are needed.

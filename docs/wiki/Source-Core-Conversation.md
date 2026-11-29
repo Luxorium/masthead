@@ -147,6 +147,7 @@ The ones that feed the machine:
 | `turnEnded(agent, outcome)` | `touch()`, removes the agent from `personPending`, then `TurnEnded` with the outcome's text, error, interruption and `usageLimit`. If the agent is now paused, stops there. The lead refreshes its context size. `tellReportWaits()`: a helper that owes a report and is held only by background commands (`backgroundOnly(st)`) makes its parent's transcript show, once per piece of work (`toldWaiting`, cleared on `Woken`, `Input` and `end`), ""x" has finished its turn but is waiting on a background command; its report comes when that ends (at most 10 minutes)." If the agent did not end, `checkWaitsOn(agent, interrupted)`: agents waiting for its answer are reminded or told there is none. For the lead after a turn without interruption or error, `leadTurnEndedForCompact()`. |
 | `processLost(agent, message, usageLimit?)` | Removes the agent from `personPending`, cancels its approval cards, then `ProcessLost`. At a usage limit the agent pauses instead of failing. |
 | `backgroundIdle(agent)` | `BackgroundIdle`: background commands ended and no new turn followed. |
+| `helperNotice(agent, text)` | A helper's backend notice (Codex was started again under it) also goes to the lead's transcript as an info notice, named: `<name> (<title>): <text>`. No turn, no message to the lead. |
 
 `outcome.text` is what the agent said since it last took up work; it becomes the report (see [server/runtime/agent.ts](Source-Runtime.md)).
 

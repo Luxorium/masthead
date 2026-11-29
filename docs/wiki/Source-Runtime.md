@@ -23,6 +23,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `askPermission(agent, ask)` | An approval or question from the backend. | Feeds `ApprovalOpened`/`ApprovalClosed` around the app's request (approval time does not count toward the run-time limit). |
 | `turnEnded(agent, outcome)` | A turn finished and nothing the agent was sent is still unanswered, or the turn hit the usage limit. Also called when background work still runs. | `TurnEnded` event (`conversation.ts` line 559); reads the lead's context size; reminds or releases agents waiting for this one's answer. |
 | `processLost(agent, message, usageLimit?)` | The process went away without being asked, or a start failed. | Cancels open approvals; `ProcessLost` event (`conversation.ts` line 571). |
+| `helperNotice?(agent, text)` | Optional. A helper's backend sent `notice(text)` (Codex was started again under it). | The lead's transcript gets it named (`conversation.ts` `helperNotice`). |
 | `backgroundIdle?(agent)` | Optional. Background work ended, the last turn is over, and no new turn started within `BACKGROUND_GRACE_MS`. | `BackgroundIdle` event (`conversation.ts` line 576). |
 | `storeImage?(agent, data, mediaType)` | Optional. Stores an image from a tool result; returns `{ ref }` or `{ error }`. | Stores it as a blob of the conversation, or `{ error: 'images are not stored here' }` when the app has no store. |
 | `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with `backendProblem()`'s reason, or a neutral not-found error (tests use `query`). | `host.backend(agent.tier, backendId(agent))`: the agent's own program (`info.backend`, fixed when it was created; since 0.3.0), else its tier's `backend`; the registry returns undefined for one that is not available. |
@@ -197,7 +198,7 @@ flowchart TD
 | `askPermission(ask)` | `host.askPermission`. |
 | `compacted()` | Info notice "Earlier context was summarized to free up space." |
 | `activity(text)` | Activity line. |
-| `notice(text)` | Info notice with the backend's text (Codex: its app-server was started again and the agent asked to carry on). |
+| `notice(text)` | Info notice with the backend's text (Codex: its app-server was started again and the agent asked to carry on); for a helper also `host.helperNotice()`, so the main chat names it. |
 | `turnCounted()` | One more in `usage.turns` (Codex: the turn it runs for a requested compaction). |
 
 ## Compaction: `compact()`

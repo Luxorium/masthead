@@ -149,7 +149,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `askPermission(ask)` | Returns a promise of a `PermissionAnswer`. |
 | `compacted?()` | Optional: earlier context was summarized (also after `Session.compact()`). |
 | `activity?(text)` | Optional: a backend-specific state worth showing (for example compacting); `undefined` clears it. |
-| `notice?(text)` | Optional: an info notice for the agent's transcript, in Masthead's own short words, never a CLI's output. Codex: "Codex stopped unexpectedly … It is running again, and the agent was asked to carry on." after its shared app-server was started again. The runtime adds it as a `notice` item (level `info`). |
+| `notice?(text)` | Optional: an info notice for the agent's transcript, in Masthead's own short words, never a CLI's output. Codex: "Codex stopped unexpectedly … It is running again, and the agent was asked to carry on." after its shared app-server was started again. The runtime adds it as a `notice` item (level `info`); a helper's also appears in the main chat, named. |
 | `turnCounted?()` | Optional: the backend ran a turn of its own that no `turnEnded` reports (Codex runs a requested compaction as a turn). The runtime adds one to `usage.turns`. |
 
 `TurnResult` (line 145): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
