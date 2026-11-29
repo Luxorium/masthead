@@ -56,7 +56,7 @@ Every tier has `backend: 'claude-code'` and a label from `modelLabel(model)` ("O
 
 ### `defaultSettings()`
 
-The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
+The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `compactTokens: DEFAULT_COMPACT_TOKENS` (200,000, from `server/core/tidy.ts`; 0.3.0), `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
 
 ### `clampInt(v, lo, hi, fallback)` (internal)
 
@@ -118,7 +118,7 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 3. If `raw` is not an object, return `withCompat(d)`.
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
-6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
+6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `compactTokens` (0.3.0) is `clampInt` to `MIN_COMPACT_TOKENS`..`MAX_COMPACT_TOKENS` (20,000–2,000,000, from `server/core/tidy.ts`); a missing or malformed one keeps `base`'s, or becomes `DEFAULT_COMPACT_TOKENS` (200,000) when `base` has none, so a 0.2.x file loads with the default without a format change. `defaultCwd` must pass `absoluteFolder`.
 7. Return `withCompat(d)`.
 
 ### `SETTINGS_FORMAT`

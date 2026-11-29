@@ -180,7 +180,7 @@ test('helper memory: a finished helper with a full memory compacts before its ne
   assert.equal(resumed.length, 1, 'one process: compaction and the new work');
   assert.equal(resumed[0]!.compactions, 1);
   const sent = t.textOf(resumed[0]!.received[0]!.content);
-  assert.match(sent, /^\[Masthead compacted your memory\. You are bravo, started by alpha\. Your task: \[\[memory 250k\]\] Reply with exactly the word ONE Your final message is your report to alpha\.\]/);
+  assert.match(sent, /^\[Masthead compacted your memory\. You are bravo, started by alpha\. Your task: \[\[memory 250k\]\] Reply with exactly the word ONE\. Your final message is your report to alpha\.\]/);
   assert.match(sent, /Reply with exactly the word TWO/);
   const order = t.statuses.filter((s) => s.agent === 'bravo').map((s) => s.status);
   assert.deepEqual(order.slice(0, 2), ['queued', 'running'], `statuses: ${order.join(' ')}`);

@@ -12,7 +12,7 @@ Backends in 0.2.0:
 
 ## `server/backends/types.ts`
 
-### `Backend` (line 203)
+### `Backend` (line 209)
 
 | Member | Meaning |
 |---|---|
@@ -108,16 +108,17 @@ The fake's flags can be overridden per instance (`new FakeBackend({ caps })`), w
 | `lean` | Skip the person's own MCP servers. |
 | `dirs?` | Folders outside `cwd` the agent may use without asking: the conversation's scratch folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |
 | `env` | Extra environment variables (the scratch folder as `TMPDIR`, only when `caps.sessionEnv`). The adapter builds the process environment and adds or removes no credentials. |
+| `memoryWindow?` | New in 0.3.0. The memory window the program should work with, in tokens: it compacts by itself (also mid-turn) near its end. Set only for the lead while automatic tidying is on, to `programWindow(compactTokens)` from `server/core/tidy.ts` ([Compact team](Compact-Team.md#the-leads-program-window)). Read at launch only; the runtime relaunches the process when it changes. Claude Code passes it as `settings.autoCompactWindow` (at least 100,000; [Claude Code backend](Source-Backend-Claude.md#the-memory-window-autocompactwindow)); Codex and the fake ignore it, and the program keeps its own window. |
 
 ### `ToolDef` (line 76)
 
 One team tool, bound to the agent whose session it is given to: `run(input)` closes over that agent and returns the result text. `input` is a JSON Schema object (`JSONSchema = Record<string, unknown>`).
 
-### `Content`, `TextPart`, `ImagePart` (lines 99-110)
+### `Content`, `TextPart`, `ImagePart` (lines 107-118)
 
 `Content` is a string or an array of `TextPart` (`{ type: 'text', text }`) and `ImagePart` (`{ type: 'image', mediaType, data }`, with `data` base64 **without** the `data:` prefix). Images only if `caps.images`.
 
-### `Session` (line 114)
+### `Session` (line 120)
 
 | Member | Meaning |
 |---|---|
@@ -131,7 +132,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `compact?()` | Only if `caps.compact`: compacts the session's memory between turns; resolves when done, rejects on failure. Not a turn: no `turnStarted`, `turnEnded` or text. Claude Code: the `/compact` command sent as input; Codex: `thread/compact/start`; fake: a short pause and `compacted()`. See [Compact team](Compact-Team.md). |
 | `ended` | Settles once the backend process behind the session has fully stopped (after close or exit). |
 
-### `SessionEvents` (line 157)
+### `SessionEvents` (line 163)
 
 | Event | Semantics |
 |---|---|
@@ -150,9 +151,9 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `compacted?()` | Optional: earlier context was summarized (also after `Session.compact()`). |
 | `activity?(text)` | Optional: a backend-specific state worth showing (for example compacting); `undefined` clears it. |
 
-`TurnResult` (line 145): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
+`TurnResult` (line 151): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
 
-### `PermissionAsk` and `PermissionAnswer` (lines 170, 181)
+### `PermissionAsk` and `PermissionAnswer` (lines 192, 203)
 
 `PermissionAsk`: `kind` (`'command' | 'file' | 'tool' | 'question'`), `toolName`, `input`, optional `title` and `description`, `canAlways` (an "always allow" can be offered), `questions?` (for `kind: 'question'`), and `signal`, an `AbortSignal` that fires when the backend withdraws the request.
 

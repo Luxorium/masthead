@@ -71,14 +71,17 @@ What [Compact team](Compact-Team.md) saves, all in `conversation.json` and all o
 | Field | Holds | Written when |
 |---|---|---|
 | `agents[].info.archived` | When the helper was archived. Removed (`undefined`) when the person restores it. | Archiving (`Conversation.archiveAndCompact()`), restoring (`restoreAgent()`). |
-| `meta.compact` | The `CompactState` of the flow under way or last ended: `phase`, `auto`, `reason`, `keep`, `archive`, `note`, `pending`, `failed`, `startedAt`, `askedAnswered`. A finished flow stays as `done` or `cancelled` until the next one replaces it. | Every phase change (`setCompact()`). |
-| `meta.compactMark` | `{finished, memoryArmed}`: the cool-down for automatic tidying. | When automatic tidying fires, when the person types `/compact`, and when memory is no longer full (under 70 % and under 200k tokens). |
+| `meta.compact` | The `CompactState` of the flow under way or last ended: `phase`, `auto`, `reason`, `keep`, `archive`, `note`, `pending`, `failed`, `startedAt`, `askedAnswered`, and since 0.3.0 `trigger` (what set it off; missing in older files, then read as `turn-end` for an automatic flow and `person` otherwise). A finished flow stays as `done` or `cancelled` until the next one replaces it. | Every phase change (`setCompact()`). |
+| `meta.compactHistory` | New in 0.3.0. The last 20 tidying runs, oldest first (`CompactRun`: `at`, `ms`, `trigger`, `reason`, `outcome`, `archived`, `compacted`, `failed`; at most 30 names per list). Team tidies and helpers' own compactions. | When a team tidy ends or is cancelled, and after each helper's own compaction (`Conversation.addRun()`). |
+| `meta.compactMark` | `{finished, memoryArmed}`: the cool-down for automatic tidying. | When automatic tidying fires, when the person types `/compact`, and when memory is no longer full (under 70 % and under the `compactTokens` setting). |
 | `meta.compactSuggested` | `true` once the lead has been told it may suggest `/compact` (automatic tidying off). | That one time. |
 | `meta.autoCompact` | `false` when the person switched automatic tidying off for this conversation; absent otherwise. | The `auto_compact` message. |
 
 These go through the same delayed save as any other meta or agent change (`App.metaChanged()` / `agentChanged()` → `scheduleSave`). **Transcripts are untouched**: archiving writes nothing to `items/`, and an archived helper's `.jsonl` stays where it was, read by `read_archive` and `{t:'archive_items'}`. Compacting an agent's memory happens in the backend's own session (Claude Code or Codex), not in Masthead's files.
 
-On start-up `Conversation.resumeCompact()` carries on from the saved phase: `asked` becomes `cancelled` with a note to type `/compact` again; `archiving` runs the archiving again (it is idempotent); `compacting` continues with `pending`; `proposed` keeps its card.
+No format change came with the 0.3.0 fields: both are optional, `conversation.json` stays format 2, and a file without them loads as before. (Not tried: a 0.2.x build reading a file that has them.) Not saved: when a helper's own compaction last failed, so a restart ends its 10-minute wait.
+
+On start-up `Conversation.resumeCompact()` carries on from the saved phase: `asked` becomes `cancelled` (a cancelled run in the history) with a note to type `/compact` again; `archiving` runs the archiving again (it is idempotent); `compacting` continues with `pending`; `proposed` keeps its card.
 
 **Older builds.** 0.2.0-beta.1 does not know these fields. Read from its code (`Conversation.restore()` at tag `v0.2.0-beta.1` copies `meta` and each `info` whole): it keeps them and writes them back, but ignores them, so archived helpers show up again as ordinary finished helpers and a flow under way is not resumed. Going forward again to beta.2 finds the fields still there. Not tried with a beta.1 build.
 

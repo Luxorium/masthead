@@ -1322,7 +1322,8 @@ export class Conversation implements AgentHost, TeamActions {
     const parent = this.parent(a);
     const task = a.info.task.replace(/\s+/g, ' ').trim();
     const waits = this.liveChildren(a).map((c) => c.name);
-    return `[Masthead compacted your memory. You are ${a.name}${parent ? `, started by ${parent.name}` : ''}. Your task: ${task.length > 300 ? `${task.slice(0, 299)}…` : task || '(see above)'}${a.owesReport && parent ? ` Your final message is your report to ${parent.name}.` : ''}${waits.length ? ` Still working for you: ${waits.join(', ')}.` : ''}]`;
+    const said = task.length > 300 ? `${task.slice(0, 299)}…` : task || '(see above)';
+    return `[Masthead compacted your memory. You are ${a.name}${parent ? `, started by ${parent.name}` : ''}. Your task: ${said}${/[.!?…]$/.test(said) ? '' : '.'}${a.owesReport && parent ? ` Your final message is your report to ${parent.name}.` : ''}${waits.length ? ` Still working for you: ${waits.join(', ')}.` : ''}]`;
   }
 
   /** Adds a finished or cancelled tidy to the history kept with the chat, and tells the page. */

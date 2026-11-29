@@ -80,7 +80,7 @@ const TRIGGER_WORDS: Record<CompactTrigger, string> = {
   'helper-memory': "a helper's memory",
 };
 
-/** One line per run, for read_archive's index: "2026-11-28 14:05, a report: the lead's memory is at 230k tokens; archived 3, compacted 5, 1 failed (bravo: still working), 1m10s." */
+/** One line per run, for read_archive's index: "- 2026-11-28 14:05, a report (the lead's memory is at 230k tokens): archived 3; compacted alpha, charlie; not compacted: bravo (still working), 1m10s." */
 export function historyLines(history: CompactRun[] | undefined, at: (ms: number) => string): string[] {
   return (history ?? []).map((r) => {
     const what = [r.archived.length ? `archived ${r.archived.length}` : '', r.compacted.length ? `compacted ${r.compacted.join(', ')}` : '', r.failed.length ? `not compacted: ${r.failed.map((f) => `${f.name} (${f.why})`).join(', ')}` : '']
