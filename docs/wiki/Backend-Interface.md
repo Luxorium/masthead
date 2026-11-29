@@ -12,7 +12,7 @@ Backends in 0.2.0:
 
 ## `server/backends/types.ts`
 
-### `Backend` (line 203)
+### `Backend` (line 230)
 
 | Member | Meaning |
 |---|---|
@@ -108,16 +108,31 @@ The fake's flags can be overridden per instance (`new FakeBackend({ caps })`), w
 | `lean` | Skip the person's own MCP servers. |
 | `dirs?` | Folders outside `cwd` the agent may use without asking: the conversation's scratch folder. Claude Code passes them as `additionalDirectories`; Codex adds them to the thread's `writableRoots` on each `turn/start` while its sandbox is `workspaceWrite`; the fake ignores them. |
 | `env` | Extra environment variables (the scratch folder as `TMPDIR`, only when `caps.sessionEnv`). The adapter builds the process environment and adds or removes no credentials. |
+| `scope?` | New in 0.3.0. A `ProcessScope` (below): the group the agent program and everything it starts run in. Only on Linux with Masthead as a systemd user service, and only for a backend with `caps.sessionEnv` (the runtime asks the host for it; see [scopes.ts](Source-Service.md#scopests)). The Claude adapter starts its process through it; the fake ignores it; Codex never gets one per session (its one app-server has its own, from the app). |
+
+### `ProcessScope` and `ScopeOutcome` (lines 104, 115)
+
+New in 0.3.0. Neutral types for "a group outside Masthead's own" (in practice a transient systemd scope made by `AgentScopes` in `server/service/scopes.ts`). The process tree stop of `proctree.ts` is unchanged; a scope adds a stop that reaches everything in the group.
+
+| Member | Meaning |
+|---|---|
+| `wrap(command, args)` | The command to start instead: it runs `command` inside the group (`systemd-run … -- /bin/sh -c GO_SCRIPT <command> <args>`). |
+| `failed(why)` | The group could not be made, or not in time: the program was started the old way. The scope logs it once and rests. |
+| `stop()` | Masthead is stopping the program: end everything in the group too. |
+| `exited()` | The program ended. What else it left running is kept until the agent ends. |
+| `outcome()` | After an unexpected end: a promise of `ScopeOutcome`, whether the out-of-memory killer acted in the group. |
+
+`ScopeOutcome` is `{ outOfMemory, limitBytes }`: `outOfMemory` when the kernel's out-of-memory killer acted in the group (the whole computer short of memory, or the agent's limit), `limitBytes` the group's limit when it had one.
 
 ### `ToolDef` (line 76)
 
 One team tool, bound to the agent whose session it is given to: `run(input)` closes over that agent and returns the result text. `input` is a JSON Schema object (`JSONSchema = Record<string, unknown>`).
 
-### `Content`, `TextPart`, `ImagePart` (lines 99-110)
+### `Content`, `TextPart`, `ImagePart` (lines 128-139)
 
 `Content` is a string or an array of `TextPart` (`{ type: 'text', text }`) and `ImagePart` (`{ type: 'image', mediaType, data }`, with `data` base64 **without** the `data:` prefix). Images only if `caps.images`.
 
-### `Session` (line 114)
+### `Session` (line 141)
 
 | Member | Meaning |
 |---|---|
@@ -131,7 +146,7 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `compact?()` | Only if `caps.compact`: compacts the session's memory between turns; resolves when done, rejects on failure. Not a turn: no `turnStarted`, `turnEnded` or text. Claude Code: the `/compact` command sent as input; Codex: `thread/compact/start`; fake: a short pause and `compacted()`. See [Compact team](Compact-Team.md). |
 | `ended` | Settles once the backend process behind the session has fully stopped (after close or exit). |
 
-### `SessionEvents` (line 157)
+### `SessionEvents` (line 184)
 
 | Event | Semantics |
 |---|---|
@@ -145,14 +160,14 @@ One team tool, bound to the agent whose session it is given to: `run(input)` clo
 | `rateLimit(n)` | A `RateLimitNotice`; `resetsAt` in **seconds** since the epoch, as the backends report it. |
 | `background(activeIds)` | The full set of running background tasks: it **replaces** the previous set. |
 | `usage(u)` | `UsageUpdate`: `context` is the current size (absolute), `output` is tokens added since the last update (an increment), `costUsd` is this session's total so far. |
-| `exited({ failure?, sessionMissing?, apiError? })` | The process ended without being asked to, or a start failed. **Never sent after `Session.close()`.** `sessionMissing` when a resume found no session; `apiError` as in `TurnResult` when the running turn had one. |
+| `exited({ failure?, sessionMissing?, apiError?, outOfMemory? })` | The process ended without being asked to, or a start failed. **Never sent after `Session.close()`.** `sessionMissing` when a resume found no session; `apiError` as in `TurnResult` when the running turn had one; `outOfMemory` (a `ScopeOutcome`, 0.3.0) when the process ran in a scope and the out-of-memory killer ended it. The runtime then fails the agent with a plain out-of-memory message and does not restart it ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)). |
 | `askPermission(ask)` | Returns a promise of a `PermissionAnswer`. |
 | `compacted?()` | Optional: earlier context was summarized (also after `Session.compact()`). |
 | `activity?(text)` | Optional: a backend-specific state worth showing (for example compacting); `undefined` clears it. |
 
-`TurnResult` (line 145): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
+`TurnResult` (line 172): `consumed` is the ids of the runtime's messages this turn consumed. **`null`** means the backend cannot tell (the runtime then counts everything sent as answered); **`[]`** means none, a turn the backend started by itself. `text` is the turn's final text, `error?` a failure, `apiError?` how the backend classed an API error (for example `'rate_limit'`; the runtime decides what a usage limit is), `interrupted` whether it was interrupted.
 
-### `PermissionAsk` and `PermissionAnswer` (lines 170, 181)
+### `PermissionAsk` and `PermissionAnswer` (lines 213, 224)
 
 `PermissionAsk`: `kind` (`'command' | 'file' | 'tool' | 'question'`), `toolName`, `input`, optional `title` and `description`, `canAlways` (an "always allow" can be offered), `questions?` (for `kind: 'question'`), and `signal`, an `AbortSignal` that fires when the backend withdraws the request.
 
@@ -215,9 +230,34 @@ Stopping a CLI must also stop the commands it started. Ending only the CLI leave
 | `spawnTree(command, args, options, deps)` (line 37) | Spawns with `windowsHide: true`; on POSIX also `detached: true`, so the CLI gets its own process group. |
 | `killTree(child, deps, graceMs)` (line 45) | Does **nothing** if the child has no pid or has already exited (`exitCode` or `signalCode` set). POSIX: `SIGTERM` to the group (`kill(-pid)`), then `SIGKILL` to the group after `KILL_GRACE_MS` = **3 s** if it has still not exited; if signalling the group fails, the child itself is signalled. Windows: `taskkill /T /F /PID <pid>`; if that fails and the child is still running, `child.kill()`. |
 
-`TreeDeps` (line 13) holds `platform`, `spawn`, `kill`, `execFile` and `setTimeout`, so tests inject them; `realTreeDeps` uses Node's (its timer is `unref`'d). Used by the Claude adapter through the SDK's `spawnClaudeCodeProcess` option ([Claude Code backend](Source-Backend-Claude.md)) and by Codex's `server/backends/codex/cli.ts` (line 57).
+`TreeDeps` (line 13) holds `platform`, `spawn`, `kill`, `execFile` and `setTimeout`, so tests inject them; `realTreeDeps` uses Node's (its timer is `unref`'d). Since 0.3.0 the adapters do not call it directly: the Claude adapter (through the SDK's `spawnClaudeCodeProcess` option, [Claude Code backend](Source-Backend-Claude.md)) and Codex's `server/backends/codex/cli.ts` start their program with `startProgram()` from `scoped.ts` (below), which without a scope is exactly `spawnTree`/`killTree`.
 
 **Verification:** on Linux by unit tests (`test/proctree.test.ts`, `test/codex-proctree.test.ts`) and the Claude live run. The Windows path is checked only by a unit test with injected dependencies; it has **not been run on Windows** and needs a manual Windows check on the release checklist.
+
+## `server/backends/scoped.ts`
+
+New in 0.3.0. Starting an agent program in its own group when there is one (`ProcessScope`), never failing because of it.
+
+| Name | What |
+|---|---|
+| `startProgram(command, args, options, scope, deps?, startMs?)` | Returns `Started`: `{ child, stop() }`. **Without a scope** it is exactly `spawnTree()`, and `stop()` is `killTree()`. **With a scope** it spawns `scope.wrap(command, args)` through `spawnTree()` with a fourth pipe (file descriptor 3) and returns a stand-in `ChildProcess` (`StandIn`: its own `stdin`/`stdout`/`stderr` pass-throughs, `pid`, `exitCode`, `signalCode`, `kill()`, and the `exit` and `error` events of whichever process ends up running). When `go` arrives on fd 3 the stand-in is attached to that process; whatever it wrote on stderr before is passed on then. If `systemd-run` exits or fails to spawn first, or `go` does not come within `startMs` (`SCOPE_START_MS`, 3 s), it calls `scope.failed(why)`, ends what was starting, and spawns the program the old way (`spawnTree`), attached to the same stand-in; a throw from that spawn is reported as the stand-in's `error` and an exit with code 1, as a direct spawn would have failed. So an agent never fails to start because of scopes. When the scoped process exits, `scope.exited()` is called before the stand-in's `exit` is emitted. `stop()`: `killTree()` of the running process, and `scope.stop()` when that is the scoped one; called before anything runs, it cancels the start, stops the scope and ends the stand-in with `SIGTERM`. |
+| `SCOPE_START_MS` | 3,000 ms. |
+| `SERVICE_VARS` | `JOURNAL_STREAM`, `INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `MANAGERPID`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`: what systemd sets for the service itself. |
+| `withoutServiceVars(env)` | `env` without `SERVICE_VARS` (the same object when it has none). Both adapters pass agent programs this, scope or not: with `JOURNAL_STREAM` a program believes its output goes to the journal and writes there directly under the service's name, and `INVOCATION_ID` would make a Masthead started by an agent think it is the service. |
+
+Covered by `test/scoped.test.ts` (with fake tree dependencies). The fallback on a real D-Bus failure has not been seen; the scoped path itself ran in the live test of [scopes.ts](Source-Service.md#scopests).
+
+## `server/backends/exitreason.ts`
+
+New in 0.3.0. Why a program, or the group it ran in, ended, in plain words and the same way for every backend.
+
+| Name | What |
+|---|---|
+| `ExitFacts` | `requested?` (Masthead asked it to end), `code?`, `signal?`, `outcome?` (a `ScopeOutcome`). |
+| `exitReason(facts)` | An `ExitReason` `{ kind, limitBytes, text }`; `text` is a clause to follow the program's name, with no log lines or paths. In order: out of memory (`kind: 'out-of-memory'`; with a limit `ran out of memory: its programs passed the limit of <limit> per agent, so the system stopped them`, without one `ran out of memory: the computer had none left, so the system stopped its programs`; it wins because a group stopped for memory also sends its programs SIGTERM); `requested` → `stopped`, `was stopped by Masthead`; a signal → `killed`, `was ended from outside Masthead (<signal>)`; a code → `exited`, `ended by itself (exit code <n>)`; else `unknown`, `ended for a reason Masthead cannot tell`. |
+| `formatLimit(bytes)` | `<n> GB` (one decimal unless whole) from 1 GiB up, else whole `MB`. |
+
+Used by the runtime for an agent's out-of-memory message ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)), and exposed for Codex as `AppServerProcess.exitReason()` in `codex/cli.ts` ([Codex backend](Source-Backend-Codex.md#process-tree-stop)). Covered by `test/scoped.test.ts`.
 
 ## Points to be aware of
 
@@ -229,7 +269,7 @@ Stopping a CLI must also stop the commands it started. Ending only the CLI leave
 
 ## Tests
 
-`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/backend-conformance.ts`: the shared conformance suite.
+`test/registry.test.ts`: Codex team order; the fake needs the allow flag and stands in for every backend; detection reads Codex models and builds its team; a conversation on the generated Codex team on a fake app-server. `test/proctree.test.ts`: POSIX group and grace time, nothing after exit, Windows `taskkill`, the Claude adapter's use. `test/scoped.test.ts`: `startProgram()` with and without a scope, its fallbacks, `withoutServiceVars()`, `exitReason()`. `test/backend-conformance.ts`: the shared conformance suite.
 
 ## Related pages
 

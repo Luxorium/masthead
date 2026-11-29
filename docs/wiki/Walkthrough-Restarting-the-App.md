@@ -8,6 +8,8 @@ This follows Masthead being stopped while agents are working, started again, and
 
 `shutdown()` ends each live sub-agent through its machine with `Stop { by: 'restart' }`, so the runtime sets it `stopped` with the error "Masthead was closed while this agent was working." (`CLOSED_WHILE_WORKING`), and sets the lead `idle`. A lead that was `running` or `queued` is first marked `meta.leadCut = true` (`server/core/conversation.ts` line 631), so the next start knows it was cut off mid-turn. After a clean shutdown the file already says so. After a crash the file may still say `running`, `waiting` or `queued`; `restore()` handles that (below); a lead saved as `running` or `queued` gets `leadCut` there (line 277).
 
+**Agents' programs (0.3.0, Linux service with scopes).** Before the conversations, `App.shutdown()` calls `AgentScopes.shutdown()`. By default it stops every scope of this data folder (`systemctl --user stop --no-block masthead-<instance>-*.scope`), and each scope is also bound to the service (`BindsTo=`), so a restart, a stop or a crash of the service ends every agent's programs, browsers and commands, as before 0.3.0. With the setting `keepAgentProcesses` it stops nothing: each agent program still ends with its process group (its pipes to Masthead close anyway, so an agent program never survives a restart), but what it left running in its scope (a browser it launched, a dev server, a `nohup` job) is kept. See [scopes.ts](Source-Service.md#lifetimes).
+
 **Upgrading from 0.2.0:** the stop before the upgrade is done by 0.2.0, which does not write `meta.leadCut`, so a lead that was mid-turn then is not asked to carry on after the upgrade. From 0.2.1 on it is.
 
 All three paths (a helper cut off by a clean stop, an unanswered message, a hard kill mid-turn) are run against the real Claude Code by [`test/restart.live.ts`](Live-Tests.md#claude-code-testrestartlivets).
@@ -21,9 +23,10 @@ sequenceDiagram
   participant S as Store
   participant C as Conversation.restore
   M->>A: new App()
-  A->>A: loadSettings(), backend registry, new Scheduler(tierLimit)
+  A->>A: loadSettings(), agent scopes (Linux service), backend registry, new Scheduler(tierLimit)
   A->>S: loadAll()
   S-->>A: StoredConversation[] (migrated; unreadable or newer ones skipped)
+  A->>A: settleLeftovers(): keep or stop scopes from before (with scopes only)
   loop each conversation
     A->>C: restore(app, stored)
     C->>C: live statuses → lead idle / others stopped<br/>owesReport false, keep sessionId and seed
@@ -34,17 +37,19 @@ sequenceDiagram
 ```
 
 1. **Settings.** The `App` constructor (`server/app/app.ts`) calls `loadSettings()` (`server/settings/settings.ts`). A file without `version` (0.1.x) is copied once to `settings.json.v1.bak` and migrated in memory to version 2 (profiles); the new format is written on the next save. See [Team profiles and settings](Team-Profiles-and-Settings.md).
-2. **Backends and scheduler.** It builds the backend registry (detection runs in the background) and `new Scheduler((tier) => tierLimit(settings, tier))`.
+2. **Agent scopes, backends and scheduler.** On a real start it calls `createAgentScopes()` ([scopes.ts](Source-Service.md#scopests)): on Linux with Masthead as a systemd user service it logs `Masthead: each agent runs in its own systemd scope (…)` and makes the `AgentScopes`; otherwise it logs why not (on Linux) and stops any scope this data folder left from an earlier run as a service. It builds the backend registry (detection runs in the background; with scopes, Codex's app-server is started in a scope of its own) and `new Scheduler((tier) => tierLimit(settings, tier))`.
 3. **Conversations.** `Store.loadAll()` (`server/storage/store.ts`) returns each folder whose `conversation.json` parses, has an array of agents and a `meta.id` equal to the folder name. `migrateConversation()` (`server/storage/migrate.ts`) brings it to format 2; a file from a newer Masthead is left alone and not loaded; an older one is marked so its first rewrite first copies it to `conversation.json.v1.bak`.
-4. **`Conversation.restore()`** (`server/core/conversation.ts`) rebuilds each conversation:
+4. **Leftover programs** (with scopes only), before any conversation is restored: `settleLeftovers()` lists this data folder's scopes. Failed ones are reset. By default every live one is stopped (a crash or an older systemd may have left some). With `keepAgentProcesses`, those of agents that still exist and are not archived are kept for that agent, for up to 6 hours if it is not woken, and the rest stopped; the log says `Masthead: <k> agent scope(s) from before this start kept, <n> stopped.` Run with `test/scopes.live.ts` (2026-11-28): by default nothing of the agents survived a restart of the test unit; with the setting a detached child kept its pid and scope while the old agent program was gone.
+5. **`Conversation.restore()`** (`server/core/conversation.ts`) rebuilds each conversation:
    - one `Agent` per stored agent, with its `info` (activity, `waitingFor` and `pausedUntil` cleared), its `sessionId`, `owesReport: false`, and, for an agent that never started, its saved task as `seed`;
    - a stored live status is corrected: the lead to `idle`; any other agent to `stopped` with `CLOSED_WHILE_WORKING`. This is what row 27 (`Restored`) of the machine describes; the shell does it directly on the stored statuses and never sends `Restored`;
    - the person's stop marks (`stoppedByPerson`) are set on the machine state of each agent that still exists. `st(agent)` creates a state from the agent's status the first time it is asked: `initial(lead)`, then the phase from the status (an end status becomes `ended` with that kind and error), `owesReport` from the agent. Other agents get their state the same way when they are first touched;
    - the message counter (`agentMessages`) is read back, clamped to 0–1000;
+   - with scopes (0.3.0), each agent that is not archived gets its `restartLine` from `host.restartLine(convId, agentId, cutOff)`, where `cutOff` is true for the lead and for an agent stopped with `CLOSED_WHILE_WORKING`: `(Masthead restarted: programs you had left running are still running.)` when something of it was kept, `(Masthead restarted: programs you had left running were stopped.)` when cut off, else none. The runtime puts it in front of the next message delivered to that agent, once ([Agent life cycle](Agent-Life-Cycle.md#10-resume)). Not tried with a real agent;
    - `afterRestart()` (line 310) runs deferred with `queueMicrotask`, because the app keeps items only for a conversation it has registered, which happens after `restore()` returns. It is described in [The lead's turn after a restart](#the-leads-turn-after-a-restart) below.
    - Then `resumeCompact()` carries on with a team compaction that was under way.
    Unless `afterRestart()` gives the lead a turn, nothing is started, no slot is taken, and no timer runs.
-5. **Tabs.** A tab connects and receives the conversation list; opening a conversation sends every agent's info, and transcripts are read from the `.jsonl` files. See [Browser–server protocol](Browser-Server-Protocol.md).
+6. **Tabs.** A tab connects and receives the conversation list; opening a conversation sends every agent's info, and transcripts are read from the `.jsonl` files. See [Browser–server protocol](Browser-Server-Protocol.md).
 
 ## The lead's turn after a restart
 
@@ -97,8 +102,9 @@ The lead messages `bravo` with `send_message`. `message()` checks that the perso
 - **Machine state.** `AgentState` is not saved except for the stop marks: holds (children, answers, background work, pauses, approvals), the pause count, run clocks and `liveSince` start fresh.
 - **Waits for an answer** and **usage-limit pauses**: memory only. A paused agent is treated like any other agent stopped while working; messages held for it are lost.
 - **Open approval requests** (denied at shutdown) and **live drafts**.
-- **Processes and slots**: nothing runs until something is delivered.
+- **Processes and slots**: nothing runs until something is delivered. An agent program never survives a restart; a resumed agent is a new process on its saved session.
+- **What agents' programs left running** (browsers, dev servers, `nohup` jobs): stopped by a restart, except on Linux with Masthead as a systemd user service and the setting `keepAgentProcesses` on, where they are kept for their agent (above). Without scopes they always end with the service, as before 0.3.0.
 
-What was not verified by running: written from the code and the unit tests ("restart: …" and "conversation: restore resets agents that were working" in `test/conversation.test.ts`, `test/storage.test.ts`, and the R1, R4 and "review 2/3" tests in `test/restart.test.ts`); the app was not restarted for this page.
+Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): the scope steps were read from the code and the cases marked above run with `test/scopes.live.ts` (Linux, systemd 262, cgroup v2, Claude Code on Haiku); the restart line's effect on a real agent was not tried. What was not verified by running: written from the code and the unit tests ("restart: …" and "conversation: restore resets agents that were working" in `test/conversation.test.ts`, `test/storage.test.ts`, and the R1, R4 and "review 2/3" tests in `test/restart.test.ts`); the app was not restarted for this page.
 
 Related pages: [Storage on disk](Storage-on-Disk.md) · [State machine](State-Machine.md) · [Source: storage](Source-Storage.md) · [Source: core/conversation.ts](Source-Core-Conversation.md) · [Agent life cycle](Agent-Life-Cycle.md)

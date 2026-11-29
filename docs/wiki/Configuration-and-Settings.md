@@ -40,6 +40,8 @@ Settings types: `Settings` in `shared/protocol.ts`. Validation and defaults: `se
 | `keepAwake` | boolean | `true` | Keep the computer from sleeping while any conversation has agents working (`App.keepAwake()`). Applies at once. |
 | `autoCompact` | boolean | `true` | "Tidy the team automatically". When the lead's turn ends and the team has 10 or more finished helpers, or the lead's memory is 70 % full or holds 200k tokens or more, Masthead asks the lead who to keep, archives the other finished helpers and compacts the memory of everyone who stays, then tells the person in the lead's chat. Off: nothing automatic; the lead may suggest `/compact` once, and `/compact` shows a card the person confirms. Read at run time, so a change applies at the next lead turn end. A conversation can be switched off on its own with the per-chat switch (below). See [Compact team](Compact-Team.md). |
 | `maxRunMinutes` | integer 0–1440 | `0` (no limit) | The longest a sub-agent may stay live on one piece of work. |
+| `keepAgentProcesses` | boolean | `false` | 0.3.0, Linux with Masthead as a systemd user service only (the page shows it only when the server's state has `agentGroups: true`). "Keep agents’ programs running when Masthead restarts": what an agent left running (a browser it launched, a dev server, a `nohup` job) is kept through a restart or update, for that agent, until it ends, its chat is deleted, it is archived, Stop all is pressed, or 6 hours pass without it being woken. Off: a restart stops them, as before. Agent programs themselves never survive a restart. Applies to scopes made after the change; turning it off stops what is kept at once. See [scopes.ts](Source-Service.md#lifetimes). |
+| `agentMemoryLimitMb` | integer 0 or 256–1,048,576 (1–255 become 256) | `0` (off) | 0.3.0, same condition. "Memory limit per agent": `MemoryMax` with no swap on each agent's scope; past it the system stops that agent's programs and the agent fails with "Stopped because it ran out of memory: …". The page offers Off, 1, 2, 4, 8 and 16 GB (and keeps another stored value as an extra choice). Applies at once to running agents and to every later start. Not applied to Codex, whose one program serves every Codex agent. |
 | `defaultCwd` | absolute path for this system | the home folder | The folder a new conversation starts in. It is updated automatically when a conversation is started in a different folder. |
 | `version` | `2` | `2` | Settings format. Not changeable. |
 
@@ -82,7 +84,15 @@ The page sends changes as `{t:'settings', settings: <patch>}`. The server merges
 
 `PATH` is searched for both CLIs. The environment the agents themselves receive is described on [Claude backend](Source-Backend-Claude.md).
 
-Not verified by running: this page was written from the code.
+### Agents' scopes (`server/service/scopes.ts`)
+
+| Variable | Effect |
+|---|---|
+| `MASTHEAD_AGENT_SCOPES=off` | 0.3.0, Linux: agents' programs are not put in systemd scopes of their own even when Masthead runs as a systemd user service; they run inside the service as before, and the two settings above are hidden. Read once at start. For the installed service it has to be in the service's environment (for example a drop-in made with `systemctl --user edit masthead.service` holding `[Service]` and `Environment=MASTHEAD_AGENT_SCOPES=off`, then a restart of the service); `masthead doctor` notices it there or in the shell it runs in. Not tried by running. See [scopes.ts](Source-Service.md#when-scopes-are-used). |
+
+`INVOCATION_ID` and `SYSTEMD_EXEC_PID`, which systemd sets for a service, are how Masthead tells that it runs as one (with `/proc/self/cgroup`); they are not settings. Agent programs never get them.
+
+Not verified by running: this page was written from the code. The two 0.3.0 settings and `MASTHEAD_AGENT_SCOPES` were added on branch `work/agent-scopes` for 0.3.0-beta.1 (2026-11-28), also from the code; the settings' effects (keeping through a restart, a 1 GB limit) were run with `test/scopes.live.ts`, the escape hatch was not.
 
 ## Related pages
 

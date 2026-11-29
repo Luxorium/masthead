@@ -17,6 +17,7 @@
 | `SETTINGS_FILE` | `<CONFIG_DIR>/settings.json` |
 | `CONVERSATIONS_DIR` | `<DATA_DIR>/conversations` |
 | `SECRET_FILE` | `<DATA_DIR>/secret`, the local server's secret (see [Security model](Security-Model.md)) |
+| `LOG_FILE` | `<DATA_DIR>/masthead.log`, Masthead's own capped log (0.3.0, [logfile.ts](Source-Service.md#logfilets)) |
 
 ### `appDirs(platform, env, home)`
 
@@ -56,7 +57,9 @@ Every tier has `backend: 'claude-code'` and a label from `modelLabel(model)` ("O
 
 ### `defaultSettings()`
 
-The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
+The settings used when no file exists or it cannot be read: `version: 2`, `profiles: [claudeProfile()]`, `defaultProfile: 'claude'`, `permissionMode: 'inherit'`, `autoEffort: true`, `leanSubagents: true`, `leanOpus: false`, `collapseReports: false`, `maxRunMinutes: 0`, `keepAgentProcesses: false`, `agentMemoryLimitMb: 0`, `keepAwake: true`, `autoCompact: true`, `defaultCwd: HOME`. The function passes the result through `withCompat()`, which fills in `tiers`.
+
+`MAX_AGENT_MEMORY_MB` = 1,048,576 (1 TB) and `MIN_AGENT_MEMORY_MB` = 256 bound `agentMemoryLimitMb` (0.3.0).
 
 ### `clampInt(v, lo, hi, fallback)` (internal)
 
@@ -118,7 +121,7 @@ Applies the 0.1.x shape (`tiers.<lead|opus|sonnet|haiku>` plus `leanSubagents` a
 3. If `raw` is not an object, return `withCompat(d)`.
 4. If `raw.profiles` is an array, run `parseProfiles`, then `applyCompat(d, raw, true)`. A view field that differs from the new profile counts as a change. Otherwise run `applyCompat(d, raw, false)`. This branch is how a **0.1.x file** and a page that still sends `tiers` reach the claude profile.
 5. `defaultProfile` is taken if it names an existing profile. If the current default no longer exists, it falls back to `claude`.
-6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `defaultCwd` must pass `absoluteFolder`.
+6. `permissionMode` must be one of `PERMISSION_CHOICES`. `autoEffort`, `collapseReports`, `keepAwake` and `autoCompact` must be booleans. A `keepAwake` or `autoCompact` that is still missing (a file or `base` made before the field existed) becomes `true`, so automatic tidying starts on for existing installs. See [Compact team](Compact-Team.md). `maxRunMinutes` is clamped to 0–1440. `keepAgentProcesses` must be a boolean; one still missing becomes `false`. `agentMemoryLimitMb` is a whole number (`clampInt`, so fractions are cut) clamped to 0–`MAX_AGENT_MEMORY_MB`, and then 1–255 is raised to `MIN_AGENT_MEMORY_MB` (`memoryLimit()`: an agent program alone needs about that); a non-number keeps the base value, and a base without one gives 0. Both were added in 0.3.0 within format 2, so a 0.2.1 file loads with them off and needs no migration (`test/settings.test.ts`). `defaultCwd` must pass `absoluteFolder`.
 7. Return `withCompat(d)`.
 
 ### `SETTINGS_FORMAT`
@@ -183,7 +186,7 @@ Puts built-in profile `id` back to its defaults: `claude` from `claudeProfile()`
 - `server/core/conversation.ts`: `rememberTeam` on create and restore.
 - Tests: `test/settings.test.ts`.
 
-Not verified by running: this page was written from the code. The tests were not run for it.
+Not verified by running: this page was written from the code. The tests were not run for it. The 0.3.0 fields (`keepAgentProcesses`, `agentMemoryLimitMb`, `LOG_FILE`) were added on branch `work/agent-scopes` for 0.3.0-beta.1 (2026-11-28), read from the code; `test/settings.test.ts` passed then (20 tests).
 
 ## Related pages
 

@@ -63,6 +63,8 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
   "leanOpus": false,
   "collapseReports": false,
   "maxRunMinutes": 0,
+  "keepAgentProcesses": false,
+  "agentMemoryLimitMb": 0,
   "keepAwake": true,
   "autoCompact": true,
   "defaultCwd": "/home/you"
@@ -90,6 +92,8 @@ The file is `settings.json` in the config folder ([Configuration and settings](C
 | `permissionMode` | `inherit`, `default`, `acceptEdits`, `auto`, `bypassPermissions` |
 | `autoEffort`, `collapseReports`, `keepAwake`, `autoCompact` | boolean (a `keepAwake` or `autoCompact` still missing becomes `true`) |
 | `maxRunMinutes` | integer, clamped to 0–1440 |
+| `keepAgentProcesses` | boolean (still missing: `false`); 0.3.0 |
+| `agentMemoryLimitMb` | whole MB, clamped to 0–1,048,576, then 1–255 raised to 256; 0.3.0 |
 | `defaultCwd` | an absolute path for this system (`absoluteFolder()`), at most 4096 characters |
 
 ## Migration from 0.1.x
@@ -117,12 +121,14 @@ To go back to 0.1.x, restore `settings.json.v1.bak` as `settings.json`. A 0.1.x 
 | `autoEffort` | The tool list is built at launch. A change marks running processes stale, so each is relaunched (same session) before its next turn. The tools themselves read the setting on every call. |
 | `maxRunMinutes` | From the next tick of the conversation timer, including for agents already running. |
 | `keepAwake` | At once. |
+| `keepAgentProcesses` | 0.3.0, with scopes only (`AgentScopes.settingsChanged()`). For scopes made from then on (on: not bound to the service); turning it off also stops at once what was kept from before a restart and not yet woken. What happens at the next restart follows the value then. |
+| `agentMemoryLimitMb` | 0.3.0, with scopes only. At once for every running and left-over agent scope (`systemctl --user set-property --runtime`), and for every later start. Never for Codex's shared app-server. |
 | `autoCompact` | At run time: read each time the lead's turn ends (`Conversation.autoCompactOn()`), and when a compaction starts. A compaction already under way keeps its `auto` flag (card or no card). The per-conversation switch (`meta.autoCompact: false`, message `auto_compact`) can only turn it off for one conversation; see [Configuration and settings](Configuration-and-Settings.md) and [Compact team](Compact-Team.md). |
 | `collapseReports` | Display only (the page). |
 | `defaultProfile`, `defaultCwd` | When the next conversation is started. |
 | a new profile | Can be chosen for new conversations at once. |
 
-These rows come from reading `server/app/app.ts`, `server/core/conversation.ts` and `server/runtime/agent.ts`; they were not checked against a running app.
+These rows come from reading `server/app/app.ts`, `server/core/conversation.ts` and `server/runtime/agent.ts`; they were not checked against a running app. The `keepAgentProcesses` and `agentMemoryLimitMb` rows (0.3.0-beta.1, branch `work/agent-scopes`, 2026-11-28) come from `server/service/scopes.ts`; a restart with keeping on and a 1 GB limit were run with `test/scopes.live.ts`, a live change of either setting was not.
 
 ## Related pages
 

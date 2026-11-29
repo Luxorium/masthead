@@ -2,6 +2,8 @@
 
 **Role:** the Claude Code backend. One Agent SDK `query()` per session, driven in streaming-input mode, with its messages translated into the neutral events of [the backend interface](Backend-Interface.md). It decides nothing about when an agent's work is over; it only reports. The behaviour is carried over from 0.1.4's `server/agent.ts`.
 
+> Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): starting the process through `startProgram()` (in a systemd scope when the spec has one), the service variables left out, the out-of-memory outcome on an unexpected end, and the `session.ts` line numbers, read from the code. Claude Code in a scope was run with `test/scopes.live.ts` (Linux, systemd 262, Haiku), including a helper killed for memory under a 1 GB limit.
+
 | File | Contents |
 |---|---|
 | `session.ts` | `ClaudeBackend`, `ClaudeBackendOptions`, `ClaudeSession`, `Channel`, `DISALLOWED`, `MISSING_SESSION`, `CLAUDE_CAPS`, `toolResultText` |
@@ -10,23 +12,23 @@
 
 ## `session.ts`
 
-### `Channel<T>` (line 25)
+### `Channel<T>` (line 26)
 
 An async queue used as the session's input stream. `push()` adds an item (ignored once closed), `close()` ends the stream after the items already queued.
 
-### `ClaudeBackend` (line 112)
+### `ClaudeBackend` (line 114)
 
-`id = 'claude-code'`, `label = 'Claude Code'`, `caps = CLAUDE_CAPS` (line 61; table on [the interface page](Backend-Interface.md#capabilities-per-backend)). Options (`ClaudeBackendOptions`): `path`, `version`, `error` as found by `findClaude()` at start-up; `find` (a function that looks for Claude Code again; the registry passes `findClaude` on a real start); and for tests `treeDeps` and `query`.
+`id = 'claude-code'`, `label = 'Claude Code'`, `caps = CLAUDE_CAPS` (line 62; table on [the interface page](Backend-Interface.md#capabilities-per-backend)). Options (`ClaudeBackendOptions`): `path`, `version`, `error` as found by `findClaude()` at start-up; `find` (a function that looks for Claude Code again; the registry passes `findClaude` on a real start); and for tests `treeDeps` and `query`.
 
 - `detect()` calls `find` each time when it was given, so "Check again" finds a Claude Code installed later; without `find` (tests that hand in a fixed `claude`) it reports what it was given. `available` needs a path and no error (a binary whose `--version` fails is not usable). `signedIn: null`.
 - `models()` returns `[]` (the code comment says it is to be filled from `Query.supportedModels()` in a catalogue step; the tiers name their models directly).
 - `open()` returns a `ClaudeSession`.
 
-### `ClaudeSession` (line 149)
+### `ClaudeSession` (line 151)
 
 The constructor calls `query({ prompt: channel, options })`. If that throws, `ended` resolves at once and `exited({ failure })` is sent in a microtask. Otherwise `ended` is the promise of `consume()`, which reads every SDK message.
 
-#### Options (`options()`, line 185)
+#### Options (`options()`, line 189)
 
 | SDK option | Value |
 |---|---|
@@ -46,13 +48,15 @@ The constructor calls `query({ prompt: channel, options })`. If that throws, `en
 | `additionalDirectories` | `spec.dirs` when it has any (the conversation's scratch folder), so the agent may use it without asking. |
 | `permissionMode` | Unless the spec says `'inherit'`; `bypassPermissions` also sets `allowDangerouslySkipPermissions`. |
 
-`DISALLOWED` (line 52): `Agent`, `Task`, `Workflow`, `SendMessage`, `ListAgents`, `EnterPlanMode`, `ExitPlanMode`, `EnterWorktree`, `ExitWorktree`, `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`, `PushNotification`: tools that would bypass Masthead's team or start work later or elsewhere, or that it has no screen for.
+`DISALLOWED` (line 53): `Agent`, `Task`, `Workflow`, `SendMessage`, `ListAgents`, `EnterPlanMode`, `ExitPlanMode`, `EnterWorktree`, `ExitWorktree`, `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`, `PushNotification`: tools that would bypass Masthead's team or start work later or elsewhere, or that it has no screen for.
 
-#### Starting the process (`spawnProcess`, line 222)
+#### Starting the process (`spawnProcess`, line 230)
 
-Through `spawnClaudeCodeProcess` Masthead starts Claude Code itself with `spawnTree()` from [proctree.ts](Backend-Interface.md#serverbackendsproctreets), so a stop ends the commands it started too. Because a custom spawner gets no stderr handling from the SDK, stderr is read here into `stderrTail` (last 4,000 characters; the missing-session check needs it). The SDK's `kill()` and its abort signal (sent after its own graceful-close window) both call `killTree()`.
+Through `spawnClaudeCodeProcess` Masthead starts Claude Code itself with `startProgram(command, args, { cwd, env, stdio }, spec.scope, treeDeps)` from [scoped.ts](Backend-Interface.md#serverbackendsscopedts). Without `spec.scope` that is exactly `spawnTree()` from [proctree.ts](Backend-Interface.md#serverbackendsproctreets), so a stop ends the commands it started too. With a scope (Linux, Masthead as a systemd user service, 0.3.0) Claude Code runs inside its own systemd scope, through `systemd-run`, and falls back to the old start if the scope cannot be made within 3 s. The environment is the SDK's with `withoutServiceVars()` applied, scope or not, so Claude Code never gets the service's `JOURNAL_STREAM`, `INVOCATION_ID` and the like. Because a custom spawner gets no stderr handling from the SDK, stderr is read here into `stderrTail` (last 4,000 characters; the missing-session check needs it). The SDK's `kill()` and its abort signal (sent after its own graceful-close window) both call `Started.stop()`: `killTree()` of the process and, when it runs in the scope, the scope's `stop()` (`systemctl --user stop` on the scope).
 
-#### Permissions (`canUseTool`, line 252)
+With a scope it also keeps `procEnd`, a promise settled when the process exits: with null when Masthead asked it to end (`closeRequested`), else with the scope's `outcome()` (whether the out-of-memory killer acted, see [scopes.ts](Source-Service.md#scopests)).
+
+#### Permissions (`canUseTool`, line 273)
 
 | Direction | Rule |
 |---|---|
@@ -68,17 +72,17 @@ Through `spawnClaudeCodeProcess` Masthead starts Claude Code itself with `spawnT
 | `interrupt()` | `q.interrupt()`; marks the turn interrupted (unmarked if the call fails). |
 | `setEffort(e)` | `q.applyFlagSettings({ effortLevel: e })`; resolves doing nothing when there is no process. |
 | `setModel(m)` | `q.setModel(m)`; rejects with "no process" when there is none. |
-| `setPermissionMode(mode)` | `q.setPermissionMode(mode)` (line 293). Rejects with "no process" when there is none, with "needs a relaunch" for `inherit` (no mode to send) and for `bypassPermissions` when the session was not launched with it (that needs the launch flag), and with "the mode is X" when the SDK answers another mode. A rejection makes the runtime relaunch the session before its next turn. |
+| `setPermissionMode(mode)` | `q.setPermissionMode(mode)` (line 313). Rejects with "no process" when there is none, with "needs a relaunch" for `inherit` (no mode to send) and for `bypassPermissions` when the session was not launched with it (that needs the launch flag), and with "the mode is X" when the SDK answers another mode. A rejection makes the runtime relaunch the session before its next turn. |
 | `close('graceful')` | Closes the input channel. |
 | `close('now')` | `q.close()`. Both set `closeRequested`, so no `exited` follows. |
 | `contextUsage()` | `q.getContextUsage()` → `{ used: totalTokens, max: maxTokens }`; throws "no process" when there is none. |
 | `compact()` | See [Compaction](#compaction-compact). |
 
-#### Message translation (`handle`, line 347; `stream`, line 448)
+#### Message translation (`handle`, line 380; `stream`, line 487)
 
 | SDK message | Neutral events |
 |---|---|
-| `system` / `init` | Marks `sawInit`. If its `capabilities` list includes `interrupt_receipt_v1`, sets `namesConsumed` (line 367): such a Claude Code names the messages each turn consumes, so a result naming none consumed none. Known from the first `init`, before any result, so the first turn of a resumed session that Claude Code starts by itself (e.g. for a background command the restart killed) cannot count what was sent as answered. Then `turnStarted()` (not while a `compact()` is running) and `sessionStarted(session_id)`. Every turn starts with `init`, also turns Claude Code starts by itself. |
+| `system` / `init` | Marks `sawInit`. If its `capabilities` list includes `interrupt_receipt_v1`, sets `namesConsumed` (line 391): such a Claude Code names the messages each turn consumes, so a result naming none consumed none. Known from the first `init`, before any result, so the first turn of a resumed session that Claude Code starts by itself (e.g. for a background command the restart killed) cannot count what was sent as answered. Then `turnStarted()` (not while a `compact()` is running) and `sessionStarted(session_id)`. Every turn starts with `init`, also turns Claude Code starts by itself. |
 | `system` / `status` with `compacting` | `activity('Compacting its context')`. |
 | `system` / `background_tasks_changed` | `background(ids of the tasks that are not ambient)`. |
 | `system` / `compact_boundary` | `compacted()`. |
@@ -88,9 +92,9 @@ Through `spawnClaudeCodeProcess` Masthead starts Claude Code itself with `spawnT
 | `rate_limit_event` | See below. |
 | `result` | `turnEnded()` (see below), after `usage({ costUsd: total_cost_usd })`. |
 
-#### End of a turn (`result`, line 486)
+#### End of a turn (`result`, line 510)
 
-- **Consumed ids:** `user_message_uuids`, else the single `user_message_uuid`. When neither is present: `[]` if this process has already shown it names consumed messages (`namesConsumed`, set by an `init` listing the `interrupt_receipt_v1` capability, a named result, or an `assistant` message with `user_message_uuid`), else `null` (line 507).
+- **Consumed ids:** `user_message_uuids`, else the single `user_message_uuid`. When neither is present: `[]` if this process has already shown it names consumed messages (`namesConsumed`, set by an `init` listing the `interrupt_receipt_v1` capability, a named result, or an `assistant` message with `user_message_uuid`), else `null` (line 531).
 - **Error:** for a non-success subtype (and not interrupted): the `errors` strings without those starting `[ede_diagnostic]`, joined with `; `, else the assistant error text, else the subtype with `_` as spaces. For `is_error` on a success (not interrupted, and no assistant error already held): the result text, else "The turn ended with an error.".
 - **A compaction's result** (one with `local_command: 'compact'` or naming the `/compact` message's id while `compact()` runs) settles `compact()` instead and ends no turn; see below.
 - **Text:** the result string, else the last text block.
@@ -98,9 +102,9 @@ Through `spawnClaudeCodeProcess` Masthead starts Claude Code itself with `spawnT
 
 #### Missing session
 
-`MISSING_SESSION` (line 58) is `/No conversation found with session ID/`. A `result` that arrives on a resume **before `init`** and names it is set aside rather than reported as a turn. When the process ends (`consume`, line 328) without `close()`, `exited` gets `sessionMissing: true` only if the spec was a resume, no `init` was seen, and the set-aside result, the thrown failure or `stderrTail` names the missing session. Otherwise `exited({ failure, apiError })`.
+`MISSING_SESSION` (line 59) is `/No conversation found with session ID/`. A `result` that arrives on a resume **before `init`** and names it is set aside rather than reported as a turn. When the process ends (`consume`, line 357) without `close()`, it first waits for `procEnd` when there is one, at most 5 s (and reports nothing if `close()` came meanwhile). `exited` then gets `sessionMissing: true` only if the spec was a resume, no `init` was seen, and the set-aside result, the thrown failure or `stderrTail` names the missing session; and `outOfMemory` (the scope's `ScopeOutcome`) when the scope says the out-of-memory killer acted. Otherwise `exited({ failure, apiError })`. The runtime turns `outOfMemory` into its own message ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)).
 
-#### Rate limits (line 407)
+#### Rate limits (line 446)
 
 If `rate_limit_info.unifiedWindows` is present (it is not in the SDK's types, so it is read defensively), one `rateLimit()` per window, with the window's key as `type`: its own `status`, `utilization` and `resetsAt`, falling back to the event's figures for the window of the event's `rateLimitType` (and to status `allowed` for any other window without one). Otherwise one notice from the event's own figures. `resetsAt` is passed on in **seconds**.
 
@@ -132,7 +136,7 @@ A property's `description` is kept; properties not in `required` become optional
 
 ## Compaction: `compact()`
 
-Claude Code compacts when the user message `/compact` arrives (the SDK has no method for it). `compact()` rejects at once when there is no process ("Claude Code is not running.") or a compaction is already running ("Already compacting."). Seen with Claude Code 2.1.331 (the code comment at `session.ts` line 309; the figures below were recorded earlier with Haiku and not re-run for this page): `system/status` (compacting), `init`, `compact_boundary` (`trigger: 'manual'`, 16,302 → 5,688 tokens, about 3 s), two replayed user messages (the summary and `<local-command-stdout>Compacted</local-command-stdout>`), then a result naming the message's id with `local_command: 'compact'` and empty text; the next turn still knew a word from before. `compact()` sends `/compact` under its own id; while it runs, `init` does not count as a turn start, and that result settles the promise instead of ending a turn (a failed result rejects it with the errors, the result text or "The compaction failed."; the process ending rejects it too). `getContextUsage` did not show the smaller context right after compaction, only after the next turn.
+Claude Code compacts when the user message `/compact` arrives (the SDK has no method for it). `compact()` rejects at once when there is no process ("Claude Code is not running.") or a compaction is already running ("Already compacting."). Seen with Claude Code 2.1.331 (the code comment at `session.ts` line 338; the figures below were recorded earlier with Haiku and not re-run for this page): `system/status` (compacting), `init`, `compact_boundary` (`trigger: 'manual'`, 16,302 → 5,688 tokens, about 3 s), two replayed user messages (the summary and `<local-command-stdout>Compacted</local-command-stdout>`), then a result naming the message's id with `local_command: 'compact'` and empty text; the next turn still knew a word from before. `compact()` sends `/compact` under its own id; while it runs, `init` does not count as a turn start, and that result settles the promise instead of ending a turn (a failed result rejects it with the errors, the result text or "The compaction failed."; the process ending rejects it too). `getContextUsage` did not show the smaller context right after compaction, only after the next turn.
 
 ## Observed with a real Claude Code 2.1.331
 
@@ -158,7 +162,7 @@ These checks were made before or alongside the move into `server/backends/claude
 
 ## Tests
 
-`test/proctree.test.ts` checks that Claude Code is started through the tree spawner, that the SDK's kill ends the tree, and that stderr still reaches the missing-session check. The agent behaviour above is covered by `test/agent.test.ts` (which drives `ClaudeBackend` through `server/runtime/agent.ts` with a fake `query`) and `npm run test:live` (neither run for this page).
+`test/proctree.test.ts` checks that Claude Code is started through the tree spawner, that the SDK's kill ends the tree, and that stderr still reaches the missing-session check. `test/scopes-runtime.test.ts` checks the start in a scope (through `systemd-run`, without the service variables), that `kill()` and the abort end both the process group and the scope, that an unexpected end asks the scope and passes `outOfMemory` on, and that an end Masthead asked for asks nothing. The agent behaviour above is covered by `test/agent.test.ts` (which drives `ClaudeBackend` through `server/runtime/agent.ts` with a fake `query`) and `npm run test:live` (neither run for this page).
 
 ## Related pages
 

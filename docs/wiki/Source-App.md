@@ -3,6 +3,8 @@
 **Role:** the whole application behind the web page: settings, conversations, the slot scheduler, the agent backends, open approval requests, and, when offered, remote access. Its class comment states the key idea: browser tabs are views onto this state, and closing a tab stops nothing. `App` implements `ConversationHost`, so conversations report every change to it, and it saves and publishes. Which tab receives what, in which protocol version, is the [Hub](Source-Clients.md) in `server/app/clients.ts`.
 
 > Checked against the 0.2.0 source on branch `next`. Behaviour described here is read from the code, not run. Where a test covers a point, its file and name are given; the tests were not run for this page.
+>
+> Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): the agents' scopes (`scopes` option, the four hooks, settling at start, shutdown, delete, settings, `agentGroups`), read from the code; the app's part in them was run with `test/scopes.live.ts` on Linux.
 
 ## `Client`
 
@@ -14,14 +16,15 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 
 ## Construction
 
-`new App({store?, claude?, settings?, settingsFile?, registry?, remote?, awake?})`:
+`new App({store?, claude?, settings?, settingsFile?, registry?, remote?, awake?, restartReason?, scratchRoot?, usageFile?, scopes?})`:
 
 1. Keeps `remote` (a `RemoteAccess`) and `awake` (the keep-awake helper), or null. If there is remote access, it subscribes to `remote.onChange()` and sends `{t: 'remote', remote: remote.state()}` to local tabs only (`hub.publishLocal()`), so pairing requests, devices and the switch never reach a device.
 2. Remembers `settingsFile` (default `SETTINGS_FILE`) and loads settings from it. Tests pass their own file so they never touch the person's real settings.
 3. Claude Code info: when `fakeBackendSelected(process.env)` (the scripted fake backend for the browser test and CI), a stand-in with no path. Otherwise `opts.claude`, or an empty one if a registry was passed, or `findClaude()`. That runs synchronously and can take as long as `claude --version` takes.
-4. The `BackendRegistry` (given, or new). Only on a real start (neither `claude` nor `registry` given) it calls `registry.detectAll()` in the background and then `backendsDetected()`.
+4. Agents' scopes (0.3.0): the `scopes` option, or, on a real start without a given `store`, `createAgentScopes({ platform, env, dataDir: DATA_DIR, settings })` ([scopes.ts](Source-Service.md#scopests)): an `AgentScopes` on Linux when Masthead runs as a systemd user service, else null (agents run as before). With scopes, a new registry gets a Codex app-server spawner, `makeSpawnAppServer(realTreeDeps, () => scopes.forShared('codex'))`, so Codex's one app-server runs in its own scope.
+   The `BackendRegistry` (given, or new). Only on a real start (neither `claude` nor `registry` given) it calls `registry.detectAll()` in the background and then `backendsDetected()`.
 5. The `Store`, and a `Scheduler` whose limit for a tier is `tierLimit(settings, tier)`, which reads the tier's own team profile.
-6. Every saved conversation is restored with `Conversation.restore()`. For each, `store.collectBlobs()` (through `safely('images')`) removes pictures no transcript refers to any more.
+6. `store.loadAll()`; with scopes, before any conversation is restored, `scopes.settleLeftovers(keepable)` (through `safely('agent scopes')`), where `keepable` is the set of `agentKey(convId, agentId)` of every saved agent that is not archived: scopes left from before are kept for those agents with `keepAgentProcesses`, else stopped. Then every saved conversation is restored with `Conversation.restore()`. For each, `store.collectBlobs()` (through `safely('images')`) removes pictures no transcript refers to any more.
 7. When there is a scratch root (the constructor's `scratchRoot` option; on a real start, without a given `store`, `scratchRoot()` in [server/service/scratch.ts](Source-Service.md#scratchts)), `sweepScratch()` runs 10 seconds later (`SWEEP_DELAY_MS`), off the start-up path. `App.sweepScratch(now?)` calls the module's `sweepScratch()` with `exists` = the conversation is loaded, `busy` = it is busy, and `activeAt` = its `meta.updatedAt`, so an existing chat's folder is kept while the chat was active or anything in the folder changed in the last 7 days. Failures are only logged (`safely('scratch folders')`). Deleting a conversation removes its folder too.
 
 ## `ConversationHost` implementation
@@ -41,6 +44,10 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 | `restartReason()` | Why the server was last restarted, when known: the constructor's `restartReason` option, which `server/main.ts` fills with `lastStopNotice(takeLastStop())` (`server/service/laststop.ts`: "Masthead was restarted because the computer ran out of memory.", else null). A restored conversation shows it once when it was active in the last 6 hours or the restart cut something off in it (`afterRestart()`). |
 | `lastItems(convId, agentId, n)` | The last `n` stored items, oldest first (`store.readItems(…, { limit: n })`); `afterRestart()` reads the lead's last 50 to find an unanswered message. |
 | `scratchDir(convId)` | Makes (`ensureScratch()`) and returns the conversation's scratch folder, or `undefined` when there is no scratch root or it cannot be made (logged; the agent then uses the system's temporary folder). |
+| `processScope(convId, agentId, name)` | 0.3.0: `scopes.forAgent()`, the scope for an agent's next process; undefined without scopes. |
+| `agentProcessesEnded(convId, agentId)` | 0.3.0: `scopes.agentEnded()` (an agent ended or was archived). |
+| `conversationStopped(convId)` | 0.3.0: `scopes.conversationStopped()` (Stop on the lead, Stop all). |
+| `restartLine(convId, agentId, cutOff)` | 0.3.0: `scopes.restartLine()`, or null without scopes. |
 | `saveNow(conv)` | Cancels the pending save timer and saves `conv.toStored()` at once (through `safely('conversation')`), if it is still registered. `afterRestart()` calls it so the once-only restart marks are on disk before anything else can happen. |
 
 ## Saving, shutdown and keeping awake
@@ -50,8 +57,8 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 - `scheduleSave(conv)`: if no save is pending, start a 400 ms timer; when it fires, save `conv.toStored()` if the conversation still exists. Changes during those 400 ms are included because state is read when the timer fires.
 - `flush()`: write all pending saves now.
 - `keepAwake()` (private): `awake.set(true)` while the `keepAwake` setting is not `false` and `workingCount() > 0`, else `awake.set(false)`. It is called when a conversation's busy state changes, on delete, and on every settings update. (A stray doc comment, "Stops every agent and writes everything to disk.", sits above the `awake` field; it belongs to `shutdown()`.)
-- `updateSettings(next)` (private): every settings change goes through it. It keeps `next`, saves it with `saveSettings()` (through `safely('settings')`; a file from a newer Masthead is not written, see [Settings](Source-Settings.md#savesettingss-file--settings_file)), calls `keepAwake()`, `scheduler.limitsChanged()` and `settingsChanged()` on every conversation, then broadcasts `{t:'settings'}`.
-- `shutdown()`: `awake.stop()`, deny all pending approvals ("Masthead is shutting down."), `shutdown()` every conversation, `flush()`, and dispose the registry.
+- `updateSettings(next)` (private): every settings change goes through it. It keeps `next`, saves it with `saveSettings()` (through `safely('settings')`; a file from a newer Masthead is not written, see [Settings](Source-Settings.md#savesettingss-file--settings_file)), calls `keepAwake()`, `scopes.settingsChanged()` (0.3.0: keeping switched off, a new memory limit applied at once), `scheduler.limitsChanged()` and `settingsChanged()` on every conversation, then broadcasts `{t:'settings'}`.
+- `shutdown()`: `awake.stop()`, then `scopes.shutdown()` (0.3.0; before the agents are stopped, so stopping them does not stop what `keepAgentProcesses` keeps), deny all pending approvals ("Masthead is shutting down."), `shutdown()` every conversation, `flush()`, and dispose the registry.
 
 ## For the transport
 
@@ -65,7 +72,7 @@ Re-exported from `clients.ts` (see [Client and HubHost](Source-Clients.md#client
 - `disconnect(client)`: `hub.remove(client)`.
 - `broadcast(msg)`: `hub.publish(msg)`; the Hub decides which tab gets which form.
 - `metas()`: each conversation's meta with `busy` added, newest `updatedAt` first.
-- `state(client?)`: the `AppState`. It has the version, settings, `metas()`, Claude Code info, home folder, every open approval request and the kept usage notices. When a client is given it adds:
+- `state(client?)`: the `AppState`. It has the version, settings, `metas()`, Claude Code info, home folder, every open approval request and the kept usage notices, and `agentGroups: true` when agents run in scopes (0.3.0; the page then shows the two settings about agents' programs; absent otherwise). When a client is given it adds:
   - `remote` (from `remote.state()`) only for a local client, never for a device;
   - `backends` (`registry.status()`) only for a version 2 client;
   - `problems` only for a version 2 client, and only when there are some: from the private `problems()`, plain-language notes about saved files this run leaves alone: `settingsProblem(settingsFile)` (settings from a newer Masthead, see [Settings](Source-Settings.md#settingsproblemfile--settings_file)) as `what: 'settings'`, and, when the remote-access device list was saved by a newer Masthead (`remote.registry.newerFile`), "The list of allowed devices was saved by a newer version of Masthead. Remote access stays off here so that list is not changed." as `what: 'devices'`;
@@ -126,7 +133,7 @@ One `switch` on `msg.t`. The message shapes are on [Browser/server protocol](Bro
 - **`permission`**: `answerPermission()`.
 - **`settings`**: `updateSettings(sanitizeSettings(raw, current))`, so a partial update changes only the fields it names. When the update carries `profiles`, they first pass through `freshProfileIds(profiles, current, held)`, where `held` is every conversation's `meta.profileId` (default `claude`). A new team that would take the id of a deleted team still used by chats gets a fresh id (`mini` → `mini-2`), so those chats keep the old team's levels.
 - **`rename`**: whitespace collapsed, trimmed, cut to 120 characters; an empty result changes nothing. Then `metaChanged()`.
-- **`delete`**: `stopAll()` and `shutdown()` on the conversation, cancel its save timer, forget it and its busy entry, `keepAwake()`, delete its folder, and broadcast `deleted` and the new list. The Hub drops its ring and subscriptions.
+- **`delete`**: `stopAll()` and `shutdown()` on the conversation, cancel its save timer, forget it and its busy entry, `keepAwake()`, delete its folder, `scopes.conversationDeleted()` (0.3.0: every scope of its agents stopped), remove its scratch folder, and broadcast `deleted` and the new list. The Hub drops its ring and subscriptions.
 - **`dirs`**: `listDirs(path)`.
 
 `conv(id)` looks a conversation up or throws `not_found` "That conversation no longer exists.".

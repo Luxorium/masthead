@@ -4,9 +4,11 @@
 
 In 0.1.4 a single file, `server/agent.ts`, held both the Claude Code session and this bookkeeping (`git show v0.1.4:server/agent.ts`). The rules below were carried over; the table [Every rule kept from 0.1.x](#every-rule-kept-from-01x-and-where-it-lives-now) says where each one lives now. How an agent moves through its life is on [Agent life cycle](Agent-Life-Cycle.md); statuses and holds are on [State machine](State-Machine.md).
 
+> Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): the scope hooks (`processScope`, `processesEnded`), the out-of-memory end, the restart line and the line numbers of the rows touched, read from the code. The out-of-memory end was run with `test/scopes.live.ts` (a helper over a 1 GB limit, real Claude Code on Haiku); the restart line's effect on a real agent was not.
+
 ## Types
 
-### `AgentHost` (line 25)
+### `AgentHost` (line 27)
 
 What an agent needs from the conversation that owns it. `Conversation` implements it (the `// ---- AgentHost ----` section of `server/core/conversation.ts`).
 
@@ -22,17 +24,19 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `itemChanged(agent, item)`, `draftChanged(agent, draft)`, `rateLimit(notice)` | Change notifications. | Passed up to the app. |
 | `askPermission(agent, ask)` | An approval or question from the backend. | Feeds `ApprovalOpened`/`ApprovalClosed` around the app's request (approval time does not count toward the run-time limit). |
 | `turnEnded(agent, outcome)` | A turn finished and nothing the agent was sent is still unanswered, or the turn hit the usage limit. Also called when background work still runs. | `TurnEnded` event (`conversation.ts` line 559); reads the lead's context size; reminds or releases agents waiting for this one's answer. |
-| `processLost(agent, message, usageLimit?)` | The process went away without being asked, or a start failed. | Cancels open approvals; `ProcessLost` event (`conversation.ts` line 571). |
+| `processLost(agent, message, usageLimit?, outOfMemory?)` | The process went away without being asked, or a start failed. `outOfMemory` (0.3.0): the out-of-memory killer ended it in its scope. | Cancels open approvals; `ProcessLost` event. With `outOfMemory` for a helper, first adds the message to the lead's transcript as an error notice, `<Name>: <message>`. |
 | `backgroundIdle?(agent)` | Optional. Background work ended, the last turn is over, and no new turn started within `BACKGROUND_GRACE_MS`. | `BackgroundIdle` event (`conversation.ts` line 576). |
+| `processScope?(agent)` | Optional, 0.3.0. The group the agent's next process runs in (a systemd scope, Linux service only), or undefined. Asked once per launch, only for a backend with `caps.sessionEnv`. | `host.processScope(convId, agentId, name)`: `App` → `AgentScopes.forAgent()`. |
+| `processesEnded?(agent)` | Optional, 0.3.0. The agent ended: what its programs left running goes too. | `host.agentProcessesEnded(convId, agentId)`: `App` → `AgentScopes.agentEnded()`. |
 | `storeImage?(agent, data, mediaType)` | Optional. Stores an image from a tool result; returns `{ ref }` or `{ error }`. | Stores it as a blob of the conversation, or `{ error: 'images are not stored here' }` when the app has no store. |
 | `backend?(agent)` | Optional. The backend this agent runs on, or undefined when none can be used; then the agent fails with a neutral not-found error (tests use `query`). | `host.backend(agent.tier)`; the app looks up the tier's `backend` in its profile (`'claude-code'` when the tier names none) and the registry returns undefined for one that is not available. |
 | `query?` | Optional test seam: a stand-in for the Agent SDK's `query()`. Only tests set it. | Not set. |
 
-### `UsageLimit` (line 57)
+### `UsageLimit` (line 65)
 
 `{ resetsAt?: number; backgroundStopped?: true }`: the usage limit stopped the agent. `resetsAt` is in ms since the epoch, if known; `backgroundStopped` is set when background commands were running and were stopped with the process.
 
-### `TurnOutcome` (line 63)
+### `TurnOutcome` (line 71)
 
 `{ text, error?, interrupted, usageLimit? }`: what the agent said since it last took up work (the run text, below), an error if the turn failed, whether it was interrupted, and a `UsageLimit` when it failed at the usage limit.
 
@@ -54,7 +58,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `clip(text, limit)` (exported) | 93 | Cuts text and appends "… (N more characters not shown)". |
 | `describeTool(name, input)` (exported) | 98 | One line for the activity display: `toolLine(name, input, true)` from [shared/toolline.ts](Source-Shared-Toolline.md), verb and target joined, cut to 90 characters. |
 
-## `class Agent` (line 113)
+## `class Agent` (line 123)
 
 ### Public state
 
@@ -62,6 +66,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 - `sessionId`: the backend's session id, set from the `sessionStarted` event; null before the first session and after a fresh-session retry.
 - `owesReport`: whether it owes its parent a report when it next finishes. The conversation copies it into and out of the machine's state on every event.
 - `lastText`: the run text of its most recent run (given to the machine as `ctx.lastText`, used when a parent settles a child that ended without a report).
+- `restartLine` (0.3.0, line 898): a line to send before the agent's next message, set by `Conversation.restore()` from the host after a restart when agents run in scopes (what the restart did to the programs it had left running); null otherwise. `deliver()` uses it once.
 
 ### Private state
 
@@ -109,13 +114,13 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `setStatus(status, error?)` | 246 | Sets `info.activitySince` to now when the status changes or an activity line is cleared; sets status and error; clears the activity line unless `running`; sets `endedAt` for done/failed/stopped and clears it otherwise; calls `agentChanged` only if something changed. |
 | `addItem(item)` | 257 | Gives a `NewItem` an id (unless it has one) and a timestamp, sets `info.lastOutputAt` to that timestamp for a `text`, `thinking` or `tool` item, and passes it to `itemChanged`. |
 | `start()` | 244 | `ensureProcess()`. |
-| `deliver(content)` | 249 | While `compact()` runs, only puts the message in `backlog` (sent after the compaction). Otherwise clears `limited`. Builds the messages to send: the `held` ones first (each under a new id), then this one, all added to `unanswered`. If the process is `stale` and the agent is between turns (nothing unanswered before this call, no turn running, no background work), closes it gracefully, marks `closing`, puts the messages in `backlog` and calls `ensureProcess()`. Otherwise, with a usable process, keeps each one in `sent` and sends it into the process (or, during a turn on a backend without mid-turn delivery, keeps it in `afterTurn`), then sets `running`; with none, adds them to `backlog` and calls `ensureProcess()`. |
+| `deliver(content)` | 275 | While `compact()` runs, only puts the message in `backlog` (sent after the compaction). Otherwise clears `limited`. Builds the messages to send: the `held` ones first (each under a new id), then this one, all added to `unanswered`. A pending `restartLine` goes in front of the first of them (`<line>`, a blank line, then the text; for content with pictures, a text part first) and is cleared. If the process is `stale` and the agent is between turns (nothing unanswered before this call, no turn running, no background work), closes it gracefully, marks `closing`, puts the messages in `backlog` and calls `ensureProcess()`. Otherwise, with a usable process, keeps each one in `sent` and sends it into the process (or, during a turn on a backend without mid-turn delivery, keeps it in `afterTurn`), then sets `running`; with none, adds them to `backlog` and calls `ensureProcess()`. |
 | `dropHeld()` | 285 | Forgets the held messages. Called by `end()`, `dispose()` and the conversation's `dropHeld` effect. |
 | `static imageContent(text, images)` | 289 | Plain text, or image parts followed by a text part. |
 | `currentDraft()` | 742 | The current draft, for `{t:'items'}` replies. |
 | `interrupt()` | 752 | If there is a session and the status is `running`, `session.interrupt()`. Keeps the process and session. |
-| `end(status, error?)` | 761 | Cancels a queued slot request, increases `generation`, clears `starting`, marks `closing`, clears backlog, unanswered and run texts, drops held messages, clears `limited`, closes the session (`graceful` for `done` with no background work; `now` for `stopped`, `failed`, or `done` while background commands run), clears the background set, releases the slot, sets the status. |
-| `dispose()` | 781 | Like `end()` but always closes at once and leaves the status alone. Used by `Conversation.shutdown()` for agents that are not live sub-agents (the lead and finished agents). |
+| `end(status, error?)` | 877 | Cancels a queued slot request, increases `generation`, clears `starting`, marks `closing`, clears backlog, unanswered and run texts, drops held messages, clears `limited`, closes the session (`graceful` for `done` with no background work; `now` for `stopped`, `failed`, or `done` while background commands run), clears the background set, calls `host.processesEnded?.(this)` (0.3.0), releases the slot, sets the status. |
+| `dispose()` | 901 | Like `end()` but always closes at once and leaves the status alone. Used by `Conversation.shutdown()` for agents that are not live sub-agents (the lead and finished agents). |
 | `setEffort(level)` | 797 | Sets `info.effort`, broadcasts, and calls `session.setEffort(level)` on a running session; if that throws or rejects (and the session is still the same), the process is marked `stale`. |
 | `applySettings(settings)` | 818 | Only with a usable process (`launch()` reads settings anyway). Effort: the agent's level capped at the tier's ceiling with `autoEffort`, else the tier's level, through `setEffort()`. Lead only: a changed model is set on `info` and sent with `session.setModel`; no `setModel`, or a rejection, marks `stale`. A change of `autoEffort` since launch marks `stale` (tools are built at launch). A changed `permissionMode` (against `permissionMode`, the mode the session has) is sent at once with `session.setPermissionMode(mode)`, so a message delivered right after goes out under it; no such method, a throw or a rejection marks `stale` (line 936). Called by `Conversation.settingsChanged()`. |
 | `compact()` | 849 | See [Compaction](#compaction-compact). |
@@ -128,7 +133,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `userMessage(content)` | 294 | Wraps content as a `Msg` with a fresh id and adds the id to `unanswered`. Every message goes through it, so the unanswered rule sees all of them. |
 | `ensureProcess()` | 300 | Returns if a start is in progress or a usable process exists. Sets `starting`, notes `generation`, asks the scheduler for a slot (owner = parent id, or the conversation id for the lead), shows `queued` only if the slot was not granted by the next microtask, then waits for `exited`. If the generation changed meanwhile, gives the slot back (unless a newer start or a session now holds it) and does not launch. Otherwise `launch()`; an exception becomes `processLost`. A refused slot: `SlotCancelled` is dropped quietly, anything else (e.g. `TierOff`) goes to `processLost`. |
 | `backendFor()` | 340 | `host.backend?.(this)`; if that gives nothing and `host.query` is set (tests), a `ClaudeBackend` with that `query` and `claudePath()`; otherwise null. There is no silent default. |
-| `launch()` | 348 | See below. |
+| `launch()` | 390 | See below. |
 | `events()` | 431 | The `SessionEvents` given to `backend.open()`; see the table below. |
 | `toolsForSession()` | 483 | `host.tools(this)`, recording the names in `teamTools`. |
 | `onSessionStarted(id)` | 489 | Clears `freshRetried`; a new id is stored, the seed dropped and the change broadcast. |
@@ -136,7 +141,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `onDraft(d)` | 546 | Non-empty streamed text sets `info.lastOutputAt` (sent with the agent's next change, not on its own). `null` ends the draft; `append: ''` starts a new block (clears the activity line, empty draft sent now); text of the same kind is appended (throttled); a different kind starts a new draft. |
 | `onUsage(u)` | 519 | Adds `output`, sets `context`, sets `costUsd` to `costBefore + u.costUsd`. |
 | `sessionGone()` | 566 | Clean-up when a session ends either way: a turn still open (`inTurn`) is counted in `usage.turns` and sets `usage.costPartial` (its cost, reported only at a turn's end, is lost); no session, `afterTurn` emptied, cost carried forward, draft cleared, open tools closed, `inTurn` off, background cleared. |
-| `onExited(r)` | 538 | The `exited` event: see [Every rule](#every-rule-kept-from-01x-and-where-it-lives-now) (fresh session, usage limit, process lost). |
+| `onExited(r)` | 596 | The `exited` event: see [Every rule](#every-rule-kept-from-01x-and-where-it-lives-now) (fresh session, usage limit, process lost). With `r.outOfMemory` (0.3.0) it calls `processLost(this, 'Stopped because it ' + exitReason({ outcome }).text + '. A message resumes it.', undefined, true)` instead of the usual failure, and nothing restarts the agent ([Agent life cycle](Agent-Life-Cycle.md#8-process-lost)). |
 | `startFresh()` | 557 | Once per missing session: forgets session and seed, adds the info notice, launches with a note to the agent, the unanswered messages from `sent`, then the backlog. |
 | `handleResult(r)` | 621 | The `turnEnded` event: first sends what waited in `afterTurn`; then the usage limit. A result from a process being closed (`closing`: an ended agent whose running turn was let finish) is ignored after that: what it consumed was sent before the end, and its text must not join the next run's report. Then consumed ids, the run text (`addRunText(r.text, consumed === null \|\| consumed.length > 0)`), and `turnEnded` to the host; if messages are still unanswered, `stallCheck()`. |
 | `usageLimitFor(error, apiError)` | 646 | The usage-limit rule. |
@@ -169,7 +174,8 @@ flowchart TD
 
 - `lean` is the tier's `lean` flag, never for the lead.
 - `instructions` is `systemAppend()` from `server/core/prompts.ts`, given the effort the agent launches at, the scratch folder (`tmpDir`, with `tmpIsEnv` = `caps.sessionEnv`), and the backend's `efforts`, `background` and `midTurnDelivery` caps, so the prompt names only what the backend can do.
-- The scratch folder: `launch()` asks `host.scratchDir?.(this)` (the conversation's folder, made if need be; line 426). With one, the spec gets `dirs: [dir]` and, only when the backend's `caps.sessionEnv` is true (Claude Code, fake; not Codex, whose one app-server is shared), `env: scratchEnv(dir)` (`TMPDIR` and `CLAUDE_CODE_TMPDIR`, plus `TMP`/`TEMP` on Windows); the system text tells the agent to put temporary files there, naming `$TMPDIR` only when it is set. Otherwise `env` is `{}`; without a folder the agent uses the system temporary folder.
+- The scratch folder: `launch()` asks `host.scratchDir?.(this)` (the conversation's folder, made if need be; line 436). With one, the spec gets `dirs: [dir]` and, only when the backend's `caps.sessionEnv` is true (Claude Code, fake; not Codex, whose one app-server is shared), `env: scratchEnv(dir)` (`TMPDIR` and `CLAUDE_CODE_TMPDIR`, plus `TMP`/`TEMP` on Windows); the system text tells the agent to put temporary files there, naming `$TMPDIR` only when it is set. Otherwise `env` is `{}`; without a folder the agent uses the system temporary folder.
+- The scope (0.3.0): for a backend with `caps.sessionEnv` it asks `host.processScope?.(this)` and, with an answer, adds `scope` to the spec, so the process starts in a systemd scope of its own (Linux, Masthead as a user service; [scopes.ts](Source-Service.md#scopests)). Codex (`sessionEnv` false) never gets one here.
 - `permissionMode` is noted as the mode the session has, for `applySettings()`.
 - A backend's `open()` should not throw for an ordinary failure (it reports `exited({ failure })`); the catch is for the rest.
 
@@ -232,7 +238,7 @@ Not in the runtime any more (now in the Claude adapter): the `Channel` input str
 
 ## Tests
 
-`test/agent.test.ts` (38 tests, all passing when run for this page on 2026-11-27): the `agent:` tests drive this runtime through `ClaudeBackend` with a fake `query` (the `AgentHost.query` seam); the `runtime on fake:` tests drive it on the fake backend ([Fake backend](Source-Backend-Fake.md)). What was checked against a real Claude Code is listed on [Agent life cycle](Agent-Life-Cycle.md#checked-against-a-real-claude-code).
+`test/scopes-runtime.test.ts` (0.3.0, 14 tests, passing on 2026-11-28 on branch `work/agent-scopes`) covers the restart line, the out-of-memory end and the host calls with a fake backend. `test/agent.test.ts` (38 tests, all passing when run for this page on 2026-11-27): the `agent:` tests drive this runtime through `ClaudeBackend` with a fake `query` (the `AgentHost.query` seam); the `runtime on fake:` tests drive it on the fake backend ([Fake backend](Source-Backend-Fake.md)). What was checked against a real Claude Code is listed on [Agent life cycle](Agent-Life-Cycle.md#checked-against-a-real-claude-code).
 
 ## Related pages
 

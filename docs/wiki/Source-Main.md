@@ -3,6 +3,8 @@
 **Role:** the program's entry point and the `masthead` command. It is the `bin` in `package.json`, compiled to `dist/server/main.js`, and starts with a `#!/usr/bin/env node` line. The `~/.local/bin/masthead` script, the systemd unit written by `scripts/install.sh`, and the services written by `masthead service install` (systemd, launchd or Task Scheduler; see [server/service](Source-Service.md)) all run this file. The same file is the **launcher** (start a server if needed, open the browser, report status, stop), the **server** (`masthead serve`), the service installer (`masthead service`), the set-up check (`masthead doctor`, see [server/doctor.ts](Source-Doctor.md)) and `masthead remote off`. The parsing it relies on is in [server/cli.ts](Source-Cli.md). How to use the command is on [Command-line launcher](Command-Line-Launcher.md); this page walks through the code.
 
 > Checked against the 0.2.0 source on branch `next` (2026-11-27). The behaviour described here is read from the code, not verified by running.
+>
+> Updated for 0.3.0-beta.1 on branch `work/agent-scopes` (2026-11-28): the log file in `runServer()`, the development sign-in line, and the doctor's `agentProcesses` and `logFile`, read from the code only.
 
 ## Imports
 
@@ -70,6 +72,7 @@ Returns `loadSecret()` ([server/transport/auth.ts](Source-Transport-Auth.md)): t
 
 `masthead serve`.
 
+0. First (0.3.0) `teeConsole(new LogFile(LOG_FILE))`: everything Masthead prints with `console.log/info/warn/error` from here on is also written to `<data folder>/masthead.log`, capped at 1 MB ([logfile.ts](Source-Service.md#logfilets)).
 1. Reads the port (`port()`). Creates `remote = new RemoteAccess({ dir: <DATA_DIR>/remote, tailscale: tailscaleFor(process.env), target: chooseTarget(process.env, DATA_DIR) })` (off by default; see [Remote access](Remote-Access.md)) and then `new App({ remote, awake: new Awake() })`, which loads settings and saved conversations (see [server/app](Source-App.md)). The `Awake` object keeps the computer from idling to sleep while agents work ([Keep awake](Source-Service.md#keep-awake-awakets)). It checks `MASTHEAD_DEV === '1'` for development mode and reads the dev page's port with `parseDevWebPort(process.env)` (`MASTHEAD_DEV_WEB_PORT`, default 7718). An invalid value prints `Invalid MASTHEAD_DEV_WEB_PORT: …` and exits 2, even outside development mode.
 2. Defines `shutdown()`. A `closing` flag makes it run once however many signals or requests arrive. It calls `app.shutdown()` (releases the keep-awake hold, denies waiting approval requests, stops every agent, writes everything to disk) and exits with code 0 after 300 ms, so the Claude Code processes have a moment to end first.
 3. Loads the secret with `secretOrExit()`.
@@ -79,7 +82,7 @@ Returns `loadSecret()` ([server/transport/auth.ts](Source-Transport-Auth.md)): t
 7. Only after the server listens does it install handlers that call `shutdown()` for `SIGINT`, `SIGTERM` and `SIGHUP`, plus `SIGBREAK` on Windows (the code comment: Windows never sends SIGTERM; closing the console window gives SIGHUP, Ctrl+Break gives SIGBREAK). It also installs and an `unhandledRejection` handler that logs `Masthead: unhandled rejection: <stack>` and keeps the server running for the agents that are working. Errors during start-up (steps 1–5) still end the process. Uncaught exceptions keep Node's default, which exits (an installed service restarts it: systemd `Restart=on-failure`, launchd `KeepAlive` on a failed exit, Task Scheduler `RestartOnFailure`), because after one the state cannot be trusted. (Read from the code; not verified by running.)
 8. Prints `Masthead <version> is running at http://127.0.0.1:<p>`, then how to sign a browser in:
    - normal: ``Open it with `masthead` to sign the browser in.`` (`masthead.cmd` on Windows, through `mastheadCommand()`; with `--port <p>` added when the port is not 7717);
-   - development: `Development page (Vite, MASTHEAD_PORT=<p> MASTHEAD_DEV_WEB_PORT=<dev port> npm run dev:web):` and on the next line `http://localhost:<dev port>/#key=<secret>` (`signInUrl()`). So it names the command that starts a Vite page forwarding to this server. This prints the secret to the terminal (or the service's log, if run as a service with `MASTHEAD_DEV=1`).
+   - development: `Development page (Vite, MASTHEAD_PORT=<p> MASTHEAD_DEV_WEB_PORT=<dev port> npm run dev:web):` and on the next line `http://localhost:<dev port>/#key=<secret>` (`signInUrl()`). So it names the command that starts a Vite page forwarding to this server. This prints the secret to the terminal (or the service's log, if run as a service with `MASTHEAD_DEV=1`). Since 0.3.0 it is written with `process.stdout.write`, not `console.log`, so it never reaches `masthead.log`.
 
 `POST /api/shutdown` reaches the same `shutdown()` through `onShutdown`.
 
@@ -134,7 +137,10 @@ What each service manager writes and runs is on [server/service](Source-Service.
 - `probe(port)`: `free` when `health()` does not answer; otherwise `ours` when `readSecret()` finds a secret and `serverProves()` passes, else `other`;
 - `service`: `serviceFor(process.platform)`;
 - `sdkBinary`: `sdkBinaryPackage()`;
-- `awakeTool`: the command from `awakeCommand(process.platform, process.pid)` and whether `onPath()` finds it.
+- `awakeTool`: the command from `awakeCommand(process.platform, process.pid)` and whether `onPath()` finds it;
+- on Linux only, `serviceUsage` (`serviceUsage(systemDeps().run)`), `tmp` (`tmpInfo()`) and, from 0.3.0, `agentProcesses`: `agentProcessesInfo()` runs `systemctl --user show --timestamp=unix -p Environment -p ActiveEnterTimestamp masthead.service` and `systemctl --user show-environment` (whether a user manager answers), checks `/sys/fs/cgroup/cgroup.controllers` and `systemd-run` on `PATH`, reads `MASTHEAD_AGENT_SCOPES` from this shell and from the unit's `Environment=` (`unitEnvFrom()`), lists this data folder's scopes with `listScopes(realScopeDeps, instanceId(DATA_DIR))` when a user manager answers, and reads `keepAgentProcesses` and `agentMemoryLimitMb` from `settings.json` through `sanitizeSettings()` (not `loadSettings()`, which may write backups; the doctor only looks);
+- `logFile`: `{ path: LOG_FILE, size }`, the size from `statSync`, null when the file does not exist (every platform);
+- `totalMemory`: `os.totalmem()`.
 
 With `--json` anywhere in the arguments it prints the checks as a JSON array (2-space indent); otherwise `formatChecks()`. It exits with `doctorExitCode()`: 0 when every check is ok (warnings count as ok), else 1.
 
