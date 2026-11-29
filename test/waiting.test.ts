@@ -14,9 +14,9 @@ import type { Item, Settings } from '../shared/protocol.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, cond: () => boolean, ms = 4000): Promise<void> {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!cond()) {
-    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    if (performance.now() > end) throw new Error(`timed out: ${what}`);
     await sleep(3);
   }
 }
@@ -120,6 +120,12 @@ function captureWaits(conv: Conversation) {
 
 function wrap(h: ReturnType<typeof makeHost>, conv: Conversation) {
   const waits = captureWaits(conv);
+  const beganStep = new Set<string>();
+  const stepStarted = conv.stepStarted.bind(conv);
+  conv.stepStarted = (agent) => {
+    stepStarted(agent);
+    beganStep.add(agent.id);
+  };
   const byName = (name: string): Agent => {
     const a = [...conv.agents.values()].find((x) => x.name === name);
     assert.ok(a, `an agent named ${name}`);
@@ -139,7 +145,7 @@ function wrap(h: ReturnType<typeof makeHost>, conv: Conversation) {
       assert.equal(h.scheduler.queued(t), 0, `${t}: nobody queued`);
     }
   };
-  return { ...h, conv, waits, byName, has, result, sessionsOf, notices, empty };
+  return { ...h, conv, waits, beganStep, byName, has, result, sessionsOf, notices, empty };
 }
 
 function rig(o: Parameters<typeof makeHost>[0] & { setup?: (s: Settings) => void } = {}) {
@@ -198,12 +204,14 @@ test('wait: a message from another agent, a child\'s report and the person writi
   }
 });
 
-test('wait: returns at once when something was delivered after the agent\'s current step began', async () => {
+test('wait: returns at once when delivery follows the start of the step in the same millisecond', async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   // Each fake step starts after 80 ms: the message arrives between the start of the turn and the wait call.
   const r = rig({ stepMs: 80 });
   r.conv.spawn(r.conv.lead, 'Waiter', WAIT30, undefined);
   const bravo = r.byName('bravo');
-  await until('bravo\'s step began', () => bravo.stepSince > 0 && Date.now() > bravo.stepSince);
+  await until('bravo\'s step began', () => r.beganStep.has(bravo.id));
   assert.equal(r.waits.length, 0, 'it has not called wait yet');
   r.conv.message(r.conv.lead, 'bravo', 'Here is the answer you need.');
   await until('the wait returns', () => r.result('bravo') !== undefined);
@@ -230,13 +238,26 @@ test('wait: the timer ends it with "nothing arrived"; waitUntil is set meanwhile
   r.conv.shutdown();
 });
 
+test('wait: a message that starts a new step is already read by that step', async (t) => {
+  const r = rig();
+  t.after(() => r.conv.shutdown());
+  r.conv.userSend('Reply with exactly the word READY', undefined);
+  await until('the existing lead session is idle', () => r.conv.lead.hasProcess && r.conv.lead.status === 'idle');
+  r.conv.userSend(WAIT30, undefined);
+  await until('the lead waits', () => r.conv.lead.info.waitUntil !== undefined);
+  assert.equal(r.result('alpha'), undefined, 'the tool did not wake on the prompt that called it');
+  r.clock.fireNext();
+  await until('the tool returns', () => r.result('alpha') !== undefined);
+  assert.equal(r.result('alpha'), 'Waited 30 s; nothing arrived.');
+});
+
 test('wait: the run clock stops during a wait (a helper working as long is stopped)', async () => {
   const r = rig({ slowMs: 400, setup: (s) => void (s.maxRunMinutes = 1) });
   r.conv.spawn(r.conv.lead, 'Waiter', WAIT30, undefined);
   r.conv.spawn(r.conv.lead, 'Worker', 'Count slowly', undefined);
   const bravo = r.byName('bravo');
   const charlie = r.byName('charlie');
-  await until('bravo waits, charlie works', () => bravo.info.waitUntil !== undefined && charlie.status === 'running' && charlie.stepSince > 0);
+  await until('bravo waits, charlie works', () => bravo.info.waitUntil !== undefined && charlie.status === 'running' && r.beganStep.has(charlie.id));
   r.clock.advance(3 * 60_000);
   r.conv.tick();
   assert.equal(charlie.status, 'stopped', 'working for 3 minutes passes the 1-minute limit');
@@ -549,6 +570,23 @@ test('parking: tidying compacts a parked helper quietly in a place of its own, t
   assert.ok(!r.log.slice(mark).includes('bravo:queued'), `quietly: ${r.log.slice(mark).join(', ')}`);
   assert.equal(r.scheduler.running('opus'), 0);
   r.conv.shutdown();
+});
+
+test('parking: tidying skips a parked helper when its tier is full and never adds a slot request', async (t) => {
+  const r = rig({ limits: { opus: 1 } });
+  t.after(() => r.conv.shutdown());
+  r.conv.spawn(r.conv.lead, 'Parent', spawnTask('Child', WAIT30), undefined);
+  const bravo = r.byName('bravo');
+  await until('bravo parks', () => bravo.parked && r.clock.pending().length === 1);
+  r.conv.spawn(r.conv.lead, 'Occupied', WAIT30, undefined);
+  const occupant = r.byName('delta');
+  await until('occupant holds the one place', () => occupant.info.waitUntil !== undefined && r.scheduler.running('opus') === 1);
+  r.conv.startCompact('');
+  await until('tidy finishes without a place opening', () => r.conv.meta.compact?.phase === 'done');
+  assert.equal(r.sessionsOf(bravo).at(-1)?.compactions, 0);
+  assert.ok(bravo.parked);
+  assert.equal(r.scheduler.queued('opus'), 0);
+  assert.match(r.conv.meta.compact?.failed.find((entry) => entry.name === 'bravo')?.why ?? '', /No free place/);
 });
 
 test('parking: the lead is never parked, waiting on helpers or inside wait', async () => {

@@ -670,8 +670,9 @@ export class Conversation implements AgentHost, TeamActions {
     }
     if (!this.isLead(target) && !target.live) this.helperMemoryCheck(target, 'wake');
     this.apply(target, { type: 'Input', from: 'person' });
-    target.deliver(Agent.imageContent(content, images));
+    // Delivery can start a new step immediately. Record the wake first so that step can consume it.
     this.waits.wake(target.id, { kind: 'person' });
+    target.deliver(Agent.imageContent(content, images));
     target.personWrote();
     this.touch();
   }
@@ -960,6 +961,10 @@ export class Conversation implements AgentHost, TeamActions {
     this.waits.wake(agent.id, { kind: 'background' });
   }
 
+  stepStarted(agent: Agent): void {
+    this.waits.stepStarted(agent.id);
+  }
+
   /** Background commands ended and no new turn followed: move the agent on if nothing else holds it. */
   backgroundIdle(agent: Agent): void {
     this.apply(agent, { type: 'BackgroundIdle' });
@@ -1114,12 +1119,12 @@ export class Conversation implements AgentHost, TeamActions {
   private deliverTo(agent: Agent, content: string, from: 'agent' | 'masthead', wake: Wake = { kind: 'note' }): void {
     if (agent === this.lead) content = this.withAskNote(content);
     this.apply(agent, { type: 'Input', from });
+    this.waits.wake(agent.id, wake);
     if (this.st(agent).holds.pause) {
       const list = this.held.get(agent.id) ?? [];
       list.push(content);
       this.held.set(agent.id, list);
     } else agent.deliver(content);
-    this.waits.wake(agent.id, wake);
   }
 
   /** A sub-agent under `agent` ended without a report: if `agent` was only waiting on it, move it on. */
@@ -1251,7 +1256,7 @@ export class Conversation implements AgentHost, TeamActions {
     const secs = Math.max(1, Math.min(this.waitMax(agent), Math.trunc(Number.isFinite(seconds) ? seconds : 1)));
     if (agent.info.waitUntil !== undefined) return 'Error: you are already waiting.';
     if (!agent.live) return 'The wait was cancelled.';
-    const early = this.waits.since(agent.id, agent.stepSince);
+    const early = this.waits.wakeInStep(agent.id);
     if (early) return waitText(early, 0, true);
     this.apply(agent, { type: 'WaitStarted' });
     agent.info.waitUntil = this.now() + secs * 1000;

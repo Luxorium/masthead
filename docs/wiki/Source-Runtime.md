@@ -109,14 +109,13 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `afterTurn` | Messages kept back until the running turn ends, for a backend without mid-turn delivery; emptied by `sessionGone()`. |
 | `teamTools` | Names of the team tools given to the current session (from `toolsForSession()`). |
 | `compactRun` | The running `compact()` promise; while set, `deliver()` puts messages in `backlog`. |
-| `stepAt` | When the model's current step began (wall clock): a turn started, or a tool returned. `stepSince` gives it, for the wait tool (`wait_for_news`). |
 | `parkedNow` | The agent gave its place back while only waiting (see [Parking](#parking)); it asks for the place again before it works. |
 | `reclaiming` | The request for the place back, while one is under way. |
 | `compactNote` | Set by a `compact()` that succeeded and was given a `note`; `userMessage()` puts it before the next message, once, and clears it. |
 
 ### Getters
 
-`id`, `name`, `tier`, `status` (from `info`); `isLead` (`parentId === null`: with team profiles the lead's tier id is not always `lead`); `live` (status `queued`, `running` or `waiting`); `hasProcess` (`session !== null`); `pendingSeed` (the task text of an agent whose session has not started yet, otherwise null; the conversation saves it so the task survives a restart); `hasBackgroundWork` (`background` is not empty); `busy` (something unanswered, or a start in progress); `compacting` (`compact()` is running; the conversation reads it so a helper is not compacted twice); `stepSince` (when the current step began); `parked` (`parkedNow`: the agent gave its place back). `hasProcess` is true while a session is open, parked or not.
+`id`, `name`, `tier`, `status` (from `info`); `isLead` (`parentId === null`: with team profiles the lead's tier id is not always `lead`); `live` (status `queued`, `running` or `waiting`); `hasProcess` (`session !== null`); `pendingSeed` (the task text of an agent whose session has not started yet, otherwise null; the conversation saves it so the task survives a restart); `hasBackgroundWork` (`background` is not empty); `busy` (something unanswered, or a start in progress); `compacting` (`compact()` is running; the conversation reads it so a helper is not compacted twice); `parked` (`parkedNow`: the agent gave its place back). `hasProcess` is true while a session is open, parked or not.
 
 ### Public methods
 
@@ -166,7 +165,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 | `holdUnanswered()` | 780 | Moves the content of every message in `sent` that is still unanswered into `held`. |
 | `addRunText(text, answers)`, `runText()`, `clearRunTexts()` | 785, 803, 815 | The run text (see [Run texts](#every-rule-kept-from-01x-and-where-it-lives-now)). |
 | `stallCheck()`, `clearStall()` | 858, 848 | After a turn ends with messages still unanswered, waits `Agent.unansweredGraceMs` (a static, 60,000 ms; tests shorten it) for the turn that answers them. If none has started by then (same session, not closing, no turn running), they count as answered: `unanswered` is cleared, the notice "A message to this agent got no turn of its own; Masthead counts it as answered." is added, and `host.turnEnded()` gets the run text (emptied unless background work runs), so an agent never shows working for ever. Cleared by `turnStarted()` and `clearBackground()`. |
-| `turnStarted()` | 749 | Ignored while `closing` (a process being closed may still finish a turn). `idle`/`waiting` → `running` unless `info.pausedUntil` is set; sets `inTurn`; cancels the grace timer and the stall timer. Sets `stepAt` when the turn begins. While parked, it asks for the place back quietly (`reclaimPlace({ quiet: true })`): a turn the backend starts by itself while parked (Masthead cannot hold it back, for example after a background command ends) runs before the place is back. |
+| `turnStarted()` | 749 | Ignored while `closing` (a process being closed may still finish a turn). `idle`/`waiting` → `running` unless `info.pausedUntil` is set; sets `inTurn`; cancels the grace timer and the stall timer. Calls `host.stepStarted()` at the beginning of a new turn. While parked, it asks for the place back quietly (`reclaimPlace({ quiet: true })`): a turn the backend starts by itself while parked (Masthead cannot hold it back, for example after a background command ends) runs before the place is back. |
 | `backgroundChanged(ids)`, `clearBackground()`, `checkIdleSoon()` | 833, 841, 879 | The background set and its grace timer. |
 | `setActivity(text)` | 890 | Sets the activity line and `info.activitySince`, and broadcasts. |
 | `setDraft(draft, now)` | 897 | Sends at once when `now`, otherwise at most once per `DRAFT_INTERVAL_MS`. |
@@ -240,7 +239,7 @@ A waiting agent gives its place back and keeps its process (0.3.0), so a helper 
 - **Work for a parked agent**: `deliver()` puts the message in `backlog`, asks for the place (`reclaimPlace()`), and `flushBacklog()` sends the backlog the usual way once the place is back. The agent does not run without a place.
 - **End of a wait**: the wait tool calls `reclaimPlace()` before it returns, so the model never gets the result without a place.
 - **A turn the backend starts by itself**: when a parked agent gets a turn it did not ask for (Claude Code, after a background command ends; Masthead cannot hold it back), `turnStarted()` asks for the place quietly, and that turn runs before the place is back.
-- **Compaction**: `runCompaction()` takes the place back quietly first (see [Compaction](#compaction-compact)).
+- **Compaction**: `runCompaction()` takes a place quietly if one is free. A parked helper whose tier is full is skipped without queueing.
 - **Ending**: `end()` and `dispose()` forget a parked agent (`unparkLocal()`, `scheduler.release`). A new launch (`launch()`) and the end of a session (`sessionGone()`) clear the parked state too. A place that is refused while the agent waits (for example its tier is switched off) fails the agent with `processLost()`.
 
 ## A message from the person during a shell call

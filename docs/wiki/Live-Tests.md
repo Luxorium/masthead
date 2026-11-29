@@ -144,7 +144,7 @@ Run `ROUNDS=5 node --import tsx test/waiting.live.ts claude` and `ROUNDS=5 node 
 4. **Claude Code only: the person writes during a shell call.** A 45-second foreground Python command runs. The person writes 12 seconds into the command. The test checks for the notice, the answer to the person, and the command's eventual output.
 5. **Opt-in duration check.** The lead calls `wait_for_news` for 900 seconds. The test checks that the wait reaches its deadline, clears `waitUntil`, and delivers the exact tool result to the model in a completed turn. The test allows up to 60 seconds for startup, 930 seconds for the tool result, and 60 seconds for turn completion.
 
-Claude Code passed rounds 1–4 on 2026-11-28 after the tool rename. Codex passed rounds 1–3 with GPT-6 Luna on 2026-11-28 and again after the baseline merge. See the [plan's measured results](../plans/0.3.0/waiting-and-limits.md#6-measured-2026-11-28-this-machine) for the original 900-second backend probes.
+Claude Code passed rounds 1–4 on 2026-11-28 after the tool rename. Codex passed rounds 1–3 with GPT-6 Luna on 2026-11-28 and again after the baseline merge. In a fresh Codex duration run, the wait began at 10.8 seconds and returned at 910.8 seconds. The agent repeated the result and finished the turn. A separate Claude duration run was blocked before it reached the tool by the provider’s weekly usage limit. See the [plan's measured results](../plans/0.3.0/waiting-and-limits.md#6-measured-2026-11-28-this-machine) for the original 900-second backend probes.
 
 The work folder is removed when everything passed. Otherwise it is kept and its path printed (`finishWorkFolder()` in `test/workdir.ts`). Codex threads the run created are deleted with `codex delete --force`.
 

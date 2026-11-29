@@ -138,13 +138,13 @@ export class Scheduler {
     // A tier that is off would keep the request queued for ever (a paused agent resuming, say).
     if (this.cap(tier) === 0) return Promise.reject(new TierOff());
     const parked = this.parkedOf(tier).get(id);
+    if (parked && this.tryReclaim(tier, id)) return Promise.resolve();
     if (parked) this.parkedOf(tier).delete(id);
     const q = this.queueOf(tier);
-    // A newcomer never jumps ahead of anyone waiting; a parked agent only waits behind parked ones asking before it.
-    const ahead = parked ? q.some((w) => w.resume && w.seq < parked.seq) : q.length > 0;
-    if (active.size < this.cap(tier) && !ahead) {
+    // A newcomer never jumps ahead of anyone waiting.
+    if (!parked && active.size < this.cap(tier) && q.length === 0) {
       active.set(id, owner);
-      this.seqOf.set(id, parked?.seq ?? this.seq++);
+      this.seqOf.set(id, this.seq++);
       this.changed();
       return Promise.resolve();
     }
@@ -153,6 +153,19 @@ export class Scheduler {
       this.pump(tier);
       this.changed();
     });
+  }
+
+  /** Lets a parked agent take a place immediately, without joining the queue. */
+  tryReclaim(tier: Tier, id: string): boolean {
+    const parked = this.parkedOf(tier).get(id);
+    const active = this.activeOf(tier);
+    if (!parked || active.size >= this.cap(tier)) return false;
+    if (this.queueOf(tier).some((w) => w.resume && w.seq < parked.seq)) return false;
+    this.parkedOf(tier).delete(id);
+    active.set(id, parked.owner);
+    this.seqOf.set(id, parked.seq);
+    this.changed();
+    return true;
   }
 
   /**
