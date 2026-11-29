@@ -95,6 +95,10 @@ export class App implements ConversationHost {
   private claude: ClaudeInfo;
   private store: Store;
   private conversations = new Map<string, Conversation>();
+  // At most one search runs app-wide. Each client retains only its newest waiting request.
+  private searchPending = new Map<Client, { query: string; ref?: string; version: number }>();
+  private searchVersions = new WeakMap<Client, number>();
+  private searching = false;
   private pending = new Map<string, PendingPermission>();
   private dirty = new Map<string, NodeJS.Timeout>();
   private busy = new Map<string, boolean>();
@@ -434,7 +438,11 @@ export class App implements ConversationHost {
   // ---- browser tabs ----
 
   private metas() {
-    return [...this.conversations.values()].map((c) => ({ ...c.meta, busy: c.busy() })).sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...this.conversations.values()].map((c) => {
+      // The snapshot and compact messages carry the history for the open conversation.
+      const { compactHistory: _history, ...meta } = c.meta;
+      return { ...meta, busy: c.busy() };
+    }).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   /** The image store, for the transport's /blob routes. */
@@ -509,6 +517,8 @@ export class App implements ConversationHost {
   }
 
   disconnect(client: Client): void {
+    this.searchPending.delete(client);
+    this.searchVersions.set(client, (this.searchVersions.get(client) ?? 0) + 1);
     this.hub.remove(client);
   }
 
@@ -617,9 +627,10 @@ export class App implements ConversationHost {
         return true;
       }
       case 'search': {
-        // The chat list's search in saved chats' text: read-only, capped (search.ts). Never logged.
-        const result = searchChats(this.searchSource(), typeof msg.query === 'string' ? msg.query : '');
-        client.send({ t: 'search_results', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), ...result } as unknown as ServerMsg);
+        const version = (this.searchVersions.get(client) ?? 0) + 1;
+        this.searchVersions.set(client, version);
+        this.searchPending.set(client, { query: typeof msg.query === 'string' ? msg.query : '', ...(typeof msg.ref === 'string' ? { ref: msg.ref.slice(0, 80) } : {}), version });
+        void this.runSearches();
         return true;
       }
       case 'check_backends':
@@ -643,6 +654,25 @@ export class App implements ConversationHost {
   }
 
   /** Saved chats for searchChats: newest first, each chat's main agent first, then its helpers. */
+  private async runSearches(): Promise<void> {
+    if (this.searching) return;
+    this.searching = true;
+    try {
+      while (this.searchPending.size) {
+        const [client, job] = this.searchPending.entries().next().value!;
+        this.searchPending.delete(client);
+        const cancelled = () => this.searchVersions.get(client) !== job.version;
+        let result;
+        try { result = await searchChats(this.searchSource(), job.query, { cancelled }); }
+        catch { result = { hits: [], partial: true }; }
+        if (!cancelled()) {
+          try { client.send({ t: 'search_results', ...(job.ref === undefined ? {} : { ref: job.ref }), ...result }); }
+          catch { /* The socket may have closed. */ }
+        }
+      }
+    } finally { this.searching = false; }
+  }
+
   private searchSource(): SearchSource {
     return {
       chats: () =>
@@ -655,7 +685,7 @@ export class App implements ConversationHost {
               .sort((x, y) => (x.id === c.meta.leadId ? -1 : y.id === c.meta.leadId ? 1 : x.createdAt - y.createdAt))
               .map((i) => i.id),
           })),
-      items: (convId, agentId, limit) => this.store.readItems(convId, agentId, { limit }).items,
+      items: (convId, agentId, limit, deadline) => this.store.searchItems(convId, agentId, limit, deadline),
     };
   }
 

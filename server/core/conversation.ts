@@ -88,7 +88,7 @@ export interface ConversationHost {
 /** What the person is told when tidying ends (no "memory freed" figure: the backend reports it only after the next turn). */
 export function compactSummary(c: CompactState, stayed: number): string {
   const n = c.archive.length;
-  const compacted = stayed - c.failed.length;
+  const compacted = c.compacted?.length ?? stayed - c.failed.length;
   const parts = [
     n
       ? `Archived ${n} finished helper${n === 1 ? '' : 's'} and compacted the memory of ${compacted} that stay${compacted === 1 ? 's' : ''}.`
@@ -301,6 +301,7 @@ export class Conversation implements AgentHost, TeamActions {
   /** Rebuilds a conversation saved by an earlier run. Nothing is running afterwards. */
   static restore(host: ConversationHost, stored: StoredConversation): Conversation {
     const conv = new Conversation(stored.meta, host);
+    if (!Array.isArray(conv.meta.compactHistory)) delete conv.meta.compactHistory;
     for (const a of stored.agents) {
       const info = { ...a.info, title: a.info.title ?? '', activity: undefined, waitingFor: undefined, pausedUntil: undefined };
       // Before 0.3.0 an agent's program was not stored: it ran on what its tier named at each launch.
@@ -317,7 +318,13 @@ export class Conversation implements AgentHost, TeamActions {
       const agent = new Agent(info, conv, { sessionId: a.sessionId, owesReport: false, seed: a.sessionId ? null : (a.seed ?? null) });
       // What the restart did to the programs it had left running, told with its next message: a helper the
       // restart cut off (the lead's restart turn gets it in afterRestart), or anyone whose programs were kept.
-      if (info.archived === undefined) agent.restartLine = host.restartLine?.(stored.meta.id, info.id, info.parentId !== null && info.error === CLOSED_WHILE_WORKING) ?? null;
+      if (info.archived === undefined && host.restartLine) {
+        const cutOff = info.parentId !== null && info.error === CLOSED_WHILE_WORKING;
+        const initial = host.restartLine(stored.meta.id, info.id, cutOff);
+        // A previously kept scope may be stopped before the next message. Preserve that fact as a
+        // stopped notice, while looking up whether it is still running at delivery time.
+        if (initial) agent.deferRestartLine(() => host.restartLine?.(stored.meta.id, info.id, true) ?? null);
+      }
       conv.agents.set(info.id, agent);
     }
     const stopped = Array.isArray(stored.stoppedByPerson) ? stored.stoppedByPerson : [];
@@ -387,7 +394,7 @@ export class Conversation implements AgentHost, TeamActions {
       parts.push(`[Masthead was restarted before you answered the person's message below, so it is sent again. You may have started on it already: check before repeating work.${pictures}]\n\n${unanswered.text}`);
     }
     // The restart turn also says what became of the programs the lead had left running.
-    this.lead.restartLine ??= this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null;
+    if (!this.lead.restartLine && this.host.restartLine) this.lead.deferRestartLine(() => this.host.restartLine?.(this.meta.id, this.lead.id, true) ?? null);
     this.deliverTo(this.lead, parts.join('\n\n'), 'masthead');
     this.touch();
     // The marks are on disk before anything else can happen: a crash loop must not send it all again.
@@ -586,6 +593,7 @@ export class Conversation implements AgentHost, TeamActions {
       target.addItem({ kind: 'notice', level: 'error', text: `${this.label(target.tier)} agents are switched off in the settings. Turn them on to wake "${target.name}".` });
       return;
     }
+    this.tidyStopped = false;
     // The person clears a stop mark; answering a waiting agent directly ends its wait.
     this.apply(target, { type: 'Woken', by: 'person', parentCanReceive: false });
     if (this.st(target).holds.answer) this.apply(target, { type: 'AnswerArrived' }, { busy: true });
@@ -620,6 +628,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Stops the lead's current turn. Agents it started keep working. */
   async interruptLead(): Promise<void> {
+    if (this.meta.compact?.phase === 'asked') this.cancelCompact();
     await this.lead.interrupt();
   }
 
@@ -628,6 +637,8 @@ export class Conversation implements AgentHost, TeamActions {
     const agent = this.agents.get(agentId);
     if (!agent) return;
     if (this.isLead(agent)) {
+      this.tidyStopped = true;
+      this.cancelCompact();
       for (const c of this.children(agent)) this.stopTree(c, why, 'person');
       void agent.interrupt();
       // The lead keeps its session; its pause ends, and if it was only waiting on those agents it goes idle.
@@ -742,7 +753,7 @@ export class Conversation implements AgentHost, TeamActions {
   }
   /** The lead's program works with a window whose 70 % is the compactTokens setting, while tidying is automatic (tidy.ts). */
   memoryWindow(agent: Agent): number | undefined {
-    return this.isLead(agent) && this.autoCompactOn() ? programWindow(compactTokens(this.host.settings())) : undefined;
+    return this.isLead(agent) && this.backendId(agent) === 'claude-code' && this.autoCompactOn() ? programWindow(compactTokens(this.host.settings())) : undefined;
   }
   parentName(agent: Agent): string | null {
     return this.parent(agent)?.name ?? null;
@@ -783,14 +794,16 @@ export class Conversation implements AgentHost, TeamActions {
     const usageLimit = (outcome as { usageLimit?: UsageLimit }).usageLimit;
     const fx = this.apply(agent, { type: 'TurnEnded', text: outcome.text, error: outcome.error, interrupted: outcome.interrupted, usageLimit });
     const st = this.st(agent);
-    if (st.holds.pause) return;
+    if (st.holds.pause) {
+      if (this.isLead(agent) && this.meta.compact?.phase === 'asked') this.cancelCompact();
+      return;
+    }
     if (this.isLead(agent)) void agent.refreshContext();
     this.tellReportWaits(agent, st);
     // Its turn is over: agents waiting for its answer are reminded, or told there is none.
     if (st.phase !== 'ended' && !fx.some((f) => f.type === 'end')) this.checkWaitsOn(agent, outcome.interrupted);
     if (this.isLead(agent)) {
-      if (!outcome.interrupted && !outcome.error) this.leadTurnEndedForCompact();
-      else if (this.meta.compact?.phase === 'compacting') void this.runCompact(); // between turns all the same
+      this.leadTurnEndedForCompact(outcome.interrupted || !!outcome.error);
     } else if (st.phase === 'waiting') {
       // Once the backend has closed the turn (checked again then: a message may have come meanwhile).
       setImmediate(() => !this.closed && this.helperMemoryCheck(agent, 'waiting'));
@@ -824,6 +837,7 @@ export class Conversation implements AgentHost, TeamActions {
     if (outOfMemory && !this.isLead(agent)) this.lead.addItem({ kind: 'notice', level: 'error', text: `${agent.name}: ${message}` });
     this.personPending.delete(agent.id);
     this.host.cancelPermissions(agent.id);
+    if (this.isLead(agent) && this.meta.compact?.phase === 'asked') this.cancelCompact();
     // At a usage limit the agent pauses instead of failing; it resumes (and takes a slot again) later.
     this.apply(agent, { type: 'ProcessLost', error: message, usageLimit, ...(brief ? { brief } : {}) });
   }
@@ -1142,23 +1156,20 @@ export class Conversation implements AgentHost, TeamActions {
    * automatic tidying on, past a threshold and outside the cool-down, tidying starts. Never while the
    * person has a question or approval open for the lead, and never twice for one crossing.
    */
-  private leadTurnEndedForCompact(): void {
+  private leadTurnEndedForCompact(interrupted: boolean): void {
     const c = this.meta.compact;
     if (c?.phase === 'compacting') {
       void this.runCompact(); // the lead's turn is over: now it can compact (it is last in line)
       return;
     }
-    if (c?.phase === 'asked' && c.askedAnswered) {
+    // The runtime signals a turn end only once the messages we sent, including the request, are settled.
+    if (c?.phase === 'asked') {
       this.setCompact({ ...c, phase: 'cancelled' });
       this.recordRun(c, 'cancelled');
       this.lead.addItem({ kind: 'notice', level: 'info', text: 'The lead did not choose who to keep, so the team was not tidied.' });
       return;
     }
-    if (c?.phase === 'asked') {
-      this.setCompact({ ...c, askedAnswered: true }); // its next turn end is the one that reads the request
-      return;
-    }
-    this.tidyCheck('turn-end');
+    if (!interrupted) this.tidyCheck('turn-end');
   }
 
   /**
@@ -1169,7 +1180,7 @@ export class Conversation implements AgentHost, TeamActions {
   private tidyCheck(trigger: CompactTrigger): void {
     const lead = this.lead;
     // Not while the person has an approval, a question card (ask_person) or a pause open for the lead.
-    if (!lead || !this.autoCompactOn() || this.compactRunning() || this.st(lead).holds.approvals > 0 || this.openAsk || this.st(lead).holds.pause) return;
+    if (!lead || this.tidyStopped || !this.autoCompactOn() || this.compactRunning() || this.st(lead).holds.approvals > 0 || this.openAsk || this.st(lead).holds.pause) return;
     const finishedNow = this.finishedTotal();
     const archivable = this.archivable().length;
     const memory = this.memory(lead);
@@ -1190,7 +1201,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Checks the thresholds once, soon: several events in a row (a report and a helper ending) make one check. */
   private tidySoon(trigger: CompactTrigger): void {
-    if (this.tidyQueued || !this.autoCompactOn()) return;
+    if (this.tidyQueued || this.tidyStopped || !this.autoCompactOn()) return;
     this.tidyQueued = trigger;
     setImmediate(() => {
       const t = this.tidyQueued;
@@ -1199,6 +1210,8 @@ export class Conversation implements AgentHost, TeamActions {
     });
   }
   private tidyQueued: CompactTrigger | null = null;
+  /** Stop all must not start work based on the helpers it just stopped. Reset on the person's next message. */
+  private tidyStopped = false;
   /** Set by shutdown(): no check runs afterwards. */
   private closed = false;
   /** When the slow timer last checked the thresholds (wall clock). */
@@ -1237,6 +1250,7 @@ export class Conversation implements AgentHost, TeamActions {
       archive: [],
       note: words,
       pending: [],
+      compacted: [],
       failed: [],
       startedAt: this.now(),
     };
@@ -1323,6 +1337,7 @@ export class Conversation implements AgentHost, TeamActions {
   private archiveAndCompact(): void {
     const c = this.meta.compact!;
     const now = this.now();
+    const archived: string[] = [];
     for (const name of c.archive) {
       const a = this.find(name);
       if (!a || a.live || this.isLead(a)) continue;
@@ -1332,8 +1347,9 @@ export class Conversation implements AgentHost, TeamActions {
         this.host.agentChanged(this, a);
         this.host.agentProcessesEnded?.(this.meta.id, a.id);
       }
+      if (this.archivedAgent(a)) archived.push(name);
     }
-    this.setCompact({ ...c, phase: 'compacting', pending: this.compactOrder() });
+    this.setCompact({ ...c, phase: 'compacting', archive: archived, pending: this.compactOrder() });
     void this.runCompact();
   }
 
@@ -1343,30 +1359,35 @@ export class Conversation implements AgentHost, TeamActions {
     return [...helpers.map((a) => a.name), this.lead.name];
   }
 
-  private compacting = false;
+  private compactingId: string | null = null;
 
   /**
    * Compacts each pending agent's memory: helpers up to COMPACT_PARALLEL at once, then the lead (last,
    * once its turn is over). A helper that is working is skipped. `pending` loses each name as it finishes.
    */
   private async runCompact(): Promise<void> {
-    if (this.compacting) return;
-    this.compacting = true;
+    const initial = this.meta.compact;
+    if (initial?.phase !== 'compacting' || this.compactingId === initial.id) return;
+    this.compactingId = initial.id;
     try {
-      const active = () => (this.meta.compact?.phase === 'compacting' ? this.meta.compact : null);
+      const active = () => (this.meta.compact?.phase === 'compacting' && this.meta.compact.id === initial.id && !this.closed ? this.meta.compact : null);
       const leadName = this.lead.name;
+      // Older saved flows did not track completed names. Retain the recoverable progress on resume.
+      const compacted = initial.compacted?.slice() ?? this.compactOrder().filter((name) =>
+        !initial.pending.includes(name) && !initial.failed.some((f) => f.name === name));
       const inFlight = new Set<string>();
       const finish = (name: string, failed: { name: string; why: string } | undefined) => {
         const now = active();
         if (!now) return; // cancelled meanwhile
-        this.setCompact({ ...now, pending: now.pending.filter((n) => n !== name), failed: failed ? [...now.failed, failed] : now.failed });
+        if (!failed) compacted.push(name);
+        this.setCompact({ ...now, pending: now.pending.filter((n) => n !== name), compacted: [...compacted], failed: failed ? [...now.failed, failed] : now.failed });
       };
       const worker = async () => {
         for (;;) {
           const name = active()?.pending.find((n) => n !== leadName && !inFlight.has(n));
           if (name === undefined) return;
           inFlight.add(name);
-          finish(name, await this.compactOne(name));
+          finish(name, await this.compactOne(name, () => active() !== null));
         }
       };
       await Promise.all(Array.from({ length: TIDY_PARALLEL }, worker));
@@ -1376,7 +1397,7 @@ export class Conversation implements AgentHost, TeamActions {
         // The lead is usually inside the turn that called compact_team: it compacts when that turn ends.
         const a = this.lead;
         if (a.status === 'running' || a.status === 'queued' || a.busy) return;
-        finish(leadName, await this.compactOne(leadName));
+        finish(leadName, await this.compactOne(leadName, () => active() !== null));
       }
       const end = active();
       if (!end) return;
@@ -1384,16 +1405,16 @@ export class Conversation implements AgentHost, TeamActions {
       this.lead.addItem({ kind: 'notice', level: 'info', text: compactSummary(end, this.compactOrder().length) });
       this.recordRun(end, 'done');
     } finally {
-      this.compacting = false;
+      if (this.compactingId === initial.id) this.compactingId = null;
     }
   }
 
   /** One agent's compaction: undefined when done (or nothing to do), else why not. */
-  private async compactOne(name: string): Promise<{ name: string; why: string } | undefined> {
+  private async compactOne(name: string, active: () => boolean): Promise<{ name: string; why: string } | undefined> {
     const a = this.find(name);
-    if (!a || this.archivedAgent(a)) return undefined;
+    if (!a || this.archivedAgent(a)) return { name, why: 'no longer available' };
     if (a.status === 'running' || a.status === 'queued' || (a.busy && !this.isLead(a))) return { name, why: 'still working' };
-    const r = await this.compactAgent(a);
+    const r = await this.compactAgent(a, active);
     return r.ok ? undefined : { name, why: r.error ?? 'compaction failed' };
   }
 
@@ -1401,11 +1422,11 @@ export class Conversation implements AgentHost, TeamActions {
   private readonly compactions = new Limiter(TIDY_PARALLEL);
 
   /** Runs one agent's compaction in turn with the others; a helper hears afterwards who it is and what it owes. */
-  private compactAgent(a: Agent): Promise<{ ok: boolean; error?: string }> {
+  private compactAgent(a: Agent, active = () => true): Promise<{ ok: boolean; error?: string }> {
     const compact = (a as { compact?: (o?: { note?: string }) => Promise<{ ok: boolean; error?: string }> }).compact;
     if (!compact) return Promise.resolve({ ok: false, error: 'this agent program cannot compact its memory' });
     const note = this.isLead(a) ? undefined : this.compactNote(a);
-    return this.compactions.run(() => compact.call(a, note ? { note } : undefined)).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) }));
+    return this.compactions.run(() => active() ? compact.call(a, note ? { note } : undefined) : Promise.resolve({ ok: false })).catch((e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) }));
   }
 
   /** Put before a compacted helper's next message, once: the summary may have dropped who it works for. */
@@ -1419,8 +1440,7 @@ export class Conversation implements AgentHost, TeamActions {
 
   /** Adds a finished or cancelled tidy to the history kept with the chat, and tells the page. */
   private recordRun(c: CompactState, outcome: 'done' | 'cancelled'): void {
-    const failed = new Set(c.failed.map((f) => f.name));
-    const compacted = outcome === 'done' ? this.compactOrder().filter((n) => !failed.has(n)) : [];
+    const compacted = c.compacted ?? [];
     const archived = c.phase === 'asked' || c.phase === 'proposed' ? [] : c.archive;
     this.addRun({ at: c.startedAt, ms: Math.max(0, this.now() - c.startedAt), trigger: c.trigger ?? (c.auto ? 'turn-end' : 'person'), ...(c.reason ? { reason: c.reason } : {}), outcome, archived, compacted, failed: c.failed });
   }

@@ -15,9 +15,10 @@ Written 2026-11-28 by papa, on branch `work/agent-scopes`. Background: the real 
   keeps running; programs in that scope that no longer descend from its program (daemonized, `setsid`,
   `nohup … &` after the shell ended) get SIGTERM, then SIGKILL after 3 s. Its MCP servers and the commands
   it tracks are its descendants and stay (`strays()` in scopes.ts).
-- **Never fail because of scopes.** systemd-run execs `/bin/sh -c 'printf go >&3; exec "$0" "$@" 3>&-'`
-  inside the scope; nothing is passed on until "go" arrives. If systemd-run exits first or "go" does not
-  come within 3 s, the program starts the old way (backends/scoped.ts), logged once, scopes rest 10 min.
+- **Never fail because of scopes.** systemd-run execs a shell inside the scope; it writes "go" on fd 3
+  and waits for Masthead's acknowledgement before starting the program. If systemd-run exits first or
+  "go" does not come within 3 s, the program starts the old way (backends/scoped.ts), logged once,
+  scopes rest 10 min, and cleanup is attempted immediately and again after 3 s for a late unit.
 - **Only the unit's main process is the service** (`SYSTEMD_EXEC_PID`): a Masthead started from a shell
   inside some service inherits its `INVOCATION_ID`. The same guard now protects the last-stop marker.
 - **Journal.** Agents' programs never inherited Masthead's stdout/stderr (they are pipes, with a 4 KB tail

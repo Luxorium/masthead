@@ -53,7 +53,7 @@ A full memory never starts a tidy mid-turn. During a long turn the lead's own pr
 
 ### The lead's program window
 
-While automatic tidying is on, the lead is launched with a memory window of its own: `Conversation.memoryWindow(agent)` (the `AgentHost` method) gives `programWindow(compactTokens)` = `compactTokens / 0.7`, rounded (285,714 for the default 200,000), so the 70 % mark of that window is the setting. It goes to the backend as `SessionSpec.memoryWindow`; Claude Code takes it as `settings.autoCompactWindow` (at least 100,000) and compacts the lead by itself near the end of that window, also in the middle of a turn ([Claude Code backend](Source-Backend-Claude.md#the-memory-window-autocompactwindow)). Helpers, Codex, the fake backend, and every agent while tidying is off get no window: the program keeps its own.
+While automatic tidying is on, the lead is launched with a memory window of its own: `Conversation.memoryWindow(agent)` (the `AgentHost` method) gives `programWindow(compactTokens)` = `compactTokens / 0.7`, rounded (285,714 for the default 200,000), so the 70 % mark of that window is the setting. It goes to the backend as `SessionSpec.memoryWindow`; Claude Code takes it as `settings.autoCompactWindow` (at least 100,000) and compacts the lead by itself near the end of that window, also in the middle of a turn ([Claude Code backend](Source-Backend-Claude.md#the-memory-window-autocompactwindow)). Helpers, Codex and agents with tidying off use their program's own window. The fake backend ignores the window passed for a Claude Code lead.
 
 The window is set at launch only. When it changes (the setting `compactTokens`, the setting `autoCompact`, or the chat's switch, whose `setAutoCompact()` calls the lead's `applySettings()`), the lead's process is marked stale and relaunched, same session, at its next message between turns ([Agent life cycle](Agent-Life-Cycle.md#10-resume)).
 
@@ -109,7 +109,7 @@ The trigger is the flow's `CompactState.trigger` (for a flow saved before 0.3.0:
 Where to see it:
 
 - **The page**: "Last tidied 14:05: archived 3, compacted 5" in the Team panel opens the list of runs ([CompactHistory.svelte](Source-Web-Components.md); the words are in `web/src/lib/team/history.ts`).
-- **The lead**: `read_archive` without a name ends with "Last tidying runs (UTC):" and the last 5 runs, one line each (`historyLines()`), also when no helper is archived ("No archived helpers." then the runs). A line reads like "- 2026-11-28 14:05, a report (the lead's memory is at 230k tokens): archived 3; compacted bravo, charlie; not compacted: delta (still working), 1m10s." No prompt text was added for it.
+- **The lead**: `read_archive` without a name ends with "Last tidying runs (UTC):" and the last 5 runs, one line each (`historyLines()`), also when no helper is archived ("No archived helpers." then the runs). A line reads like "- 2026-11-28 14:05, the timer (the lead's memory is at 230k tokens): archived 3; compacted bravo, charlie; not compacted: delta (still working), 1m10s." No prompt text was added for it.
 
 ## The phases
 
@@ -124,7 +124,7 @@ The flow's state is `meta.compact`, a `CompactState` from `shared/protocol.ts`, 
 | `done` | Finished; the summary notice has been added. | A later tidy replaces it. |
 | `cancelled` | Stopped by the person, declined on the card, or left unanswered by the lead. | A later tidy replaces it. |
 
-The other fields: `id`, `auto`, `reason?`, `askedAnswered?`, `keep` (`CompactKeep[]`: `name`, `why`, `forced?`), `archive` (names), `note`, `pending`, `failed` (`{name, why}`), `startedAt`, and since 0.3.0 `trigger?` (what set it off; [History](#history)). A flow is "running" in any phase but `done` and `cancelled`; a second `/compact` meanwhile only adds the notice "Tidying the team is already under way."
+The other fields: `id`, `auto`, `reason?`, `keep` (`CompactKeep[]`: `name`, `why`, `forced?`), `archive` (names), `note`, `pending`, `compacted?` (completed agents), `failed` (`{name, why}`), `startedAt`, and since 0.3.0 `trigger?` (what set it off; [History](#history)). A flow is "running" in any phase but `done` and `cancelled`; a second `/compact` meanwhile only adds the notice "Tidying the team is already under way."
 
 Every change goes through `setCompact()`, which saves the meta and calls `App.compactChanged()`. That sends `{t:'compact', convId, compact, history}` (`history` is `meta.compactHistory`, 0.3.0) and then `{t:'archived', convId, agents}` (the agents with `archived` set) to every tab.
 
@@ -134,7 +134,7 @@ Every change goes through `setCompact()`, which saves the meta and calls `App.co
 
 Otherwise the lead is woken and sent one message (during a turn it goes into the running turn): "The person asked to tidy the team" (or "Masthead is tidying the team") with the reason or words, then "Call compact_team with the finished helpers to keep and why (helpers still working are kept anyway)." It ends with either "The rest are archived and everyone who stays compacts its memory; the person is told afterwards." (automatic) or "The person confirms on a card.", and says archived helpers' chats stay readable with `read_archive`.
 
-If the lead does not answer: the first lead turn end in phase `asked` only sets `askedAnswered`; the next one cancels the flow with the notice "The lead did not choose who to keep, so the team was not tidied." Nothing is archived; the history records a cancelled run.
+If the lead finishes the turn with the request settled and has made no proposal, Masthead cancels the flow with the notice "The lead did not choose who to keep, so the team was not tidied." Nothing is archived; the history records a cancelled run.
 
 ## Who stays: compact_team
 
@@ -173,12 +173,12 @@ In the [state machine](State-Machine.md) an archived agent has `archived: true` 
 
 `compactOrder()` lists who compacts: every helper that is not archived and has a session or is live, then the lead, last. `runCompact()` runs `TIDY_PARALLEL = 3` workers over the helpers in `pending`; each compaction also takes a place in [the shared limit](#the-shared-limit), so a helper compacting its own memory at the same time leaves one worker waiting. Each name leaves `pending` as its compaction finishes. The lead goes last, after every helper is done (`compactOne()` decides for each):
 
-- A missing or archived agent is skipped silently.
+- A missing or archived agent is recorded as unavailable.
 - A helper that is running, queued or busy is skipped and recorded in `failed` as "still working".
 - The lead, if still running (usually in the turn that called `compact_team`), is waited for: `runCompact()` stops and the lead's turn end starts it again, also a turn end that was interrupted or failed (0.3.0).
 - Otherwise `compactAgent()` calls `Agent.compact({ note })` ([server/runtime/agent.ts](Source-Runtime.md)), with [the compaction note](#the-compaction-note) for a helper, which calls the backend session's `compact()` ([Backend interface](Backend-Interface.md)). An agent without a process has its session resumed quietly for this and closed again. An agent with no session yet counts as done. A failure is recorded in `failed` with its reason, for example "This agent program cannot compact its memory."
 
-Compaction is not a turn: no report, no status change (a finished helper given work meanwhile shows `queued`), and messages that arrive meanwhile are delivered afterwards (a helper's next message led by the compaction note).
+Compaction has a five-minute timeout. On timeout Masthead closes the agent's current session process and resumes the same session for its next job. Compaction is not a turn: no report, no status change (a finished helper given work meanwhile shows `queued`), and messages that arrive meanwhile are delivered afterwards (a helper's next message led by the compaction note).
 
 ## The summary notice
 
@@ -190,7 +190,7 @@ With nothing archived it starts "Compacted the memory of N agents." It gives no 
 
 ## Cancel
 
-While a flow is running, the progress line ([CompactProgress](Source-Web-Components.md#compactprogresssvelte)) offers **Cancel**, which sends `compact_cancel` (`approve` role or above). `cancelCompact()` sets `cancelled`, adds "Team compaction cancelled." and records a cancelled run in the history. An agent already compacting finishes; no one after it starts. Helpers already archived stay archived.
+While a flow is running, the progress line ([CompactProgress](Source-Web-Components.md#compactprogresssvelte)) offers **Cancel**, which sends `compact_cancel` (`approve` role or above). `cancelCompact()` sets `cancelled`, adds "Team compaction cancelled." and records a cancelled run in the history. A compaction already running can finish. Pending compactions are skipped. Helpers already archived stay archived. Stop on the lead or Stop all also cancels the flow and holds automatic tidying until the person's next message.
 
 ## Restore
 
@@ -205,7 +205,7 @@ While a flow is running, the progress line ([CompactProgress](Source-Web-Compone
 - `archiving` runs the archiving again.
 - `compacting` carries on with `pending`.
 
-`meta.compactHistory` is saved with the conversation and survives too. When a helper's own compaction last failed is not saved, so a restart ends its 10-minute wait.
+`meta.compactHistory` and the names already compacted in an ongoing flow are saved with the conversation. The app sends history with the conversation snapshot and compact broadcasts. The chat list omits it. When a helper's own compaction last failed is not saved, so a restart ends its 10-minute wait.
 
 ## Messages
 

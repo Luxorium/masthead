@@ -719,7 +719,7 @@ export const T = {
     tokens: 'Tidy an assistant’s memory when it reaches',
     tokensChoice: (amount: string) => `${amount} tokens`,
     tokensDefault: (amount: string) => `${amount} tokens (default)`,
-    tokensHelp: 'When an assistant’s memory reaches this size, Masthead tidies it: the main assistant at the end of a reply, a helper between two jobs. Lower costs less; higher keeps more detail.',
+    tokensHelp: 'With automatic tidying on, Masthead checks the main assistant at the end of a reply and helpers between jobs. With it off, this size helps the main assistant decide when to suggest /compact.',
     /** The tidying history in the team panel (store.compactHistory). */
     historyLast: (when: string, what: string) => `Last tidied ${when}: ${what}`,
     historyArchived: (n: number) => `archived ${n}`,
@@ -737,7 +737,7 @@ export const T = {
     },
     /** What set a run off (CompactTrigger). */
     triggers: {
-      person: 'You typed /compact',
+      person: 'Someone sent /compact',
       'turn-end': 'The main assistant finished a reply',
       report: 'A helper’s report reached the main assistant',
       finished: 'A helper finished its work',

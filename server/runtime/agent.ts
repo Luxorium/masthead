@@ -191,6 +191,7 @@ export class Agent {
    * A property so tests can shorten it.
    */
   static unansweredGraceMs = 60_000;
+  static compactionTimeoutMs = 5 * 60_000;
   /** Between the first sign of a turn (init, stream, assistant) and its result. */
   private inTurn = false;
   /** The autoEffort setting the current process's tools were built with. */
@@ -339,13 +340,14 @@ export class Agent {
 
   private userMessage(content: Content): Msg {
     // After a compaction, once: who it is and what it owes (the summary may have dropped it).
-    if (this.compactNote) {
+    const command = typeof content === 'string' && /^\/[\w-]+(?:\s|$)/.test(content.trimStart());
+    if (this.compactNote && !command) {
       const note = this.compactNote;
       this.compactNote = null;
       content = typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: `${note}\n\n` }, ...content];
     }
     // Say the effort only when it changed since the agent was last told (e.g. reset to low after work).
-    if (this.toldEffort !== null && this.toldEffort !== this.info.effort) {
+    if (!command && this.toldEffort !== null && this.toldEffort !== this.info.effort) {
       this.toldEffort = this.info.effort;
       const head = effortHeader(this.info.effort);
       content = typeof content === 'string' ? head + content : [{ type: 'text', text: head }, ...content];
@@ -953,8 +955,17 @@ export class Agent {
     this.setStatus(status, error);
   }
 
-  /** A line sent before the agent's next message (Conversation.restore: what a restart did to its programs). */
-  restartLine: string | null = null;
+  /** Resolve a restored agent's scope status when it is messaged, not when the chat was loaded. */
+  private restartLineValue: string | (() => string | null) | null = null;
+  get restartLine(): string | null {
+    return typeof this.restartLineValue === 'function' ? this.restartLineValue() : this.restartLineValue;
+  }
+  set restartLine(line: string | null) {
+    this.restartLineValue = line;
+  }
+  deferRestartLine(line: () => string | null): void {
+    this.restartLineValue = line;
+  }
 
   /** Ends the process, if there is one, without changing what the agent's status says. */
   dispose(): void {
@@ -1093,15 +1104,27 @@ export class Agent {
       if (!hadProcess) this.closeQuietly();
       return { ok: false, error: 'This agent program cannot compact its memory.' };
     }
+    let timer: NodeJS.Timeout | undefined;
     try {
-      await session.compact();
-      await this.refreshContext();
+      const compact = async () => {
+        await session.compact!();
+        await this.refreshContext();
+      };
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          if (this.session === session && !this.closing) this.closeQuietly('now');
+          reject(new Error('Compaction took more than five minutes.'));
+        }, Agent.compactionTimeoutMs);
+        timer.unref();
+      });
+      await Promise.race([compact(), timeout]);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error)?.message || String(e) };
     } finally {
+      clearTimeout(timer);
       // Opened only for this, and nobody sent it anything meanwhile: close it again.
-      if (!hadProcess && this.backlog.length === 0 && this.session === session) this.closeQuietly();
+      if (!hadProcess && this.backlog.length === 0 && this.session === session && !this.closing) this.closeQuietly();
     }
   }
 
@@ -1114,10 +1137,10 @@ export class Agent {
   }
 
   /** Ends a process opened only to compact, without touching the agent's status or what it holds. */
-  private closeQuietly(): void {
+  private closeQuietly(how: 'graceful' | 'now' = 'graceful'): void {
     if (!this.session) return;
     this.closing = true;
-    this.session.close('graceful');
+    this.session.close(how);
     this.host.scheduler.release(this.tier, this.id);
   }
 

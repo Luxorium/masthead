@@ -384,7 +384,7 @@ test('scopes: a failed start is said once; scopes rest for RETRY_AFTER_MS, then 
   const f = fake();
   const { sc } = scopes(f);
   const run = sc.forAgent('chat-1', 'ag-1', 'Bravo') as RunScope;
-  run.wrap('claude', []);
+  const firstUnit = unitOf(run.wrap('claude', []));
   run.failed('Failed to start transient scope unit: Access denied\n');
   assert.equal(run.unit, null);
   assert.equal(f.logs.length, 1);
@@ -396,14 +396,29 @@ test('scopes: a failed start is said once; scopes rest for RETRY_AFTER_MS, then 
   f.clock += 1;
   assert.equal(sc.active, true);
   const again = sc.forAgent('chat-1', 'ag-1', 'Bravo')!;
-  again.wrap('claude', []);
+  const secondUnit = unitOf(again.wrap('claude', []));
   again.failed('slow');
   assert.equal(f.logs.length, 1, 'said once');
   assert.equal(sc.active, false);
-  // The failed runs are forgotten: the agent ending stops nothing of theirs.
+  // Failed units are stopped even if the manager created a scope before reporting failure.
   sc.agentEnded('chat-1', 'ag-1');
   await flush();
-  assert.deepEqual([...f.calls], []);
+  assert.deepEqual([...f.calls].sort(), [...stopped(firstUnit), ...stopped(secondUnit)].sort());
+});
+
+test('scopes: retry failed-start cleanup after an in-flight scope creation', async () => {
+  const f = fake();
+  const delayed: Array<() => void> = [];
+  f.deps.later = (_ms, fn) => delayed.push(fn);
+  const { sc } = scopes(f, { keepAgentProcesses: true });
+  const { run, unit } = start(sc, 'chat-1', 'ag-1');
+  run.failed('timed out');
+  await flush();
+  assert.deepEqual(f.calls, stopped(unit));
+  f.calls.length = 0;
+  delayed[0]!();
+  await flush();
+  assert.deepEqual(f.calls, stopped(unit));
 });
 
 // ---- why it ended ----
@@ -548,6 +563,7 @@ test('scopes: settling with keepAgentProcesses keeps the scopes of agents that s
   f.timers[0]!.fn();
   await flush();
   assert.deepEqual(f.calls, stopped(U.kept), 'not woken within KEEP_MS: stopped');
+  assert.equal(sc.restartLine('chat-1', 'ag-1', true), '(Masthead restarted: programs you had left running were stopped.)');
   assert.equal(f.timers[0]!.cleared, true, 'the check ends when nothing is kept');
 });
 
@@ -584,6 +600,7 @@ test('scopes: switching keeping off stops what is kept', async () => {
   sc.settingsChanged();
   await flush();
   assert.deepEqual(f.calls, stopped(U.kept));
+  assert.equal(sc.restartLine('chat-1', 'ag-1', true), '(Masthead restarted: programs you had left running were stopped.)');
 });
 
 test('scopes: a new memory limit applies at once to running and leftover scopes, not to Codex', async () => {

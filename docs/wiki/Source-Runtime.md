@@ -69,7 +69,7 @@ What an agent needs from the conversation that owns it. `Conversation` implement
 - `sessionId`: the backend's session id, set from the `sessionStarted` event; null before the first session and after a fresh-session retry.
 - `owesReport`: whether it owes its parent a report when it next finishes. The conversation copies it into and out of the machine's state on every event.
 - `lastText`: the run text of its most recent run (given to the machine as `ctx.lastText`, used when a parent settles a child that ended without a report).
-- `restartLine` (0.3.0, line 952): a line to send before the agent's next message, set by `Conversation.restore()` from the host after a restart when agents run in scopes (what the restart did to the programs it had left running); null otherwise. `deliver()` uses it once.
+- `restartLine` (0.3.0): a line to send before the agent's next message after a restart when agents run in scopes; null otherwise. `Conversation.restore()` can defer its lookup until delivery, so it reflects kept programs stopped in the meantime. `deliver()` uses it once.
 
 ### Private state
 

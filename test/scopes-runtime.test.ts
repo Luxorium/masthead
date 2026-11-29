@@ -146,6 +146,27 @@ test('restart line: a helper that was not cut off is asked with cutOff false; nu
   r.again.shutdown();
 });
 
+test('restart line: a kept helper gets the current status when messaged after its programs stop', async () => {
+  let bravoId = '';
+  let kept = true;
+  const r = await restored((_conv, agent, cutOff) => {
+    if (agent !== bravoId) return null;
+    return kept ? '(programs are still running)' : cutOff ? '(programs were stopped)' : null;
+  }, (saved) => {
+    const bravo = saved.agents.find((a: { info: AgentInfo }) => a.info.name === 'bravo');
+    bravoId = bravo.info.id;
+    bravo.info.status = 'done';
+  });
+  assert.equal(byName(r.again, 'bravo').restartLine, '(programs are still running)');
+  kept = false; // expiry, Stop all, or turning keeping off
+  assert.match(r.again.message(r.again.lead, 'bravo', 'Reply with exactly the word B'), /^Delivered/);
+  await until('bravo receives the message', () => r.backend.sessions.slice(r.from).some((s) => s.received.length));
+  const received = texts(r.backend.sessions.slice(r.from).flatMap((s) => s.received.map((m) => m.content)));
+  assert.ok(received[0]!.startsWith('(programs were stopped)\n\n'), received[0]);
+  assert.equal(byName(r.again, 'bravo').restartLine, null);
+  r.again.shutdown();
+});
+
 /** An AgentHost on a backend, recording what the runtime tells it. */
 function agentHost(backend: FakeBackend) {
   const scheduler = new Scheduler(() => 4);

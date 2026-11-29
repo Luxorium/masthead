@@ -3,14 +3,15 @@
  * never failing because of it. Without a scope this is exactly spawnTree/killTree (proctree.ts).
  *
  * With a scope the command is `systemd-run --user --scope … -- /bin/sh -c GO_SCRIPT <command> <args>`:
- * systemd-run makes the scope and execs the shell inside it, which says "go" on fd 3 and execs the
- * program (same pid, same process group, same pipes). Until "go" arrives nothing is passed on; if
+ * systemd-run makes the scope and execs the shell inside it, which says "go" on fd 3 and waits for
+ * acknowledgement before execing the program (same pid, same process group, same pipes). If
  * systemd-run exits first (no user bus, a refused property) or "go" does not come within SCOPE_START_MS,
  * the program is started the old way instead, the scope is told (it logs that once), and whoever started
  * it never notices: they hold a stand-in whose streams and events follow whichever process runs.
  */
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import type { Duplex } from 'node:stream';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { killTree, realTreeDeps, spawnTree, type TreeDeps } from './proctree.js';
 import type { ProcessScope } from './types.js';
@@ -65,7 +66,14 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
   let over = false;
   let early = '';
   const wrapped = scope.wrap(command, args);
-  const a = spawnTree(wrapped.command, wrapped.args, { ...options, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }, deps);
+  let a: ChildProcess;
+  try {
+    a = spawnTree(wrapped.command, wrapped.args, { ...options, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }, deps);
+  } catch (e) {
+    scope.failed(e instanceof Error ? e.message : String(e));
+    const child = spawnTree(command, args, options, deps);
+    return { child, stop: () => killTree(child, deps) };
+  }
 
   const attach = (c: ChildProcess, inScope: boolean) => {
     s.real = c;
@@ -96,8 +104,8 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
   const fallback = (why: string) => {
     if (settled) return;
     settled = true;
-    scope.failed(why);
     if (a.exitCode === null && a.signalCode === null) killTree(a, deps);
+    scope.failed(why);
     if (cancelled) return;
     let b: ChildProcess;
     try {
@@ -125,6 +133,9 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
     a.stdio[3]?.removeAllListeners('data');
     attach(a, true);
     if (early) s.stderr.write(early);
+    // The wrapper will not exec the program without this acknowledgement. A timeout or stop can
+    // therefore fall back without a late wrapper also starting the same program.
+    (a.stdio[3] as Duplex).end('go\n');
   });
   a.stdio[3]?.on('error', () => {});
   a.once('exit', (code, signal) => {
