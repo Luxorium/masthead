@@ -73,7 +73,7 @@ If the browser asks you to sign in again, run
 
 For a keyboard-only chat in 0.3.0-beta.2, open a terminal in your project folder, run
 `masthead`, type your request, and press Enter. Type `/help` for available commands.
-The browser and terminal share the same team, conversations and settings.
+The browser and terminal share the same team, conversations and settings. [Terminal guide](docs/guide/terminal.md)
 
 To use the browser:
 

@@ -2,12 +2,18 @@
 
 ## 0.3.0-beta.2
 
-- Run `masthead` in a project folder to chat from the terminal. It connects to the same local service
-  as the browser, so conversations, agent activity and requests are shared between both interfaces.
-- Use `masthead open` or the desktop launcher for the redesigned web workspace. A new chat opens
-  on its composer, with history and team activity available alongside the conversation.
-- The terminal works with a keyboard on a text console or over an interactive SSH session.
-  Use `/help` to see its commands. On Windows PowerShell, use `masthead.cmd`.
+- Run `masthead` in your project folder to chat in a terminal. Type `/` and use Tab to discover
+  commands. Switch teams with `/profiles`, reopen a chat from `/history`, or follow a helper with
+  `/team` and `/agent`. Quitting the terminal leaves the team running.
+- Replies stream above the prompt. Review tool details, answer questions, allow or deny requests,
+  and review folder startup settings with your keyboard. Use `/help` for the commands. In Windows
+  PowerShell the launcher is `masthead.cmd`.
+- Use `masthead open` or the desktop launcher for the redesigned web app. A new chat opens with
+  the composer in the center. Three editable starter prompts help you explore the folder, work on
+  failing tests or draft a README. The transcript labels each speaker, and the history and team
+  panels adapt to the phone display.
+- The browser and terminal share conversations, settings and the same local service. You can send
+  from one interface and follow the reply or answer a request in the other.
 
 ## 0.3.0-beta.1
 

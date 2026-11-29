@@ -10,7 +10,7 @@ and its [versioned guide](https://github.com/Luxorium/masthead/tree/v0.2.0/docs/
 Use the [install steps below](installing.md) to download and check either version.
 
 1. [Installing Masthead](installing.md): Windows, macOS and Linux.
-2. [Your first chat](first-chat.md)
+2. [Your first chat in the browser](first-chat.md) or [chat in the terminal](terminal.md)
 3. [Helpers and the team](helpers-and-team.md): levels, the Team panel, stopping.
 4. [Pictures](pictures.md): attaching pictures to a message.
 5. [Commands and files in the message box](commands-and-files.md): `/` for the agent's commands, `@`

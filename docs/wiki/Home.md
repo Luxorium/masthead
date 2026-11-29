@@ -23,6 +23,7 @@ The page can also be opened from your phone or another computer on your own Tail
 
 Use the [guide](../guide/README.md) for everyday tasks, including
 [installing](../guide/installing.md) and [updating](../guide/updating-and-your-data.md).
+The [terminal client](Source-Terminal.md) connects to the same service and uses the same team rules.
 For beta features, start with [mixed teams](Team-Profiles-and-Settings.md),
 [persistent question cards](Permissions-and-Questions.md), [chat search and export](../guide/finding-copying-and-shortcuts.md),
 [tool details](Source-Web-Components.md), [folder startup reviews](Folder-Startup-Review.md),
