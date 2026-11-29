@@ -195,6 +195,9 @@ test('scopes: support: each reason not to, and the probe when everything holds',
   }
   assert.deepEqual(support({ env: { ...env, MASTHEAD_AGENT_SCOPES: 'off' } }).r, { on: false, why: 'switched off with MASTHEAD_AGENT_SCOPES=off' });
   assert.deepEqual(support({ env: {} }).r, { on: false, why: 'Masthead is not running as a systemd service' });
+  // Started from a shell inside some service (it inherits INVOCATION_ID): not the unit's main process.
+  assert.deepEqual(support({ env: { ...env, SYSTEMD_EXEC_PID: String(process.pid + 1) } }).r, { on: false, why: 'Masthead was started from inside another service, not as one' });
+  assert.equal(support({ env: { ...env, SYSTEMD_EXEC_PID: String(process.pid) } }).r.on, true, 'the main process itself');
   assert.deepEqual(support({ exists: false }).r, { on: false, why: 'the system does not use cgroup v2 only' });
   assert.deepEqual(support({ files: {} }).r, { on: false, why: 'its cgroup cannot be read' });
   assert.deepEqual(support({ files: { '/proc/self/cgroup': '0::/system.slice/masthead.service\n' } }).r, { on: false, why: 'Masthead is not running as a systemd user service on cgroup v2' });
