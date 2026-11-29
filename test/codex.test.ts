@@ -6,16 +6,17 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CodexBackend } from '../server/backends/codex/index.ts';
+import { CodexBackend, type CodexOptions } from '../server/backends/codex/index.ts';
 import { nativeAgentTools, parseLogin, parseVersion, promptTools, versionAtLeast, withoutMultiAgent } from '../server/backends/codex/cli.ts';
 import { FAKE_PNG, FakeAppServer, FakeCodex, type FakeCodexOptions } from '../server/backends/codex/testing/fake-app-server.ts';
 import type { PermissionAnswer, PermissionAsk, ToolDef } from '../server/backends/types.ts';
 import { Recorder, runConformance, spec } from './backend-conformance.ts';
 
-function make(opts: FakeCodexOptions = {}) {
+function make(opts: FakeCodexOptions = {}, more: Partial<CodexOptions> = {}) {
   const fake = new FakeCodex(opts);
-  const backend = new CodexBackend({ path: '/fake/codex', dataDir: mkdtempSync(join(tmpdir(), 'masthead-codex-test-')), runCli: fake.runCli, spawnAppServer: fake.spawnAppServer, env: {} });
-  return { fake, backend };
+  const logged: string[] = [];
+  const backend = new CodexBackend({ path: '/fake/codex', dataDir: mkdtempSync(join(tmpdir(), 'masthead-codex-test-')), runCli: fake.runCli, spawnAppServer: fake.spawnAppServer, env: {}, log: (l) => void logged.push(l), restartDelaysMs: [5, 10], ...more });
+  return { fake, backend, logged };
 }
 
 runConformance('codex (scripted app-server)', () => make().backend, { model: 'fake-luna' });
@@ -447,24 +448,205 @@ test('codex: interrupt; close now interrupts and unsubscribes without an exit; e
   assert.equal(r.exitedWith, null);
 });
 
-test('codex: app-server dying ends every open session with exited, and the next open starts a new process', async () => {
-  const { backend, fake } = make();
-  const r1 = new Recorder();
-  const r2 = new Recorder();
-  const s1 = backend.open(spec({ model: 'fake-luna' }), r1);
-  backend.open(spec({ model: 'fake-luna' }), r2);
-  await r1.until('first started', () => !!r1.sessionId, 5000);
-  await r2.until('second started', () => !!r2.sessionId, 5000);
-  s1.send('a', 'CRASH');
-  await r1.until('first exited', () => r1.exitedWith !== null, 5000);
-  await r2.until('second exited', () => r2.exitedWith !== null, 5000);
-  assert.match(r1.exitedWith!.failure ?? '', /fake crash/);
-  await s1.ended;
-  const r3 = new Recorder();
-  backend.open(spec({ model: 'fake-luna' }), r3);
-  await r3.until('restarted session', () => !!r3.sessionId || r3.exitedWith !== null, 5000);
-  assert.equal(r3.exitedWith, null, r3.exitedWith?.failure);
+// ---- the shared app-server ending under Masthead (real case: a cleanup script killed it by name) ----
+
+/** What the dying server printed: colour codes, another chat's file path and code. None of it may reach a chat. */
+const STDERR = '\u001b[2m2026-11-28T22:30:39Z\u001b[0m \u001b[33mWARN\u001b[0m codex_core: /home/someone/private/secret-plan.ts: fn leakMe() { return 42 }';
+const HANG_STARTED = (r: Recorder) => r.log.some((e) => e.ev === 'toolStarted');
+/** Everything a session reported, as one string, to look for leaked text. */
+const told = (r: Recorder) => JSON.stringify(r.log);
+
+test('codex restart: killed mid-turn: only the working agent is told, in Masthead\'s words; the turn is carried on once', async () => {
+  const { fake, backend, logged } = make({}, { endReason: () => 'killed' });
+  const rw = new Recorder();
+  const ri = new Recorder();
+  const sw = backend.open(spec({ model: 'fake-luna' }), rw);
+  const si = backend.open(spec({ model: 'fake-luna' }), ri);
+  si.send('i1', 'Reply with exactly the word OLIVE');
+  await done(ri);
+  sw.send('w1', 'HANG');
+  await rw.until('the command runs', () => HANG_STARTED(rw), 5000);
+  const idleBefore = ri.log.length;
+  fake.server.exit(STDERR, 'SIGTERM');
+  await done(rw);
+  // The working agent: its tool closed, one notice, then one turn end for the whole run.
+  assert.equal(rw.exitedWith, null, rw.exitedWith?.failure);
+  const notices = rw.log.filter((e) => e.ev === 'notice').map((e) => e.data as string);
+  assert.deepEqual(notices, ['Codex stopped unexpectedly (something outside Masthead stopped it) while this agent was working. It is running again, and the agent was asked to carry on.']);
+  assert.ok(rw.log.some((e) => e.ev === 'toolFinished' && (e.data as { isError: boolean }).isError), 'the running command is closed');
+  assert.equal(rw.turns.length, 1);
+  assert.deepEqual(rw.turns[0]!.consumed, ['w1'], 'the carried-on turn answers the message of the cut-off one');
+  assert.equal(rw.turns[0]!.interrupted, false);
+  assert.equal(fake.servers.length, 2, 'a new app-server');
+  const resume = fake.server.calls('thread/resume').find((p) => p.threadId === rw.sessionId);
+  assert.ok(resume?.initialTurnsPage, 'the reopen reads the latest turns');
+  const carry = fake.server.calls('turn/start').find((p) => p.threadId === rw.sessionId);
+  assert.match(JSON.stringify(carry.input), /cut off mid-turn because Codex stopped/);
+  assert.doesNotMatch(JSON.stringify(carry.input), /HANG/, 'Codex kept the message: not sent again');
+  assert.equal(carry.clientUserMessageId, undefined);
+  // The idle agent: nothing at all, and its thread was not touched.
+  assert.equal(ri.log.slice(idleBefore).filter((e) => e.ev !== 'rateLimit').length, 0, 'the idle chat is told nothing');
+  assert.equal(fake.server.calls('thread/resume').some((p) => p.threadId === ri.sessionId), false);
+  // No stderr in any chat; a short tail in Masthead's log only.
+  for (const r of [rw, ri]) {
+    assert.doesNotMatch(told(r), /secret-plan|leakMe|WARN|\\u001b/);
+  }
+  assert.equal(logged.length, 1);
+  assert.match(logged[0]!, /Codex app-server \(pid \d+\) ended unexpectedly \(signal SIGTERM, reason: killed\); 1 agent\(s\) were working\. Its last output:\n.*secret-plan\.ts/s);
+  assert.doesNotMatch(logged[0]!, /\u001b/, 'colour codes stripped');
+  // The idle agent's thread is reopened when it is next used, and remembers.
+  si.send('i2', 'What word did you reply with before?');
+  await done(ri, 2);
+  assert.equal(ri.turns[1]!.text, 'OLIVE');
+  assert.equal(ri.exitedWith, null);
+  await backend.dispose();
+});
+
+test('codex restart: an open approval is withdrawn (its card goes), then the turn carries on', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder(() => new Promise<never>(() => {}) as never); // the person never answers
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'Run the shell command `rm -rf build`');
+  await r.until('asked', () => r.asks.length === 1, 5000);
+  fake.server.exit(STDERR);
+  await done(r);
+  assert.equal(r.asks[0]!.signal.aborted, true, 'the card is withdrawn, not left hanging');
+  assert.equal(r.count('notice'), 1);
+  assert.match(r.log.find((e) => e.ev === 'notice')!.data as string, /^Codex stopped unexpectedly while this agent was working\./, 'no reason known: none given');
+  assert.deepEqual(r.turns[0]!.consumed, ['a']);
+  assert.doesNotMatch(told(r), /secret-plan|leakMe/);
+  await backend.dispose();
+});
+
+test('codex restart: a message Codex did not keep is sent again with a note; queued ones follow', async () => {
+  const { fake, backend } = make({ loseSteersOnCrash: true });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  s.send('b', 'Also mention EXTRA');
+  await r.until('steered', () => fake.server.calls('turn/steer').length === 1, 5000);
+  await new Promise((res) => setTimeout(res, 10));
+  fake.server.exit(STDERR, 'SIGKILL');
+  s.send('c', 'And one more thing'); // sent while Codex is down
+  await done(r);
+  const carry = fake.server.calls('turn/start').find((p) => p.threadId === r.sessionId);
+  const text = JSON.stringify(carry.input);
+  assert.match(text, /cut off mid-turn/, 'the turn had reached Codex');
+  assert.match(text, /Codex stopped before you answered the message below, so it is sent again\. You may have started on it already/);
+  assert.ok(text.indexOf('Also mention EXTRA') > text.indexOf('sent again'), 'the lost message follows its note');
+  assert.ok(text.indexOf('And one more thing') > text.indexOf('Also mention EXTRA'), 'then what came meanwhile');
+  assert.doesNotMatch(text, /HANG/);
+  assert.deepEqual([...r.turns[0]!.consumed!].sort(), ['a', 'b', 'c']);
+  await backend.dispose();
+});
+
+test('codex restart: killed again while carrying on: not carried on a second time', async () => {
+  const { fake, backend } = make({ hangWhen: /cut off mid-turn/ });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  fake.server.exit(STDERR);
+  await r.until('carried on', () => r.count('notice') === 1 && r.log.filter((e) => e.ev === 'toolStarted').length === 2, 5000);
+  fake.server.exit(STDERR);
+  await r.until('ended', () => r.exitedWith !== null, 5000);
+  assert.match(r.exitedWith!.failure!, /^Codex stopped again while this agent was working, so Masthead did not ask it to carry on a second time\. Send it a message to carry on\.$/);
+  assert.equal(r.count('notice'), 1, 'one notice for the first stop only');
+  assert.equal(r.turns.length, 0);
+  assert.doesNotMatch(told(r), /secret-plan|leakMe/);
+  // Nobody else was working: no third server is started for it.
+  await new Promise((res) => setTimeout(res, 40));
   assert.equal(fake.servers.length, 2);
+  await backend.dispose();
+});
+
+test('codex restart: idle when it ends: nothing is said and nothing restarts until the agent is needed', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'Reply with exactly the word PLUM');
+  await done(r);
+  const before = r.log.length;
+  fake.server.exit(STDERR);
+  await new Promise((res) => setTimeout(res, 40));
+  assert.equal(fake.servers.length, 1, 'no restart for idle agents');
+  assert.equal(r.log.length, before, 'nothing reported');
+  s.send('b', 'What word did you reply with before?');
+  await done(r, 2);
+  assert.equal(r.turns[1]!.text, 'PLUM');
+  assert.equal(fake.servers.length, 2);
+  assert.equal(fake.server.calls('thread/resume')[0].initialTurnsPage, undefined, 'a plain reopen');
+  assert.equal(r.count('sessionStarted'), 1, 'the same thread, no new session');
+  await backend.dispose();
+});
+
+test('codex restart: a server that dies at start: two tries with a back-off, then a clear notice; the next message tries again', async () => {
+  const { fake, backend, logged } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  fake.opts.dieAtStart = 2;
+  fake.server.exit(STDERR);
+  await r.until('gave up', () => r.exitedWith !== null, 5000);
+  assert.equal(r.exitedWith!.failure, 'Codex stopped unexpectedly and kept stopping when Masthead started it again, so Masthead stopped trying. Send a message to try again.');
+  assert.equal(fake.servers.length, 3, 'the first server and two tries');
+  assert.equal(r.count('notice'), 0);
+  assert.doesNotMatch(told(r), /secret-plan|leakMe|died at start/);
+  assert.ok(logged.some((l) => /could not be started again: Codex stopped while it was starting\./.test(l)));
+  // The person sends a message: a new session (the runtime relaunches) starts a server again.
+  const r2 = new Recorder();
+  const s2 = backend.open(spec({ model: 'fake-luna', resume: r.sessionId! }), r2);
+  s2.send('b', 'Reply with exactly the word AGAIN');
+  await done(r2);
+  assert.equal(r2.exitedWith, null);
+  assert.equal(r2.turns[0]!.text, 'AGAIN');
+  await backend.dispose();
+});
+
+test('codex: the app-server dying while it first starts fails the session with a plain message', async () => {
+  const { r } = await session({}, undefined, { dieAtStart: 1 });
+  await r.until('failed', () => r.exitedWith !== null, 5000);
+  assert.equal(r.exitedWith!.failure, 'Codex stopped while it was starting.');
+});
+
+test('codex restart: Stop while it waits to carry on ends the turn there', async () => {
+  const { fake, backend } = make({}, { restartDelaysMs: [200, 200] });
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna' }), r);
+  s.send('a', 'HANG');
+  await r.until('the command runs', () => HANG_STARTED(r), 5000);
+  fake.server.exit(STDERR);
+  await r.until('waiting', () => r.log.some((e) => e.ev === 'activity' && /Codex stopped/.test(String(e.data))), 5000);
+  await s.interrupt();
+  assert.equal(r.turns.length, 1);
+  assert.equal(r.turns[0]!.interrupted, true);
+  assert.deepEqual(r.turns[0]!.consumed, ['a']);
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal(fake.servers.length, 1, 'nobody waits for a restart any more');
+  assert.equal(r.count('notice'), 0);
+  await backend.dispose();
+});
+
+test('codex restart: a reopened thread never runs wider than its mode (full access left on the thread, mode back to default)', async () => {
+  const { fake, backend } = make();
+  const r = new Recorder();
+  const s = backend.open(spec({ model: 'fake-luna', permissionMode: 'default' }), r);
+  s.send('a', 'Reply with exactly the word ONE');
+  await done(r);
+  s.setPermissionMode!('bypassPermissions');
+  s.send('b', 'Reply with exactly the word TWO');
+  await done(r, 2);
+  assert.deepEqual(fake.server.calls('turn/start')[1].sandboxPolicy, FULL, 'the thread now keeps full access');
+  s.setPermissionMode!('default');
+  fake.server.exit(STDERR); // idle: reopened when next used
+  s.send('c', 'Reply with exactly the word THREE');
+  await done(r, 3);
+  assert.equal(fake.servers.length, 2);
+  assert.deepEqual(fake.server.calls('turn/start')[0].sandboxPolicy, WW, 'back to workspace-write on the new server');
+  assert.equal(fake.server.calls('thread/resume')[0].sandbox, 'workspace-write');
+  await backend.dispose();
 });
 
 test('codex: should Codex start its own sub-agent, it and the turn are stopped and the agent is told', async () => {
@@ -519,12 +701,54 @@ test('codex compact: runs as its own turn but reports only compacted; usage stil
   assert.equal(r.count('text'), before.texts + 1);
 });
 
+test('codex compact: a session opened only to compact waits for its thread (tidying a finished helper)', async () => {
+  const first = await session();
+  first.s.send('a', 'Reply with exactly the word PLUM');
+  await done(first.r);
+  first.s.close('graceful');
+  await first.s.ended;
+  const r = new Recorder();
+  const s = first.backend.open(spec({ model: 'fake-luna', resume: first.r.sessionId! }), r);
+  await s.compact!(); // at once: the thread is still being opened
+  assert.equal(r.count('compacted'), 1);
+  assert.equal(r.count('turnCounted'), 1, 'Codex ran it as a turn: counted');
+  assert.equal(first.fake.server.calls('thread/compact/start')[0].threadId, first.r.sessionId);
+  s.send('b', 'What word did you reply with before?');
+  await done(r);
+  assert.equal(r.turns[0]!.text, 'PLUM');
+  await first.backend.dispose();
+});
+
+test('codex compact: an idle agent whose app-server ended is reopened, then compacted', async () => {
+  const { r, s, fake, backend } = await session();
+  s.send('a', 'Reply with exactly the word ONE');
+  await done(r);
+  fake.server.exit(STDERR);
+  await new Promise((res) => setTimeout(res, 10));
+  await s.compact!();
+  assert.equal(fake.servers.length, 2);
+  assert.equal(fake.server.calls('thread/compact/start').length, 1);
+  assert.equal(r.count('compacted'), 1);
+  await backend.dispose();
+});
+
+test('codex: Codex\'s own compaction during a turn is shown once, like Claude Code\'s', async () => {
+  const { r, s, backend } = await session();
+  s.send('a', 'SHRINK BY ITSELF');
+  await done(r);
+  assert.equal(r.count('compacted'), 1);
+  assert.ok(r.log.some((e) => e.ev === 'activity' && e.data === 'Compacting its context'));
+  assert.equal(r.count('turnCounted'), 0, 'inside a turn of its own: nothing extra to count');
+  await backend.dispose();
+});
+
 test('codex compact: a failed compaction rejects; busy or closed sessions refuse; a lost process rejects', async () => {
   const { r, s } = await session();
   s.send('a', 'Reply with exactly the word BADCOMPACT');
   await done(r);
   await assert.rejects(s.compact!(), /compaction failed/);
   assert.equal(r.count('compacted'), 0);
+  assert.equal(r.count('turnCounted'), 1, 'a failed compaction turn still ran');
   assert.equal(r.turns.length, 1, 'no turnEnded for it');
   s.send('b', 'Count slowly from 1 to 5');
   await r.until('started', () => r.count('turnStarted') >= 2, 5000);

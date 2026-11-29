@@ -508,6 +508,11 @@ export class Agent {
       askPermission: (ask) => this.host.askPermission(this, ask),
       compacted: () => this.addItem({ kind: 'notice', level: 'info', text: 'Earlier context was summarized to free up space.' }),
       activity: (text) => this.setActivity(text),
+      notice: (text) => this.addItem({ kind: 'notice', level: 'info', text }),
+      turnCounted: () => {
+        this.info.usage.turns += 1;
+        this.host.agentChanged(this);
+      },
     };
   }
 
