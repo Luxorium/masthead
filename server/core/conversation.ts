@@ -596,6 +596,8 @@ export class Conversation implements AgentHost, TeamActions {
       void agent.interrupt();
       // The lead keeps its session; its pause ends, and if it was only waiting on those agents it goes idle.
       this.apply(agent, { type: 'Stop', by: 'person', why });
+      // Programs agents left running on their own (and any kept from before a restart) go too.
+      this.host.conversationStopped?.(this.meta.id);
       return;
     }
     for (const c of this.children(agent)) this.stopTree(c, why, 'person');
@@ -609,8 +611,6 @@ export class Conversation implements AgentHost, TeamActions {
   stopAll(): void {
     this.stopAgent(this.lead.id, 'Stopped by the person.');
     this.settle(this.lead);
-    // Programs agents left running (and any kept from before a restart) go too.
-    this.host.conversationStopped?.(this.meta.id);
   }
 
   /** A sub-agent that is not running and whose tier is off: it could only queue for ever. */

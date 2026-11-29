@@ -281,10 +281,12 @@ export class Agent {
     this.limited = false;
     const between = this.unanswered.size === 0 && !this.inTurn && !this.hasBackgroundWork;
     // Held messages go first. They exist only when the process that got them is gone (see `held`).
-    const msgs = [...this.held.splice(0).map((c) => this.userMessage(c)), this.userMessage(content)];
-    // Once after a restart: whether the programs it had left running were kept or stopped.
-    if (this.restartLine) msgs.unshift(this.userMessage(this.restartLine));
+    // Once after a restart: whether the programs it had left running were kept or stopped (on the first message).
+    const contents = [...this.held.splice(0), content];
+    const line = this.restartLine;
     this.restartLine = null;
+    if (line) contents[0] = typeof contents[0] === 'string' ? `${line}\n\n${contents[0]}` : [{ type: 'text', text: line }, ...contents[0]!];
+    const msgs = contents.map((c) => this.userMessage(c));
     if (this.stale && this.session && !this.closing && between) {
       // Between turns: let the old process exit and resume the same session with the new settings.
       // ensureProcess keeps the slot (the scheduler sees the same agent) and waits for the exit.

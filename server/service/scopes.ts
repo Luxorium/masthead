@@ -54,6 +54,11 @@ export interface ScopeDeps {
   every(ms: number, fn: () => void): () => void;
   /** A line for Masthead's own log (the journal and its log file). */
   log(line: string): void;
+  /** Masthead's own pid (an agent program's parent) and a way to signal a process; for stray programs. */
+  pid?: number;
+  kill?(pid: number, signal: NodeJS.Signals): void;
+  /** Runs `fn` once after `ms`. */
+  later?(ms: number, fn: () => void): void;
 }
 
 export const realScopeDeps: ScopeDeps = {
@@ -79,7 +84,47 @@ export const realScopeDeps: ScopeDeps = {
     return () => clearInterval(t);
   },
   log: (line) => console.error(line),
+  pid: process.pid,
+  kill: (pid, signal) => {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // gone already
+    }
+  },
+  later: (ms, fn) => void setTimeout(fn, ms).unref?.(),
 };
+
+/** The parent pid from /proc/<pid>/stat text (the field after the command name in brackets). */
+export function parentPid(stat: string): number | null {
+  const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  const n = Number(rest[1]);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * The processes in a scope that are no longer under its agent program: those it left behind to run on
+ * their own (a daemon, `setsid`, `nohup … &` after its shell ended). The agent program is the one whose
+ * parent is Masthead; what descends from it (its MCP servers, the commands it tracks) is not a stray.
+ */
+export function strays(pids: number[], parentOf: (pid: number) => number | null, masthead: number): number[] {
+  const main = pids.filter((p) => parentOf(p) === masthead);
+  if (main.length !== 1) return []; // cannot tell which is the program: touch nothing
+  const keep = new Set(main);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of pids) {
+      const pp = parentOf(p);
+      if (!keep.has(p) && pp !== null && keep.has(pp)) {
+        keep.add(p);
+        grew = true;
+      }
+    }
+  }
+  // A process whose parent cannot be read has just ended (or is not ours to judge): left alone.
+  return pids.filter((p) => !keep.has(p) && parentOf(p) !== null);
+}
 
 // ---- names ----
 
@@ -350,13 +395,14 @@ export class AgentScopes {
   stopRun(run: RunScope): void {
     if (this.closing) return; // shutdown() has dealt with every scope
     this.forget(run);
-    if (run.unit) this.stopUnit(run.unit);
+    if (run.unit && !run.stopped) this.stopUnit(run.unit);
+    run.stopped = true;
   }
 
   /** The program ended. What it left lives with the agent, unless the agent has ended (or it was shared). */
   runExited(run: RunScope): void {
     this.forget(run);
-    if (!run.unit || this.closing) return;
+    if (!run.unit || run.stopped || this.closing) return;
     const e = run.key ? this.agents.get(run.key) : undefined;
     if (!e || e.ended) this.stopUnit(run.unit);
     else e.leftovers.add(run.unit);
@@ -375,7 +421,47 @@ export class AgentScopes {
   /** Stop all in a chat: every agent's leftovers and kept programs (the agents themselves are stopped by the caller). */
   conversationStopped(convId: string): void {
     if (this.closing) return;
-    for (const [key, e] of this.agents) if (key.startsWith(`${idPart(convId)}-`)) this.stopLeftovers(e);
+    for (const [key, e] of this.agents) {
+      if (!key.startsWith(`${idPart(convId)}-`)) continue;
+      this.stopLeftovers(e);
+      // The lead keeps its program (Stop only interrupts it); what that program left running goes.
+      for (const r of e.runs) if (r.unit) void this.stopStrays(r.unit);
+    }
+  }
+
+  /** SIGTERM to the strays of a running scope (see strays()), SIGKILL to those left after STOP_TIMEOUT_S. */
+  async stopStrays(unit: string): Promise<number[]> {
+    const { kill, pid, later } = this.deps;
+    if (!kill || pid === undefined) return [];
+    const r = await this.deps.run('systemctl', ['--user', 'show', '-p', 'ControlGroup', unit]);
+    const cg = field(r.stdout, 'ControlGroup');
+    if (r.status !== 0 || !cg.startsWith('/')) return [];
+    let pids: number[];
+    try {
+      pids = this.deps.readFile(`/sys/fs/cgroup${cg}/cgroup.procs`).split('\n').filter((l) => /^\d+$/.test(l.trim())).map(Number);
+    } catch {
+      return [];
+    }
+    const parentOf = (p: number) => {
+      try {
+        return parentPid(this.deps.readFile(`/proc/${p}/stat`));
+      } catch {
+        return null;
+      }
+    };
+    const found = strays(pids, parentOf, pid);
+    for (const p of found) kill(p, 'SIGTERM');
+    // Only those still in the scope then: a pid number reused meanwhile is someone else's.
+    if (found.length) later?.(STOP_TIMEOUT_S * 1000, () => {
+      let still: Set<number>;
+      try {
+        still = new Set(this.deps.readFile(`/sys/fs/cgroup${cg}/cgroup.procs`).split('\n').filter((l) => /^\d+$/.test(l.trim())).map(Number));
+      } catch {
+        return;
+      }
+      for (const p of found) if (still.has(p)) kill(p, 'SIGKILL');
+    });
+    return found;
   }
 
   /** A chat was deleted: everything of it goes. */
@@ -517,6 +603,8 @@ export class AgentScopes {
 /** One run of a program in its scope. */
 export class RunScope implements ProcessScope {
   unit: string | null = null;
+  /** Masthead stopped it already: its exit adds nothing to the leftovers. */
+  stopped = false;
   constructor(
     private readonly owner: AgentScopes,
     /** agentKey, or null for a shared program. */

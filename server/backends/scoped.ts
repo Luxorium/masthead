@@ -62,6 +62,7 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
   const s = new StandIn();
   let settled = false;
   let cancelled = false;
+  let over = false;
   let early = '';
   const wrapped = scope.wrap(command, args);
   const a = spawnTree(wrapped.command, wrapped.args, { ...options, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }, deps);
@@ -74,6 +75,8 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
     c.stdout?.pipe(s.stdout);
     if (c !== a) c.stderr?.pipe(s.stderr);
     c.once('exit', (code, signal) => {
+      if (over) return;
+      over = true;
       s.exitCode = code;
       s.signalCode = signal;
       if (inScope) scope.exited();
@@ -82,6 +85,8 @@ export function startProgram(command: string, args: string[], options: SpawnOpti
     c.on('error', (e) => s.emit('error', e));
   };
   const endStandIn = (code: number | null, signal: NodeJS.Signals | null) => {
+    if (over) return;
+    over = true;
     s.exitCode = code;
     s.signalCode = signal ?? (code === null ? 'SIGTERM' : null);
     s.stdout.end();
